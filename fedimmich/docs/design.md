@@ -49,8 +49,11 @@ Used in the examples below:
 - **Home instance** of an album: the instance where it was created. Example: A.
 - **Origin instance** of an asset: the instance holding its files. It is the
   home instance of the asset's owner.
-- **Peer**: another instance this one has a connection with.
+- **Peer**: another instance that this one lists as trusted, and that lists
+  this one.
 - **Shadow user**: a local user row standing in for a person on a peer.
+- **Indirect shadow user**: a shadow user for a person on an instance this
+  one is not peered with, known only through a shared album.
 - **Shadow album**: a local album row mirroring an album whose home is a peer.
 
 Example cast: Dan owns an album on A. Bob (instance B) contributed a photo.
@@ -60,12 +63,20 @@ Carol (instance C) is a member.
 
 - Handles look like `dan@photos.example`. Lookup is by WebFinger.
 - Each instance has a keypair, published at a well-known URL.
-- A connection between two people is a request/accept handshake. Accepting
-  is the consent step.
-- Each connected remote person gets a shadow user on the local instance.
-  Shadow users cannot log in and own no local storage.
-- Shadow users appear in the normal share picker. Sharing with a remote
-  person is picking their shadow user.
+- **Consent is at the admin level.** Each admin keeps a list of trusted
+  instances in server config: instances whose claims about their own
+  users this admin believes. Trust is mutual: two instances are peers
+  when each lists the other. No per-person handshake, and no UI.
+- Peers share their user directories (name, handle, avatar). Each user on
+  a peer gets a shadow user on the local instance automatically. Shadow
+  users cannot log in and own no local storage.
+- Shadow users appear in the normal share picker, on web and mobile
+  unmodified. Sharing with a remote person is picking their shadow user.
+  A shared album appears for them as it would on one instance; leaving it
+  is declining.
+- Sharing exposes each instance's user list to its peers. Acceptable at
+  friends scale; a per-user "hide me from other instances" setting can
+  come later.
 - Shadow users go through Immich's ordinary permission checks. New checks
   are added only where federation changed the meaning of an action.
 
@@ -104,24 +115,53 @@ skipped outright.
 The explicit check: no session or API key is created for a user in the
 shadow-user table. Every request needs one of them, so this is the
 narrowest point that catches every case. Admin endpoints also refuse to
-edit shadow users. Removing one is disconnecting from that person, which
-goes through federation, not the admin pages.
+edit shadow users. Shadow users come and go with the peer's directory
+and the trusted-instance list, not through the admin pages.
 
 ## Shadow albums
 
 For each remote album a local user belongs to, the local instance holds:
 
 - An album row, owned by the shadow user of the real owner.
-- Membership rows for local members, with their roles.
+- Membership rows for all members, with their roles.
 - Asset rows with remote URIs, each owned by its contributor's shadow user.
 - A federation-table row recording the album's home instance.
 
-Rules:
+### Indirect shadow users
+
+A co-member or contributor on an instance this one does not list still
+needs a user row, because asset owners and album members must be real
+users. These **indirect shadow users** come from the album's home
+instance and are used only to fill in owner and member fields for that
+album. They never appear in the share picker and cannot receive shares
+or invites (see Trust). If the two instances later become peers, the row
+becomes an ordinary shadow user; user IDs are reused, so it is the same
+row.
+
+Example: A is peered with B and with C; B and C are not peered. Dan (A)
+owns album X, Bob (B) contributed a photo, Carol (C) is a member.
+
+| Data | A (album home) | B (Bob's) | C (Carol's) |
+|---|---|---|---|
+| Local users | Dan | Bob | Carol |
+| Shadow users from peer directories | Everyone on B and C | Everyone on A | Everyone on A |
+| Indirect shadow users (from A, for album X) | none | Carol | Bob |
+| Album X | The real album, owned by Dan | Read replica, owned by shadow Dan | Read replica, owned by shadow Dan |
+| Members of X | Dan, shadow Bob, shadow Carol | Shadow Dan, Bob, indirect Carol | Shadow Dan, indirect Bob, Carol |
+| Dan's photo | Local file | Row pointing at A | Row pointing at A |
+| Bob's photo | Row pointing at B, owned by shadow Bob | Local file | Row pointing at B, owned by indirect Bob |
+
+Without the restriction, Carol could pick indirect Bob when sharing her
+own album Y on C, and C would have to send album Y to B, an instance C's
+admin does not trust.
+
+### Rules
 
 - **IDs are reused.** Album and asset UUIDs are the same on every instance.
   Sync is idempotent, and one asset arriving through two albums is one row.
 - **Upserts are guarded.** A peer may only create or change rows owned by
-  its own shadow users.
+  its own shadow users, plus, as an album's home instance, that album's
+  rows and the indirect shadow users and asset rows it vouches for.
 - **One album per instance.** Two local members of the same remote album
   share one album row. The album is removed when its last local member is.
 - **Shadow albums are read replicas.** Every change is sent to the home
@@ -283,18 +323,46 @@ a shadow album, that read is proxied to the home instance.
 The one message that must survive a peer being offline. Stored in an outbox
 table and retried.
 
-Adding a member is what connects their instance to the album. Whoever
-sends the invite, the home instance peers with the invitee's instance as
-part of the operation. Invites from a non-home member are writes like any
-other: they go to the home instance, which checks the album's
-invite setting. Contributors' instances are not peered with the new
-member's instance; bytes reach it through grants (see Transitive access).
-By the time a new member can add anything, their instance has synced the
-album and knows the origin of every asset in it.
+**The album's home instance decides who can join.** A new member must be
+a local user of the home instance or a user on one of its peers.
+Whoever sends the invite, it goes to the home instance, which checks
+that and the album's invite setting. There is no automatic peering: to
+bring in a friend from an instance the home does not trust, the home's
+admin and the friend's admin must list each other first. Users cannot
+be smuggled in through a member on another instance.
+
+Contributors' instances are not peered with the new member's instance;
+bytes reach it through grants (see Transitive access). By the time a new
+member can add anything, their instance has synced the album and knows
+the origin of every asset in it.
+
+**Picking users for someone else's album.** When Bob (B) adds people to
+Dan's album (home A), the candidates are the users B knows about that A
+would accept: the intersection of B's local and shadow users with A's
+local users and A's peers. B gets A's peer list from A for this. A does
+not publish its peers' directories to B, since those admins never agreed
+to share them with B.
+
+- Web: the share picker loads candidates from the server
+  (`AddUsersModal.svelte` takes the loader as a parameter), so for a
+  remote album it uses an album-scoped list.
+- Mobile, unmodified: shows all users; the server refuses ineligible
+  ones when the invite is submitted.
+
+The same split applies to indirect shadow users. Web's picker comes from
+`GET /users`, which the server filters. Mobile's picker lists every row
+of its local user table (`presentation/pages/user_selection.page.dart`),
+filled by the user sync stream. That table also supplies names for album
+members and asset owners, so indirect shadow users stay in the stream;
+mobile users can pick them, and the server refuses the share. Filtering
+in the mobile app is part of the client stretch goal.
+
+The server-side refusal is the real boundary; the scoped list is
+convenience.
 
 ## Transitive access
 
-Carol (C) is connected to A, not to B, but the album contains Bob's photo.
+C and A are peers; C and B are not. The album contains Bob's photo.
 
 - **Metadata** always comes from the album's home instance. C never syncs
   with B.
@@ -307,8 +375,8 @@ authorization server, B the resource server, C the client.
 
 ### Call sequence
 
-Before it starts, A and C are peers (Carol is a member) and A and B are
-peers (Bob contributed). C holds Bob's asset row from A's peer sync
+Before it starts, A is peered with both B and C, Bob has contributed, and
+Carol is a member. C holds Bob's asset row from A's peer sync
 stream; its path is `fedimmich://b.example/<asset-id>/original.jpg`.
 
 1. **Client to C.** Carol's client calls Immich's normal endpoint, such as
@@ -367,18 +435,36 @@ private key, so grants are not bearer tokens.
 ### Policy
 
 - Contributing an asset to an album is consent for it to reach whoever the
-  album's inviters add, on any instance.
+  album's inviters add, on the home instance or its peers.
 - Each album has a setting for who may invite people from other instances.
   Default: owner only. The `AlbumShare` permission passes for editors as
   well as the owner (`utils/access.ts`); which endpoints use it is unchecked.
 
 ## Trust
 
-- An instance is trusted to speak for all of its own users.
+- An instance is trusted to speak for all of its own users, by the
+  instances that list it.
+- Trust does not chain. An album's reach is bounded by its home
+  instance's peers.
+
+| Instance | Must list | Why |
+|---|---|---|
+| A (home) | B and C | Accepts both as speaking for their users |
+| B (origin) | A | Believes A about album membership |
+| C (reader) | A | Believes A about the album and its members |
+| B and C | Nothing about each other | Grants carry what is needed |
+
+- When C fetches from B, C claims only "I am C", proven by its key from
+  its own domain. The authorizing claim comes from A. C checks the bytes
+  against the checksum in A's sync stream.
 - C learns B's address from the contributor's handle in A's sync stream.
   B learns C's from the grant.
 - An album's home instance sees all of its metadata, and vouches for its
-  members to every origin instance.
+  members to every origin instance. C shows Bob as `bob@b.example`
+  because A says so; C never checks with B.
+- **Indirect shadow users cannot receive new shares** (see Shadow
+  albums). C refuses shares and invites to users whose instance it does
+  not list, and leaves them out of the share picker.
 
 ## Rejected alternatives
 
@@ -392,6 +478,11 @@ private key, so grants are not bearer tokens.
   network.
 - **ActivityPub.** Built for public posts pushed to followers; no good
   model for private media.
+- **Per-person connections** (request/accept between two people). Needs
+  connect and accept UI, which the unmodified mobile app lacks. Admin-level
+  trust is enough at friends scale.
+- **Chained trust** (an instance trusting its peers' peers). Hard to
+  reason about; no admin could say who can reach their users.
 - **Full mesh peering** between every pair of instances in an album. N²
   peerings, and every membership change must be broadcast. Grants give
   the same reach with no standing relationships.
