@@ -84,12 +84,62 @@ and she sees Bob's photos, name and avatar with no trust between B and C.
 ## Phase 4: Running the fork
 
 - Our own CI workflow. GitHub Actions is currently disabled on the fork,
-  because Immich's workflows need Immich's infrastructure.
+  because Immich's workflows need Immich's infrastructure. Built first
+  (cycle 1), because every later cycle ends on passing tests.
 - A scripted rebase onto each new Immich release. The first one past
   `v3.4.2` picks up `getDownloadFile`; remote paths must take its
   `originalFileName` branch (see the design, under Resolver).
 
 About 2 days.
+
+## Cycles
+
+The work is done in plan-then-implement cycles, in this order. Each
+cycle gets its own plan, written when it starts.
+
+**Everything past Epic 1 (cycle 5 onward) is speculative.** Only Epic 1
+has a task breakdown. The later cycles are a first guess at how those
+epics split; expect their scope, order and sizes to change as each
+epic is broken down.
+
+How the cycles are cut:
+
+- **New code under `fedimmich/` is batched.** Mistakes there are cheap
+  and contained.
+- **Edits to Immich files are kept small.** Each one is a future rebase
+  conflict, and the diff review is the main check on it.
+- **Every cycle ends at something that runs:** passing tests or a demo.
+- **Three to four days at most.**
+
+"Immich code" says how much of the cycle edits upstream files.
+
+| # | Epic | Scope | Immich code | Ends when | Size |
+|---|---|---|---|---|---|
+| 1 | Phase 4 | Our own CI workflow: server tests on every push. | None | A push runs the tests | 1 day |
+| 2 | 1 | Tasks 1–4: URI module, fetch interface and fake peer, disk cache, resolver. | None | Resolver tests pass against the fake peer | 3 days |
+| 3 | 1 | Task 5: read path. | Small, central | Phase 1 demo: a hand-inserted remote asset shows in the web app | 1 day |
+| 4 | 1 | Tasks 6–9: write guards, bulk reads, processing rejects, job predicates. | Many small edits | A test per guard and per query | 2½ days |
+| 5 | 2 | Federation tables. Creating direct and indirect shadow users, and promoting indirect to direct. `.invalid` emails. Avatar URIs. | Migration only | Shadow users can be created and promoted in tests | 2 days |
+| 6 | 2 | Guards: no sessions or API keys, admin endpoints, notifications, `GET /users`, partners, person sharing, cluster groups. | Many small edits | A test per entry point | 2½ days |
+| 7 | 3 | Keypair and well-known URL. Signed requests. WebFinger. Trusted-instance list and the mutual check. Versioned API skeleton. | Config only | Two keypairs exchange a signed, version-checked request in tests | 3–4 days |
+| 8 | 0 | Docker Compose with instances A, B and C, and seed users. | None | Three instances start, peered, and answer a signed ping | 1–2 days |
+| 9 | 4 | Stream, serving side: payload types, queries for the directory and albums, scope by the peer's shadow users, deletes. | Little | A test reads A's stream and sees the right rows | 3–4 days |
+| 10 | 4 | Stream, pulling side: cursor, guarded upserts, shadow users from the directory, shadow albums, duplicate-checksum skip, refusing shared links. | Little | An album shared on A appears on B in the web app, without images | 3–4 days |
+| 11 | 4 | Poke, slow poll, backfill. Removing an album when its last local member leaves. | Little | Changes on A reach B with no manual pull | 2–3 days |
+| 12 | 5 | Asset-serving endpoint. Issuing and checking grants. The real fetch behind the resolver. Edited and original files, live-photo video halves. | Little | Milestone 1 | 3–4 days |
+| 13 | 5 | Fetching through a grant between non-peers. Avatar endpoint, both cases. Membership is seeded by hand. | None | C shows Bob's photo and avatar with B and C not peered | 1–2 days |
+| 14 | 6 | Server-to-server write operations on the home instance. | None | Signed calls from a test change an album on A | 2 days |
+| 15 | 6 | The single routing point. Splitting `PUT /albums/assets`. Publishing a local asset before adding it. | Central | Bob adds a photo to Dan's album from the unmodified mobile app | 2–3 days |
+| 16 | 6 | Comments and likes read from the home instance. | Small | Bob comments, and Dan sees it | 1 day |
+| 17 | 7 | Outbox with retries. Home-instance eligibility check. Invite setting. Refusing shares to indirect shadow users. | Small | Milestone 2, with three-instance end-to-end tests | 3 days |
+| 18 | 7 | Album-scoped candidate list for the web share picker. | Web | The picker for a remote album lists only eligible users | 1–2 days |
+| 19 | 9 | Public links: setting, registering, listing, revoking. | Small | Bob's link works, and Dan can list and revoke it | 3–4 days |
+| 20 | 8 | Proxying real-time streaming sessions; caching segments. | Small | A remote video plays through real-time streaming | 2–3 days |
+| 21 | Phase 4 | Scripted rebase onto a new Immich release. | None | A rebase onto the next release passes CI | 1 day |
+
+Cycles 3 and 15 are the two to review most closely. Each puts one
+decision in the path of every request: where files are read, and where
+album writes go.
 
 ## Later
 
