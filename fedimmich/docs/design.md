@@ -3,9 +3,13 @@
 Status: design draft, 2026-11-27. No design-level questions are open.
 Nothing here is implemented.
 
-Source references are to Immich `main` at commit `7ec5250` (2026-11-27),
-paths relative to `server/src/`. Anything not marked "verified" is an
-assumption.
+Source references were verified against Immich `main` at commit
+`7ec5250` (2026-11-27), paths relative to `server/src/`. The fork is
+based on `v3.4.2`, the latest release, which is 338 commits older. The
+claims about file serving, job queries, album permissions and the schema
+were rechecked on `v3.4.2` and hold; the rest have not been rechecked.
+Differences that matter are called out where they apply. Anything not
+marked "verified" is an assumption.
 
 ## Goal
 
@@ -79,6 +83,13 @@ Carol (instance C) is a member.
   come later.
 - Shadow users go through Immich's ordinary permission checks. New checks
   are added only where federation changed the meaning of an action.
+- **Albums are the only thing a shadow user can be given.** Three other
+  endpoints take a user ID and check only that the user exists
+  (verified): partner create (`services/partner.service.ts`), person
+  sharing (`person_user`), and cluster-group requests
+  (`services/cluster-group.service.ts`). All three refuse shadow users,
+  and the web pickers for them leave shadow users out. Federating any of
+  them is a later feature.
 
 ### Shadow user accounts
 
@@ -118,12 +129,23 @@ narrowest point that catches every case. Admin endpoints also refuse to
 edit shadow users. Shadow users come and go with the peer's directory
 and the trusted-instance list, not through the admin pages.
 
+**Avatars** work for every shadow user, direct or indirect.
+`profileImagePath` holds a remote URI (see Remote assets), and
+`GET /users/:id/profile-image` already serves that column through
+`sendFile` (verified), so the resolver fetches and caches it like any
+other file. The URI carries the avatar's change time, so a new avatar is
+a new URI and a new cache entry. How the bytes are authorized is under
+Transitive access.
+
 ## Shadow albums
 
 For each remote album a local user belongs to, the local instance holds:
 
-- An album row, owned by the shadow user of the real owner.
-- Membership rows for all members, with their roles.
+- An album row.
+- Membership rows for all members, with their roles. The real owner's
+  shadow user holds the `owner` role. `album` has no owner column;
+  ownership is an `album_user` row, one per album (verified,
+  `schema/tables/album-user.table.ts`), so the upsert guard checks there.
 - Asset rows with remote URIs, each owned by its contributor's shadow user.
 - A federation-table row recording the album's home instance.
 
@@ -166,12 +188,18 @@ admin does not trust.
   share one album row. The album is removed when its last local member is.
 - **Shadow albums are read replicas.** Every change is sent to the home
   instance first and applied locally only after it is accepted.
+- **Duplicate checksums are skipped.** Immich allows one owner two assets
+  with the same checksum only when they are in external libraries
+  (verified, unique indexes on `asset`). Remote rows have no library, so
+  the second of two such assets cannot be stored. It is skipped and
+  logged; the album shows one copy.
 
 ## Remote assets
 
 A remote asset's `originalPath`, and its thumbnail and preview paths, hold a
 URI such as `fedimmich://peer/asset-id/original.jpg`. The file extension is
-kept at the end.
+kept at the end. A shadow user's avatar uses a second form,
+`fedimmich://peer/user/user-id/changed-at.jpg`.
 
 ### Resolver
 
@@ -200,6 +228,12 @@ them is `originalPath` in the asset API response
   the path in the asset details. A remote asset would show its
   `fedimmich://` URI there; cosmetic.
 
+One difference on upstream `main`, not yet in `v3.4.2`: `getDownloadFile`
+(`utils/file.ts`) names a download after `originalPath` when the storage
+template is on, so a remote asset would download as `original.jpg`. When
+the fork is rebased past that change, remote paths take the
+`originalFileName` branch.
+
 Treating remote content differently in clients, such as marking an
 asset's origin, is a stretch goal.
 
@@ -216,10 +250,38 @@ The origin instance processes its own assets and publishes the results.
 Remote rows arrive complete, so the receiving instance has no processing to
 do.
 
-- Job queries select assets missing a result unless `force` is set
-  (`repositories/asset-job.repository.ts`). Complete rows are skipped.
-- Force runs need a "not remote" predicate.
-- Storage-template migration and integrity checks must skip remote assets.
+**Every job query excludes remote assets, forced or not.** One shared
+"not remote" predicate goes on each `streamFor*` query in
+`repositories/asset-job.repository.ts` and on the asset and file streams
+in `repositories/integrity.repository.ts`. The one exception is
+`streamForDeletedJob`, which removes deleted rows and must still reach
+remote ones; their file deletes become cache evictions.
+
+Relying on rows being complete does not work (verified). Without the
+predicate, non-forced runs select remote assets:
+
+- **Nightly thumbnails**, which run unattended: an asset with a
+  web-unsupported extension and no full-size file row is selected when
+  the local `image.fullsize.enabled` is on. Whether that row exists is
+  the origin's setting.
+- **Video conversion and sidecar**: selected when there is no
+  encoded-video or sidecar file row. An origin that needed no transcode
+  has none.
+- **Smart search, face detection, OCR**: selected on a missing embedding
+  or timestamp, which the peer stream does not carry.
+- **Metadata extraction**: selected when there is no `asset_job_status`
+  row. This one does damage. `readTags` swallows errors and returns no
+  tags, `stat` is a read and would download the original, and the
+  handler then writes EXIF from the empty tags over the synced values.
+- **Integrity checks**, on a schedule: the missing-files job calls `stat`
+  on every path and the checksum job reads every original.
+
+Two backstops:
+
+- The processing repositories reject remote paths, so a job that reaches
+  one anyway fails loudly.
+- The cache directory is outside the folders the untracked-files check
+  scans, so cached files are not reported as untracked.
 
 ### Derived files
 
@@ -360,6 +422,44 @@ in the mobile app is part of the client stretch goal.
 The server-side refusal is the real boundary; the scoped list is
 convenience.
 
+### Public links
+
+Immich lets an album's owner and its editors create a public link to it
+(verified: `shared-link.service.ts` requires `AlbumShare`, which passes
+for both). On a shadow album that would be a local `shared_link` row:
+not an album write, so the home instance would never see it and could
+not list or revoke it.
+
+**Whether an album can have public links, and who may create them, is a
+property of the album, held by its home instance.** The setting is one
+of: nobody, owner only, owner and editors. It applies to every member,
+on any instance. Default: owner and editors, which is what Immich does
+today. The principle: a member on another instance gets the rules they
+would get on the home instance, so local albums behave as before and
+remote editors are treated like local ones.
+
+- **Creating.** A link to a shadow album is created on the member's own
+  instance, so the URL the unmodified client shows is correct. Before
+  inserting the row, that instance registers the link with the home
+  instance, naming the shadow user. The home checks the setting and the
+  user's role, and records the link: who made it, on which instance, and
+  its options (expiry, download, upload). A refusal is shown to the user
+  as an error.
+- **Serving.** Visitors use the member's instance. Bytes come through
+  the cache and that instance's existing album grant. No new grant type.
+- **Uploads through a link** become ordinary album writes by the link's
+  creator and go through the normal routing.
+- **Listing and revoking.** The home instance holds the full list, so
+  the owner can see every link to the album. Revoking one, or tightening
+  the setting, tells the hosting instance to delete the row. The link's
+  creator can also delete it, which is reported to the home.
+- **Limit.** The hosting instance is trusted to delete on request, as it
+  is already trusted to enforce per-user access for its members. If it
+  does not, the remedy is the same as for any misbehaving peer: remove
+  its members or delist it, and its grants stop within the hour.
+
+Until this is built, shared links to shadow albums are refused.
+
 ## Transitive access
 
 C and A are peers; C and B are not. The album contains Bob's photo.
@@ -432,13 +532,41 @@ private key, so grants are not bearer tokens.
   serve B's assets. This is accepted; having the home instance store or
   serve copies was considered and rejected (see Rejected alternatives).
 
+### Avatars
+
+A person's avatar is served by their own instance at
+`GET /federation/users/<id>/avatar`, signed by the caller like every
+other request. Two cases:
+
+- **The caller is a peer.** No grant is needed. The peer already has the
+  person in its copy of the directory, avatar included.
+- **The caller is not a peer** (an indirect shadow user's avatar). The
+  caller presents an album grant, as for an asset. The serving instance
+  makes the same checks on the grant, then checks that the person is a
+  member of that album in its own replica, in place of the asset check.
+
+Example: C shows Bob's avatar. C holds a grant from A for album X. B
+checks the grant, sees that Bob is a member of X, and serves the file.
+
+One gap, accepted: a contributor who has left the album is no longer a
+member, so non-peers cannot fetch their avatar. Their photos still show
+their name, with the default avatar.
+
 ### Policy
 
 - Contributing an asset to an album is consent for it to reach whoever the
-  album's inviters add, on the home instance or its peers.
+  album's inviters add, on the home instance or its peers, and anyone
+  holding a public link the album's setting allowed.
 - Each album has a setting for who may invite people from other instances.
-  Default: owner only. The `AlbumShare` permission passes for editors as
-  well as the owner (`utils/access.ts`); which endpoints use it is unchecked.
+  Default: owner and editors, which is what Immich allows on one
+  instance. The `AlbumShare` permission passes for editors as well as
+  the owner (`utils/access.ts`). It guards four operations (verified):
+  adding, removing and updating album users, and creating a shared link.
+- Both settings follow one principle: a member on another instance gets
+  the rules they would get on the home instance. The settings exist so
+  an owner can tighten them, not to make remote members second-class.
+- Each album has a setting for who may create public links (see Public
+  links).
 
 ## Trust
 
@@ -517,10 +645,10 @@ These affect effort, not design.
 - How much of `sync.repository.ts` is tied to a single user ID, and so
   how much of it the peer sync stream can reuse. The worst case is
   separate queries for the peer stream.
-- Which background jobs must skip remote assets (forced runs, storage
-  template migration, integrity checks). The design is to make them fail
-  safe centrally: the storage repository refuses moves of remote paths
-  and turns their deletes into cache evictions.
+- Whether any job outside `asset-job.repository.ts` and
+  `integrity.repository.ts` selects assets on its own. Moves and deletes
+  are already safe centrally: the storage repository refuses moves of
+  remote paths and turns their deletes into cache evictions.
 - The other user properties a shadow user needs, and what each holds.
   For example, the name could be the full handle.
 
