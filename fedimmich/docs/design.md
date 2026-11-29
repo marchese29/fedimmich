@@ -1,7 +1,9 @@
 # fedimmich design
 
-Status: design draft, 2026-11-27. No design-level questions are open.
-Nothing here is implemented.
+Status: design draft, 2026-11-28. No design-level questions are open.
+Nothing here is implemented. The remote content cache is designed in
+[cache-design.md](cache-design.md); the work is ordered in
+[roadmap.md](roadmap.md).
 
 Source references were verified against Immich `main` at commit
 `7ec5250` (2026-11-27), paths relative to `server/src/`. The fork is
@@ -37,7 +39,8 @@ A small fork of Immich. Rows for remote people, albums and assets are real
 Immich rows, so the existing web and mobile clients work without changes.
 The fork adds:
 
-1. Federation tables of its own, separate from Immich's tables.
+1. Tables of its own, separate from Immich's tables and migrated
+   separately (see Repository layout).
 2. A storage resolver for remote file URIs.
 3. Server-to-server endpoints.
 4. Interception of writes to remote albums.
@@ -204,9 +207,20 @@ kept at the end. A shadow user's avatar uses a second form,
 ### Resolver
 
 One function turns a stored path into a local path. Local paths pass
-through. Remote URIs are fetched into an on-disk LRU cache. It is called in
+through. Remote URIs are fetched into an on-disk cache. It is called in
 the repository layer, so services stay unaware of where a file lives, and
 the same bytes come back regardless of origin.
+
+The cache has a design of its own: [cache-design.md](cache-design.md).
+What the rest of this design relies on:
+
+- The cache has a size cap. When it is full, the oldest downloads are
+  evicted first.
+- Its index is a `fedimmich_*` table in Postgres, so every server
+  process shares one cache.
+- A file being read is not taken from its reader.
+- The cache directory is configurable, and must be on a filesystem
+  that supports hard links.
 
 Verified:
 
@@ -240,7 +254,7 @@ asset's origin, is a stretch goal.
 Requirements:
 
 - Writes to a remote URI are rejected.
-- Cache entries are pinned while in use.
+- A cached file in use is not taken from its reader.
 - User-requested bulk reads (album zip download, copy to my library) stream
   past the cache.
 
@@ -657,5 +671,15 @@ These affect effort, not design.
 This repository is a fork of Immich. `main` is based on an upstream release
 tag (currently `v3.4.2`) with fedimmich commits on top, and is rebased onto
 each new release. The `upstream` remote is `immich-app/immich`. Files that
-belong only to fedimmich live under `fedimmich/` to avoid conflicts with
-upstream paths.
+belong only to fedimmich avoid upstream paths:
+
+- Docs live under `fedimmich/`.
+- Server code lives under `server/src/fedimmich/`, with specs beside
+  it. The server's tsconfig, lint, test runner and Dockerfile cover
+  only `server/`, so code outside it would need a build of its own.
+- Database tables are named `fedimmich_*` and have their own migrator:
+  a migrations folder and migrations table separate from Immich's, run
+  right after Immich's at startup. Immich's migration order file would
+  otherwise conflict on every rebase, and in production its migrator
+  refuses a migration dated before one already applied. See
+  [cache-design.md](cache-design.md), under Decisions, 8.
