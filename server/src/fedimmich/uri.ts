@@ -68,13 +68,12 @@ export const parseRemoteUri = (uri: string): RemoteUri => {
   if (!isRemote(uri)) {
     throw new InvalidRemoteUriError('Invalid remote URI: bad scheme');
   }
-  const segments = uri.slice(REMOTE_SCHEME.length).split('/');
-  let parts: RemoteUri;
-  if (segments.length === 3) {
-    parts = { kind: 'asset', peer: segments[0], assetId: segments[1], file: segments[2] };
-  } else if (segments.length === 4 && segments[1] === 'user') {
-    parts = { kind: 'avatar', peer: segments[0], userId: segments[2], file: segments[3] };
-  } else {
+  const [peer, second, ...rest] = uri.slice(REMOTE_SCHEME.length).split('/');
+  const parts: RemoteUri =
+    second === 'user'
+      ? { kind: 'avatar', peer, userId: rest[0], file: rest[1] }
+      : { kind: 'asset', peer, assetId: second, file: rest[0] };
+  if (rest.length !== (parts.kind === 'avatar' ? 2 : 1)) {
     throw new InvalidRemoteUriError('Invalid remote URI: bad shape');
   }
   validate(parts);
