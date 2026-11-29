@@ -1,19 +1,9 @@
 export const REMOTE_SCHEME = 'fedimmich://';
 
-/**
-Longest peer (host plus optional port). The cache (cycle 3) names a
-directory after the peer, and a directory name on disk is at most 255
-bytes. Every accepted character is one byte.
-*/
+/** A directory name on disk is at most 255 bytes. */
 export const MAX_PEER_LENGTH = 255;
 
-/**
-Longest asset file name. The cache (cycle 3) names a file
-`<row id>-<file>`: a 36-character UUID and a hyphen, then the file.
-A file name on disk is at most 255 bytes, which leaves 218. Immich has
-no limit of its own to follow; real names (`original.jpg`,
-`thumbnail.webp`) are under 30 characters.
-*/
+/** A file name on disk is at most 255 bytes, and the cache prefixes a 36-character ID and a hyphen. */
 export const MAX_FILE_LENGTH = 218;
 
 export type RemoteUri =
@@ -27,7 +17,8 @@ const HOST = String.raw`${LABEL}(?:\.${LABEL})*`;
 const PORT = '[1-9][0-9]{0,4}';
 const PEER_RE = new RegExp(`^${HOST}(?::${PORT})?$`);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const ASSET_FILE_RE = /^[A-Za-z0-9._-]+$/;
+const FILE_PART = '[A-Za-z0-9][A-Za-z0-9_-]*';
+const ASSET_FILE_RE = new RegExp(String.raw`^${FILE_PART}(?:\.${FILE_PART})*\.[A-Za-z0-9]+$`);
 const AVATAR_FILE_RE = /^[0-9]+\.[A-Za-z0-9]+$/;
 
 const isValidPeer = (peer: string): boolean => {
@@ -38,16 +29,7 @@ const isValidPeer = (peer: string): boolean => {
   return colon === -1 || Number(peer.slice(colon + 1)) <= 65_535;
 };
 
-const isValidAssetFile = (file: string): boolean => {
-  if (file.length > MAX_FILE_LENGTH || !ASSET_FILE_RE.test(file)) {
-    return false;
-  }
-  if (file.startsWith('.') || file.endsWith('.') || file.includes('..')) {
-    return false;
-  }
-  // must have an extension
-  return file.includes('.');
-};
+const isValidAssetFile = (file: string): boolean => file.length <= MAX_FILE_LENGTH && ASSET_FILE_RE.test(file);
 
 const isValidAvatarFile = (file: string): boolean => file.length <= MAX_FILE_LENGTH && AVATAR_FILE_RE.test(file);
 
@@ -78,16 +60,10 @@ const validate = (parts: RemoteUri): void => {
   }
 };
 
-/** True for anything starting with the scheme. Not a validity check. */
+/** True for anything starting with the scheme, valid or not. */
 export const isRemote = (path: string): boolean => path.startsWith(REMOTE_SCHEME);
 
-/**
-Parse `fedimmich://<peer>/<assetId>/<file>` or
-`fedimmich://<peer>/user/<userId>/<file>`.
-
-Deliberately avoids `new URL()`, which lowercases, percent-decodes and
-removes dot segments, so it would accept strings and silently change them.
-*/
+/** Parse `fedimmich://<peer>/<assetId>/<file>` or `fedimmich://<peer>/user/<userId>/<file>`. */
 export const parseRemoteUri = (uri: string): RemoteUri => {
   if (!isRemote(uri)) {
     throw new InvalidRemoteUriError('Invalid remote URI: bad scheme');
@@ -101,7 +77,6 @@ export const parseRemoteUri = (uri: string): RemoteUri => {
   } else {
     throw new InvalidRemoteUriError('Invalid remote URI: bad shape');
   }
-  // every part is checked against an allow-list that excludes `?`, `#`, `%`, `\` and whitespace
   validate(parts);
   return parts;
 };
@@ -113,5 +88,5 @@ export const buildRemoteUri = (parts: RemoteUri): string => {
     : `${REMOTE_SCHEME}${parts.peer}/user/${parts.userId}/${parts.file}`;
 };
 
-/** Directory name for a peer on disk. Hostnames cannot contain `_`, so names cannot collide. */
+/** Directory name for a peer on disk. Hostnames cannot contain `_` (RFC 1123), so names cannot collide. */
 export const peerDirName = (peer: string): string => peer.replace(':', '_');

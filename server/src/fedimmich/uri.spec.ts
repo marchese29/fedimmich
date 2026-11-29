@@ -15,7 +15,6 @@ const ID2 = 'f0e1d2c3-b4a5-4968-8776-655443322110';
 const asset = (peer: string, file: string) => `fedimmich://${peer}/${ID}/${file}`;
 const avatar = (peer: string, file: string) => `fedimmich://${peer}/user/${ID2}/${file}`;
 
-// a peer of exactly `length` characters: labels of 63 characters joined by dots
 const peerOfLength = (length: number) => Array.from({ length }, (_, i) => ((i + 1) % 64 === 0 ? '.' : 'a')).join('');
 
 describe('isRemote', () => {
@@ -92,6 +91,10 @@ describe('parseRemoteUri', () => {
     ['file with double dot', asset('b.example', 'a..jpg')],
     ['file ending with dot', asset('b.example', 'a.')],
     ['file without extension', asset('b.example', 'original')],
+    ['file starting with hyphen', asset('b.example', '-rf.jpg')],
+    ['file starting with underscore', asset('b.example', '_.jpg')],
+    ['part after a dot starting with hyphen', asset('b.example', 'a.-b.jpg')],
+    ['extension with hyphen', asset('b.example', 'a.j-g')],
     ['file too long', asset('b.example', `${'a'.repeat(MAX_FILE_LENGTH - 3)}.jpg`)],
     ['extra segment', `${asset('b.example', 'a.jpg')}/x`],
     ['trailing slash', `${asset('b.example', 'a.jpg')}/`],

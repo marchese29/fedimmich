@@ -4,8 +4,7 @@ import { ByteRange, RemoteFetcher, RemoteFile } from 'src/fedimmich/fetch.js';
 import { parseRemoteUri, peerDirName } from 'src/fedimmich/uri.js';
 
 /**
-A fake peer backed by a directory, for tests and the phase 1 demo. The
-directory stands in for another server's files; it is not the cache.
+A fake peer that serves files from a directory, laid out like the URIs:
 
 fedimmich://b.example:2283/<assetId>/original.jpg      -> <root>/b.example_2283/<assetId>/original.jpg
 fedimmich://b.example/user/<userId>/1764371000000.jpg  -> <root>/b.example/user/<userId>/1764371000000.jpg
@@ -21,7 +20,6 @@ export class DirectoryFetcher implements RemoteFetcher {
         ? join(this.root, peerDirName(parts.peer), parts.assetId, parts.file)
         : join(this.root, peerDirName(parts.peer), 'user', parts.userId, parts.file);
 
-    // opening first makes a missing file reject with Node's own ENOENT error
     const handle = await open(path, 'r');
     try {
       const { size } = await handle.stat();
