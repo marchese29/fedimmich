@@ -14,12 +14,9 @@ export type RemoteFile = {
 /**
 Fetches a remote file's bytes.
 
-- `uri` is a `fedimmich://` string. An invalid one rejects with `InvalidRemoteUriError`.
-- A file the peer does not have rejects with an error whose `code` is `'ENOENT'`.
-  The promise rejects; the error is not delivered later through the stream.
-- A range starting at or past the end of the file rejects with a `RangeError`.
-  An `end` past the end of the file is clamped.
-- Any other failure rejects with whatever error occurred.
+- A missing file rejects with an error whose `code` is `'ENOENT'`.
+- A range starting at or past the end of the file rejects with a `RangeError`;
+  an `end` past the end is clamped.
 */
 export interface RemoteFetcher {
   fetch(uri: string, range?: ByteRange): Promise<RemoteFile>;
