@@ -460,7 +460,9 @@ Options:
   takes a folder and a migrations-table name. The fork gets its own of
   each, under `server/src/fedimmich/`, run right after Immich's at
   startup, inside the same lock. That is a one-line edit to
-  `services/database.service.ts`. Fork tables are named `fedimmich_*`.
+  `runMigrations()` in `repositories/database.repository.ts`, so its
+  other two callers, restore from backup and the medium tests' setup,
+  run the fork's migrations too. Fork tables are named `fedimmich_*`.
   Upstream's ordering never involves ours. The drift check ignores
   extra tables. Not yet verified: whether it warns about constraints
   on them (primary keys, unique indexes); known only by running it.

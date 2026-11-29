@@ -20,6 +20,7 @@ import {
 import { TransactionHandle } from 'src/database.js';
 import { GenerateSql } from 'src/decorators.js';
 import { DatabaseExtension, DatabaseLock, VectorIndex } from 'src/enum.js';
+import { runFedimmichMigrations } from 'src/fedimmich/migrator.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { immich_uuid_v7 } from 'src/schema/functions.js';
@@ -402,7 +403,7 @@ export class DatabaseRepository {
     }
 
     this.logger.log('Finished running migrations');
-    return results.length;
+    return results.length + (await runFedimmichMigrations(this.db, this.logger));
   }
 
   async migrateFilePaths(sourceFolder: string, targetFolder: string): Promise<void> {

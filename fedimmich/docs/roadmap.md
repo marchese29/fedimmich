@@ -29,7 +29,7 @@ CI is also built in this phase, after epic 1. See Phase 4.
 | # | Task | Contents | Size |
 |---|---|---|---|
 | G1 | Local test run | Install the server's dependencies. Run one existing unit test and one existing medium test on the development machine. Medium tests start Postgres in Docker. Until CI exists this is the only check there is. | ½ day, unverified |
-| G2 | Fork migrator | Its own migrations folder and migrations table under `server/src/fedimmich/`, run right after Immich's at startup, inside the same database lock. One line in `services/database.service.ts`. Tables are named `fedimmich_*`. Reasoning in the cache design, under Decisions, 8. | ½ day |
+| G2 | Fork migrator | Its own migrations folder and migrations table under `server/src/fedimmich/`, run right after Immich's at startup, inside the same database lock. One line in `runMigrations()` (`repositories/database.repository.ts`), which also covers restore from backup and the medium tests' setup. Tables are named `fedimmich_*`. Reasoning in the cache design, under Decisions, 8. | ½ day |
 | G3 | Fork settings | The fork's settings go in server config, as the design says for the trusted-instance list. This task adds the first ones: the cache directory, its size cap and the download timeout. | ½ day |
 
 Notes:
