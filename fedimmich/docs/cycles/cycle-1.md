@@ -19,3 +19,14 @@ skipped by upstream, about 3 minutes, memory well within limits.
 
 Then `pnpm test` and `pnpm test:medium` from `server/`. Docker must be
 running for medium tests. The CI workflow (cycle 6) needs the same steps.
+
+## URI module, fetch interface, fake peer (2026-11-29)
+
+Done, in `server/src/fedimmich/`: `uri.ts`, `fetch.ts`, `fake-peer.ts`,
+with unit tests. Three things later cycles need:
+
+- `fetch` always returns a length. The cache design's "when the peer gave
+  one" is superseded; fix it when cycle 3 builds the downloader.
+- A missing remote file is an error with `code === 'ENOENT'`. Cycle 4 must
+  review the places in Immich that check that code.
+- An avatar's `changed-at` is epoch milliseconds (`1764371000000.jpg`).
