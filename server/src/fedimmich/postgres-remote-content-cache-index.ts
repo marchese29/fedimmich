@@ -59,18 +59,6 @@ export class PostgresRemoteContentCacheIndex implements RemoteContentCacheIndex 
     return result.numInsertedOrUpdatedRows === 1n;
   }
 
-  async takeOver(uri: string, seenId: string, newId: string, timeoutMs: number) {
-    const result = await this.db
-      .updateTable(TABLE)
-      .set({ id: newId, createdAt: sql`now()` })
-      .where('uri', '=', uri)
-      .where('id', '=', seenId)
-      .where('state', '=', 'downloading')
-      .where(sql<boolean>`"createdAt" < now() - make_interval(secs => ${timeoutMs / 1000})`)
-      .executeTakeFirst();
-    return result.numUpdatedRows === 1n;
-  }
-
   async markReady(uri: string, id: string, size: number) {
     const result = await this.db
       .updateTable(TABLE)

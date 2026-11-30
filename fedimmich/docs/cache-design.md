@@ -20,7 +20,8 @@ read time. The stored path never changes.
 1. **Size cap**, evicting the oldest downloads first.
 2. **A file in use is not taken from its reader.**
 3. **Writes are atomic.** A reader never sees a partial file.
-4. **One download per URI** when several requests miss together.
+4. **One download per URI per process** when several requests miss
+   together. Two processes may each download the same file once.
 5. **Bulk reads bypass the cache** (album zip, copy to library). They
    stream from the peer and store nothing.
 6. **Many processes share one cache.** Immich runs API and microservices
@@ -85,7 +86,7 @@ One row per cached URI.
 | `uri` | The `fedimmich://` URI. Unique. |
 | `state` | `downloading` or `ready` |
 | `size` | Bytes. Set when the row becomes `ready`. |
-| `createdAt` | When the download started. Eviction order, and the download timeout. |
+| `createdAt` | When the download started. Eviction order. |
 
 ### Disk layout
 
@@ -146,46 +147,38 @@ as a miss.
 
 ### Read, when not cached
 
-1. Insert a `downloading` row. The unique `uri` makes exactly one
-   process the downloader. `createdAt` records when it started.
+1. Try to insert a `downloading` row. The unique `uri` lets one
+   process win the insert; the download goes ahead either way.
 2. The downloader streams to a file under `tmp/`, checks the length
-   when the peer gave one, links its own pin from the temp file, and
-   renames the temp file to its final name.
+   against the one the peer gave, links its own pin from the temp
+   file, and renames the temp file to its final name.
 3. It marks the row `ready` with its size.
-4. Everyone else polls the row until it is `ready`, then reads as
-   above. Inside one process, waiters share one in-flight promise and
-   do not poll.
+4. A process that already has a download in flight for the URI shares
+   its promise. A process that finds another process's `downloading`
+   row downloads its own copy. Nobody polls or waits on another
+   process.
 
 Pinning before the rename means eviction cannot take the file between
 download and first use.
 
 A failed or short download deletes the temp file and the row, and the
-error goes to the waiters in that process. Waiters in other processes
-see the row gone and start again as a miss.
+error goes to the waiters in that process.
+
+**Two downloads of one file.** Step 3 succeeds only while the row is
+still `downloading`; it sets the row's `id` to the finisher's. The
+first downloader to finish wins. A downloader that finishes second
+deletes its file, which no row names. Its own caller is still served,
+from the pin it linked in step 2.
 
 **A download that never finishes.** A process can die mid-download and
-leave its `downloading` row behind. The rule:
+leave its `downloading` row behind. The next read, in any process,
+downloads its own copy and marks the row `ready` over the dead one.
+Nothing times out, so a stale row costs one extra download and nothing
+else.
 
-- A waiter in another process that finds the row older than the
-  download timeout (configurable, default 60 seconds) stops waiting and
-  downloads the file itself. It first sets the row's `id` to its own
-  and `createdAt` to now, conditional on the `id` it saw, so one waiter
-  takes over per timeout and the rest keep waiting.
-- The first downloader to finish wins. Step 3 succeeds only while the
-  row is still `downloading`; it sets the row's `id` to the finisher's.
-  A downloader that finishes second deletes its file, which no row
-  names. Its own caller is still served, from the pin it linked in
-  step 2.
-- Waiters in the downloader's own process never time out: the shared
-  promise tells them the download is alive.
-
-The timeout cannot tell a slow download from a dead one. A download
-that is alive but takes longer than the timeout is joined by a second
-one if a request for the same file arrives in another process. That
-wastes bandwidth and nothing else, because the first to finish wins
-and the other is discarded. The default of 60 seconds is a judgment: it
-is longer than any thumbnail, preview or photo should take, and short
-enough that a dead download delays a file by a minute at most.
+The cost of this rule is that two processes that miss together both
+download. That wastes bandwidth and nothing else, because the first to
+finish wins and the other is discarded.
 
 ### Eviction
 
@@ -230,8 +223,8 @@ bytes still held by pins.
 
 | Crash point | Left behind | Cleaned up by |
 |---|---|---|
-| During download | A `downloading` row and a temp file | The row: the download timeout, when the file is next requested. The temp file: age, at the next eviction. |
-| After rename, before `ready` | A `downloading` row and a complete file. The download that takes over uses a new ID, so no row will name the file. | The row: the download timeout. The file: nothing. |
+| During download | A `downloading` row and a temp file | The row: the next read downloads again and marks it `ready`. The temp file: age, at the next eviction. |
+| After rename, before `ready` | A `downloading` row and a complete file. The next download uses a new ID, so no row will name the file. | The row: the next read. The file: nothing. |
 | While reading | A pin link | Age, at the next eviction |
 | During eviction, after the row delete | A file with no row | Nothing |
 
@@ -250,10 +243,9 @@ does not name; it can be added without changing anything else.
 
 ### Use of time
 
-Three places, none of which protects a live reader:
+Two places, neither of which protects a live reader:
 
 - `createdAt`, for eviction order.
-- The download timeout.
 - The 24-hour age for leftover pins and temp files.
 
 ### Requirements
@@ -281,15 +273,14 @@ From Mastodon's source (`media_proxy_controller.rb`,
 | Concern | Mastodon | Here |
 |---|---|---|
 | Index | Postgres row per media file | Same |
-| Requests miss together | Redis lock per media ID. The loser gets an error and retries. The winner rechecks after taking the lock. | The loser waits |
-| Download holder crashes | Lock auto-releases after 15 minutes | Another process downloads after 60 seconds; first to finish wins |
+| Requests miss together | Redis lock per media ID. The loser gets an error and retries. The winner rechecks after taking the lock. | Shared promise within a process; each process downloads its own copy, first to finish wins |
+| Download holder crashes | Lock auto-releases after 15 minutes | The next read downloads; no lock to expire |
 | Eviction | By age since download, in a scheduled job. Off by default. No size cap. | Size cap, oldest download first, after each download |
 | Last-use tracking | None | None |
 | Protection while reading | None | Hard-link pins |
 
 What we take: the database index, eviction by download time with no
-last-use tracking, and that a timeout is an accepted way to recover a
-download lock. What we do differently: a size cap, because
+last-use tracking. What we do differently: a size cap, because
 Mastodon's cache has no bound on disk use, and pins, because Immich
 serves bytes through the application where Mastodon mostly redirects to
 a static file.
@@ -337,10 +328,20 @@ seen pushing out thumbnails that are in daily use.
 
 ### 3. One download per URI across processes, and a dead downloader
 
-**Decided 2026-11-28: the row's start time and one configurable
-timeout.** The rule is under Read, when not cached.
+**Decided 2026-11-29: no waiting across processes.** A process that
+finds another process's `downloading` row downloads its own copy, and
+the first to finish wins. This replaces the 2026-11-28 choice, the
+timeout, which is kept below as turned down. The rule is under Read,
+when not cached.
 
-- **Row state with a timeout from the start time** (chosen). The
+- **No waiting across processes** (chosen 2026-11-29). The
+  `downloading` row only records that a download began; nobody polls
+  it and no timeout reads it. Cost: two processes that miss together
+  both download, which wastes bandwidth only, and a dead process's row
+  costs one extra download. Gains: no polling, no timeout setting, no
+  take-over step.
+- **Row state with a timeout from the start time** (chosen 2026-11-28,
+  turned down). The
   `downloading` row is the lock. A waiter in another process that finds
   it older than the timeout downloads the file itself; the first to
   finish wins. The downloader does nothing extra. Cost: a live download

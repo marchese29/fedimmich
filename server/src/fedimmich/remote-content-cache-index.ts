@@ -13,11 +13,6 @@ export interface RemoteContentCacheIndex {
   find(uri: string): Promise<RemoteContentCacheRow | undefined>;
   /** Inserts a `downloading` row. False if the URI already has a row. */
   claim(id: string, uri: string): Promise<boolean>;
-  /**
-  Replaces a `downloading` row's id and restarts its age.
-  False unless the row still has `seenId` and is older than `timeoutMs`.
-  */
-  takeOver(uri: string, seenId: string, newId: string, timeoutMs: number): Promise<boolean>;
   /** Marks the row `ready` under `id`. False unless it is still `downloading`. */
   markReady(uri: string, id: string, size: number): Promise<boolean>;
   /** Deletes the row with this id, if it is still there. */

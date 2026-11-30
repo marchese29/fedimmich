@@ -28,16 +28,6 @@ export class MemoryRemoteContentCacheIndex implements RemoteContentCacheIndex {
     return Promise.resolve(true);
   }
 
-  takeOver(uri: string, seenId: string, newId: string, timeoutMs: number) {
-    const entry = this.entries.get(uri);
-    if (entry?.state !== 'downloading' || entry.id !== seenId || this.now() - entry.startedAt <= timeoutMs) {
-      return Promise.resolve(false);
-    }
-    entry.id = newId;
-    entry.startedAt = this.now();
-    return Promise.resolve(true);
-  }
-
   markReady(uri: string, id: string, size: number) {
     const entry = this.entries.get(uri);
     if (entry?.state !== 'downloading') {
