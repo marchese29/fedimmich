@@ -11,7 +11,6 @@ const A = 'fedimmich://example.com/asset/1';
 const B = 'fedimmich://example.com/asset/2';
 const C = 'fedimmich://example.com/asset/3';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const TIMEOUT = 60_000;
 
 /** Behaviour every Remote Content Cache index must have. Run by each implementation's spec. */
 export const describeRemoteContentCacheIndex = (
@@ -91,51 +90,6 @@ export const describeRemoteContentCacheIndex = (
 
       it('refuses an unknown URI', async () => {
         await expect(index.markReady(A, id(1), 5)).resolves.toBe(false);
-      });
-    });
-
-    describe('takeOver', () => {
-      beforeEach(async () => {
-        await index.claim(id(1), A);
-      });
-
-      it('is refused before the timeout', async () => {
-        await advance(TIMEOUT - 1000);
-
-        await expect(index.takeOver(A, id(1), id(2), TIMEOUT)).resolves.toBe(false);
-        await expect(index.find(A)).resolves.toMatchObject({ id: id(1) });
-      });
-
-      it('is refused for an id that is no longer the row’s', async () => {
-        await advance(TIMEOUT + 1000);
-
-        await expect(index.takeOver(A, id(9), id(2), TIMEOUT)).resolves.toBe(false);
-      });
-
-      it('replaces the id and restarts the age after the timeout', async () => {
-        await advance(TIMEOUT + 1000);
-
-        await expect(index.takeOver(A, id(1), id(2), TIMEOUT)).resolves.toBe(true);
-
-        const row = await index.find(A);
-        expect(row?.id).toBe(id(2));
-        expect(row?.ageMs).toBeLessThan(1000);
-      });
-
-      it('lets one taker through per timeout', async () => {
-        await advance(TIMEOUT + 1000);
-
-        await index.takeOver(A, id(1), id(2), TIMEOUT);
-
-        await expect(index.takeOver(A, id(1), id(3), TIMEOUT)).resolves.toBe(false);
-        await expect(index.takeOver(A, id(2), id(3), TIMEOUT)).resolves.toBe(false);
-      });
-
-      it('is refused for a ready row', async () => {
-        await index.markReady(A, id(1), 5);
-        await advance(TIMEOUT + 1000);
-
-        await expect(index.takeOver(A, id(1), id(2), TIMEOUT)).resolves.toBe(false);
       });
     });
 

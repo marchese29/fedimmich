@@ -6,7 +6,6 @@ describe(parseFedimmichSettings.name, () => {
     expect(parseFedimmichSettings({})).toEqual({
       remoteContentCacheDir: undefined,
       remoteContentCacheMaxBytes: 10 * 1024 ** 3,
-      remoteContentDownloadTimeoutMs: 60_000,
     });
   });
 
@@ -15,12 +14,10 @@ describe(parseFedimmichSettings.name, () => {
       parseFedimmichSettings({
         FEDIMMICH_REMOTE_CONTENT_CACHE_DIR: '/data/rcc',
         FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB: '0.5',
-        FEDIMMICH_REMOTE_CONTENT_DOWNLOAD_TIMEOUT_SECONDS: '5',
       }),
     ).toEqual({
       remoteContentCacheDir: '/data/rcc',
       remoteContentCacheMaxBytes: 512 * 1024 ** 2,
-      remoteContentDownloadTimeoutMs: 5000,
     });
   });
 
@@ -29,9 +26,6 @@ describe(parseFedimmichSettings.name, () => {
     ['FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB', '0'],
     ['FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB', '-1'],
     ['FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB', 'lots'],
-    ['FEDIMMICH_REMOTE_CONTENT_DOWNLOAD_TIMEOUT_SECONDS', '0'],
-    ['FEDIMMICH_REMOTE_CONTENT_DOWNLOAD_TIMEOUT_SECONDS', '1.5'],
-    ['FEDIMMICH_REMOTE_CONTENT_DOWNLOAD_TIMEOUT_SECONDS', 'soon'],
   ])('rejects %s=%s', (name, value) => {
     expect(() => parseFedimmichSettings({ [name]: value })).toThrow(name);
   });
@@ -47,7 +41,7 @@ describe(parseFedimmichSettings.name, () => {
 });
 
 describe(resolveRemoteContentCacheDir.name, () => {
-  const base = { remoteContentCacheMaxBytes: 1, remoteContentDownloadTimeoutMs: 1 };
+  const base = { remoteContentCacheMaxBytes: 1 };
 
   it('defaults to a directory under the media location', () => {
     expect(resolveRemoteContentCacheDir(base, '/usr/src/app/upload')).toBe(
