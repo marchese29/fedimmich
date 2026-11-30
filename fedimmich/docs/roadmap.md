@@ -30,7 +30,7 @@ CI is also built in this phase, after epic 1. See Phase 4.
 |---|---|---|---|
 | G1 | Local test run | Install the server's dependencies. Run one existing unit test and one existing medium test on the development machine. Medium tests start Postgres in Docker. Until CI exists this is the only check there is. | ½ day, unverified |
 | G2 | Fork migrator | Its own migrations folder and migrations table under `server/src/fedimmich/`, run right after Immich's at startup, inside the same database lock. One line in `runMigrations()` (`repositories/database.repository.ts`), which also covers restore from backup and the medium tests' setup. Tables are named `fedimmich_*`. Reasoning in the cache design, under Decisions, 8. | ½ day |
-| G3 | Fork settings | The fork's settings go in server config, as the design says for the trusted-instance list. This task adds the first ones: the cache directory, its size cap and the download timeout. | ½ day |
+| G3 | Fork settings | The fork's settings go in server config, as the design says for the trusted-instance list. This task adds the first ones: the cache directory and its size cap. | ½ day |
 
 Notes:
 
@@ -57,7 +57,7 @@ sequence, then 7 to 10 in any order. Tasks 3 to 5 follow the
 | 1 | URI module | Parse and build `fedimmich://peer/asset-id/file.ext` and the avatar form `fedimmich://peer/user/user-id/changed-at.ext`. `isRemote(path)`. | ½ day |
 | 2 | Fetch interface and fake peer | `fetch(uri, range?)` returning a stream and length. A directory-backed fake for tests. | ½ day |
 | 3 | Cache index | The cache table, through the fork migrator. An index interface with a Postgres implementation and an in-memory one. Medium tests against a real database, including two connections racing for one URI. Needs G2. | 1½ days |
-| 4 | Cache files | Downloads through a temp file and atomic rename. Hard-link pins. One download per URI, with the download timeout and first-to-finish-wins. Eviction in download order after each download. Cleanup of old pins and temp files. Unit tests on the in-memory index. Needs G3. | 1½ days |
+| 4 | Cache files | Downloads through a temp file and atomic rename. Hard-link pins. One download per URI per process, with first-to-finish-wins across processes. Eviction in download order after each download. Cleanup of old pins and temp files. Unit tests on the in-memory index. Needs G3. | 1½ days |
 | 5 | Resolver | `withLocalFile(path, fn)` gives a local path for the length of the call; local paths pass through. A handle form for streams that outlive the call. `openStream(path)` skips the cache. `evict(path)`. | ½ day |
 | 6 | Read path | Resolve in `sendFile` (`utils/file.ts`), holding the pin until the response closes, and in the read methods of `storage.repository.ts`. Delivers the demo. | 1 day |
 | 7 | Write guards | `storage.repository.ts` rejects create, overwrite, rename, copy-to and utimes on remote paths; `unlink` becomes a cache eviction. `StorageCore.moveFile` returns early for remote paths. | ½ day |

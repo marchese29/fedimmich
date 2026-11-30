@@ -66,15 +66,6 @@ describe(`${PostgresRemoteContentCacheIndex.name} on two connections`, () => {
     expect(results.filter(Boolean)).toHaveLength(1);
   });
 
-  it('lets exactly one of two take-overs with the same seen id win', async () => {
-    await one.claim(id(1), A);
-    await ageAllRows(db, 120_000);
-
-    const results = await Promise.all([one.takeOver(A, id(1), id(2), 60_000), two.takeOver(A, id(1), id(3), 60_000)]);
-
-    expect(results.filter(Boolean)).toHaveLength(1);
-  });
-
   it('lets exactly one of two finishers win', async () => {
     await one.claim(id(1), A);
 
