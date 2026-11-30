@@ -16,10 +16,13 @@ type Tables = {
 };
 
 const TABLE = 'fedimmich_remote_content_cache';
-const EVICT_BATCH_SIZE = 100;
+
+/** Advisory lock id. Outside the range of Immich's `DatabaseLock` values. */
+export const REMOTE_CONTENT_CACHE_EVICTION_LOCK = 73_431_001;
 
 // The database's clock, so the application's never gets compared with it.
-const ageMs = sql<number>`(extract(epoch from now() - "createdAt") * 1000)::float8`.as('ageMs');
+const ageMsExpression = sql<number>`(extract(epoch from now() - "createdAt") * 1000)::float8`;
+const ageMs = ageMsExpression.as('ageMs');
 
 type RowResult = { id: string; uri: string; state: RemoteContentCacheState; size: string | number | null; ageMs: number };
 
@@ -94,62 +97,27 @@ export class PostgresRemoteContentCacheIndex implements RemoteContentCacheIndex 
 
   async evictOldest(maxBytes: number) {
     return this.db.transaction().execute(async (trx) => {
-      const { total } = await trx
-        .selectFrom(TABLE)
-        .select(sql<string>`coalesce(sum("size"), 0)`.as('total'))
-        .where('state', '=', 'ready')
-        .executeTakeFirstOrThrow();
+      // Waits for any other evictor. The sum below is a later statement, so it sees every row
+      // committed while this one waited.
+      await sql`SELECT pg_advisory_xact_lock(${REMOTE_CONTENT_CACHE_EVICTION_LOCK})`.execute(trx);
 
-      let excess = Number(total) - maxBytes;
-      if (excess <= 0) {
-        return [];
-      }
-
-      // Rows locked by another evictor are skipped. This transaction's own locks do not
-      // stop a repeat select, so each batch starts after the last row of the one before.
-      const selected: RowResult[] = [];
-      let after: { createdAt: Date; id: string } | undefined;
-      while (excess > 0) {
-        let query = trx
-          .selectFrom(TABLE)
-          .select(['id', 'uri', 'state', 'size', 'createdAt', ageMs])
-          .where('state', '=', 'ready')
-          .orderBy('createdAt')
-          .orderBy('id')
-          .limit(EVICT_BATCH_SIZE)
-          .forUpdate()
-          .skipLocked();
-        if (after) {
-          query = query.where(({ eb, refTuple, tuple }) =>
-            eb(refTuple('createdAt', 'id'), '>', tuple(after!.createdAt, after!.id)),
-          );
-        }
-
-        const batch = await query.execute();
-        for (const row of batch) {
-          if (excess <= 0) {
-            break;
-          }
-          selected.push(row);
-          excess -= Number(row.size ?? 0);
-        }
-        if (batch.length < EVICT_BATCH_SIZE) {
-          break;
-        }
-        after = batch.at(-1);
-      }
-
-      if (selected.length > 0) {
-        await trx
-          .deleteFrom(TABLE)
-          .where(
-            'id',
-            'in',
-            selected.map((row) => row.id),
-          )
-          .execute();
-      }
-      return selected.map((row) => toRow(row));
+      // A row goes while the ready bytes older than it are still short of the excess.
+      const { rows } = await sql<RowResult>`
+        WITH "ready" AS (
+          SELECT "id", sum("size") OVER (ORDER BY "createdAt", "id") - "size" AS "olderBytes", "size"
+          FROM ${sql.table(TABLE)}
+          WHERE "state" = 'ready'
+        ), "deleted" AS (
+          DELETE FROM ${sql.table(TABLE)} AS "t"
+          USING "ready"
+          WHERE "t"."id" = "ready"."id"
+            AND "ready"."olderBytes" < (SELECT coalesce(sum("size"), 0) FROM "ready") - ${maxBytes}
+          RETURNING "t".*
+        )
+        SELECT "id", "uri", "state", "size", ${ageMsExpression} AS "ageMs"
+        FROM "deleted"
+        ORDER BY "createdAt", "id"`.execute(trx);
+      return rows.map((row) => toRow(row));
     });
   }
 }

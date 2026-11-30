@@ -191,11 +191,13 @@ enough that a dead download delays a file by a minute at most.
 
 After a download completes, and after its caller has its file:
 
-1. Sum `size` over `ready` rows.
-2. If over the cap, delete the rows with the oldest `createdAt` until the
-   excess is covered. Rows locked by another evictor are skipped.
-3. Unlink those files.
-4. Delete pin links and temp files older than 24 hours. Both carry
+1. Take the eviction lock, a Postgres advisory lock held for the
+   transaction. One evictor runs at a time across all processes; the
+   others wait for it.
+2. Sum `size` over `ready` rows and, in the same statement, delete the
+   rows with the oldest `createdAt` until the excess is covered.
+4. Unlink those files.
+5. Delete pin links and temp files older than 24 hours. Both carry
    their creation time in their name, and `pins/` and `tmp/` are small
    flat directories, so this is two directory listings. The age is
    read from the name, so no file is opened or `stat`ed.
@@ -203,7 +205,10 @@ After a download completes, and after its caller has its file:
 Eviction does not delay the request. The download's caller gets its
 file first; eviction then runs in the same process as a task nobody
 waits for, and its errors are logged, not returned. A process runs one
-eviction at a time.
+eviction at a time, so each process holds at most one connection
+waiting for the lock. An evictor sums only once it holds the lock, so
+it counts every download that finished while it waited, and the last
+eviction of a burst leaves the cache within its cap.
 
 If eviction fails or the process dies:
 
