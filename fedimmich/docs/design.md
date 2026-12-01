@@ -77,8 +77,16 @@ Carol (instance C) is a member.
 - Peers share their user directories (name, handle, avatar). Each user on
   a peer gets a shadow user on the local instance automatically. Shadow
   users cannot log in and own no local storage.
-- Shadow users appear in the normal share picker, on web and mobile
-  unmodified. Sharing with a remote person is picking their shadow user.
+- Shadow users appear in the normal album share picker. Sharing with a
+  remote person is picking their shadow user.
+- **`GET /users` lists local users only.** Its other callers on web (the
+  partner and cluster-group pickers, the sharing settings page) want
+  nothing else. The album share picker on web loads from a
+  share-candidates endpoint for the album instead: local users and
+  direct shadow users, under the same `publicUsers` rule as `GET /users`.
+  Web shares only albums that already exist, so the endpoint always has
+  an album ID. Mobile's picker is unmodified and reads its local user
+  table.
   A shared album appears for them as it would on one instance; leaving it
   is declining.
 - Sharing exposes each instance's user list to its peers. Acceptable at
@@ -91,12 +99,13 @@ Carol (instance C) is a member.
   (verified): partner create (`services/partner.service.ts`), person
   sharing (`person_user`), and cluster-group requests
   (`services/cluster-group.service.ts`). All three refuse shadow users,
-  and the web pickers for them leave shadow users out. Federating any of
-  them is a later feature.
+  and the web pickers for them never list one, since they load from
+  `GET /users`. Federating any of them is a later feature.
 
 ### Shadow user accounts
 
-A shadow user is listed in a federation table (user ID, peer, handle);
+A shadow user is listed in a federation table (user ID, instance,
+handle);
 Immich's `user` table is unchanged.
 
 **Email** is the handle under the reserved `.invalid` top-level domain
@@ -130,7 +139,8 @@ The explicit check: no session or API key is created for a user in the
 shadow-user table. Every request needs one of them, so this is the
 narrowest point that catches every case. Admin endpoints also refuse to
 edit shadow users. Shadow users come and go with the peer's directory
-and the trusted-instance list, not through the admin pages.
+and the trusted-instance list, not through the admin pages. The admin
+user list leaves them out.
 
 **Avatars** work for every shadow user, direct or indirect.
 `profileImagePath` holds a remote URI (see Remote assets), and
@@ -159,9 +169,13 @@ needs a user row, because asset owners and album members must be real
 users. These **indirect shadow users** come from the album's home
 instance and are used only to fill in owner and member fields for that
 album. They never appear in the share picker and cannot receive shares
-or invites (see Trust). If the two instances later become peers, the row
-becomes an ordinary shadow user; user IDs are reused, so it is the same
-row.
+or invites (see Trust).
+
+**Direct or indirect is not stored.** A shadow user is indirect when
+their instance is not on this instance's trusted-instance list, and that
+is read from the list each time it matters. Adding the instance to the
+list makes the same row an ordinary shadow user, and removing it makes
+the row indirect again, with nothing to update.
 
 Example: A is peered with B and with C; B and C are not peered. Dan (A)
 owns album X, Bob (B) contributed a photo, Carol (C) is a member.
@@ -409,6 +423,13 @@ bring in a friend from an instance the home does not trust, the home's
 admin and the friend's admin must list each other first. Users cannot
 be smuggled in through a member on another instance.
 
+**Each person is notified by their own instance.** An instance skips
+notifications to shadow users. When the peer sync stream adds a local
+user to a shadow album, or adds assets to one, that instance raises
+Immich's own `AlbumInvite` and `AlbumUpdate` events, which only
+`album.service.ts` raises otherwise. The member gets the usual email and
+in-app notice, under their own notification settings.
+
 Contributors' instances are not peered with the new member's instance;
 bytes reach it through grants (see Transitive access). By the time a new
 member can add anything, their instance has synced the album and knows
@@ -421,14 +442,22 @@ local users and A's peers. B gets A's peer list from A for this. A does
 not publish its peers' directories to B, since those admins never agreed
 to share them with B.
 
+So a member can invite only people that both their own instance and the
+album's home trust, and trust does not chain. Members of one album on
+different instances see different candidate lists. With A peered with B
+and with C, but B and C not peered, Dan can invite Carol (C) and Bob
+cannot.
+
 - Web: the share picker loads candidates from the server
-  (`AddUsersModal.svelte` takes the loader as a parameter), so for a
-  remote album it uses an album-scoped list.
+  (`AddUsersModal.svelte` takes the loader as a parameter): the album's
+  share-candidates endpoint, which for a remote album returns this
+  intersection.
 - Mobile, unmodified: shows all users; the server refuses ineligible
   ones when the invite is submitted.
 
 The same split applies to indirect shadow users. Web's picker comes from
-`GET /users`, which the server filters. Mobile's picker lists every row
+the share-candidates endpoint, which never returns them. Mobile's picker
+lists every row
 of its local user table (`presentation/pages/user_selection.page.dart`),
 filled by the user sync stream. That table also supplies names for album
 members and asset owners, so indirect shadow users stay in the stream;
