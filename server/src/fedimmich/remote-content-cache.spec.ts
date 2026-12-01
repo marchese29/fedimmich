@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
 import type { ByteRange, RemoteFetcher, RemoteFile } from 'src/fedimmich/fetch.js';
 import { MemoryRemoteContentCacheIndex } from 'src/fedimmich/memory-remote-content-cache-index.js';
-import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import type { RemoteContentCacheIndex } from 'src/fedimmich/remote-content-cache-index.js';
+import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 
 const HOUR = 60 * 60 * 1000;
 const asset = (n: number) => `0a1b2c3d-4e5f-6789-abcd-ef01234567${String(n).padStart(2, '0')}`;
