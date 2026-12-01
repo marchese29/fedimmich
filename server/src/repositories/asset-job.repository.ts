@@ -5,6 +5,7 @@ import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetFileType, AssetStatus, AssetType, AssetVisibility } from 'src/enum.js';
+import { notRemote } from 'src/fedimmich/not-remote.js';
 import { DB } from 'src/schema/index.js';
 import {
   anyUuid,
@@ -100,6 +101,7 @@ export class AssetJobRepository {
             return or(conditions);
           }),
       )
+      .where(notRemote('asset.originalPath'))
       .stream();
   }
 
@@ -206,6 +208,7 @@ export class AssetJobRepository {
           .innerJoin('asset_job_status as job_status', 'job_status.assetId', 'asset.id')
           .where('job_status.duplicatesDetectedAt', 'is', null),
       )
+      .where(notRemote('asset.originalPath'))
       .stream();
   }
 
@@ -216,6 +219,7 @@ export class AssetJobRepository {
       .$if(!force, (qb) =>
         qb.where((eb) => eb.not((eb) => eb.exists(eb.selectFrom('smart_search').whereRef('assetId', '=', 'asset.id')))),
       )
+      .where(notRemote('asset.originalPath'))
       .stream();
   }
 
@@ -342,6 +346,7 @@ export class AssetJobRepository {
         ),
       )
       .where('asset.deletedAt', 'is', null)
+      .where(notRemote('asset.originalPath'))
       .stream();
   }
 
@@ -375,6 +380,7 @@ export class AssetJobRepository {
           ),
       )
       .where('asset.deletedAt', 'is', null)
+      .where(notRemote('asset.originalPath'))
       .stream();
   }
 
@@ -413,7 +419,10 @@ export class AssetJobRepository {
 
   @GenerateSql({ params: [], stream: true })
   streamForStorageTemplateJob() {
-    return this.storageTemplateAssetQuery().where('asset.visibility', '!=', AssetVisibility.Hidden).stream();
+    return this.storageTemplateAssetQuery()
+      .where('asset.visibility', '!=', AssetVisibility.Hidden)
+      .where(notRemote('asset.originalPath'))
+      .stream();
   }
 
   @GenerateSql({ params: [DummyValue.DATE], stream: true })
@@ -439,6 +448,7 @@ export class AssetJobRepository {
           ),
         ),
       )
+      .where(notRemote('asset.originalPath'))
       .stream();
   }
 
@@ -447,6 +457,7 @@ export class AssetJobRepository {
     return this.assetsWithPreviews()
       .$if(force === false, (qb) => qb.where('job_status.facesRecognizedAt', 'is', null))
       .select(['asset.id'])
+      .where(notRemote('asset.originalPath'))
       .orderBy('asset.fileCreatedAt', 'desc')
       .stream();
   }
@@ -463,11 +474,17 @@ export class AssetJobRepository {
       )
       .where('asset.deletedAt', 'is', null)
       .where('asset.visibility', '!=', AssetVisibility.Hidden)
+      .where(notRemote('asset.originalPath'))
       .stream();
   }
 
   @GenerateSql({ params: [DummyValue.DATE], stream: true })
   streamForMigrationJob() {
-    return this.db.selectFrom('asset').select(['id']).where('asset.deletedAt', 'is', null).stream();
+    return this.db
+      .selectFrom('asset')
+      .select(['id'])
+      .where('asset.deletedAt', 'is', null)
+      .where(notRemote('asset.originalPath'))
+      .stream();
   }
 }

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Duration } from 'luxon';
 import { readFile } from 'node:fs/promises';
 import { MachineLearningConfig } from 'src/dtos/config.dto.js';
+import { assertLocal } from 'src/fedimmich/guard.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
 export interface BoundingBox {
@@ -230,6 +231,7 @@ export class MachineLearningRepository {
     formData.append('entries', JSON.stringify(config));
 
     if ('imagePath' in payload) {
+      assertLocal(payload.imagePath, 'getFormData');
       const fileBuffer = await readFile(payload.imagePath);
       formData.append('image', new Blob([new Uint8Array(fileBuffer)]));
     } else if ('text' in payload) {

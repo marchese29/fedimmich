@@ -24,6 +24,7 @@ import {
   LogLevel,
   RawExtractedFormat,
 } from 'src/enum.js';
+import { assertLocal } from 'src/fedimmich/guard.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import type {
   Bitmap,
@@ -78,6 +79,7 @@ export class MediaRepository {
   @returns ExtractResult if succeeded, or null if failed
   */
   async extract(input: string): Promise<ExtractResult | null> {
+    assertLocal(input, 'extract');
     for (const { tag, format } of [
       { tag: 'JpgFromRaw2', format: RawExtractedFormat.Jpeg },
       { tag: 'JpgFromRaw', format: RawExtractedFormat.Jpeg },
@@ -96,6 +98,7 @@ export class MediaRepository {
   }
 
   async writeExif(tags: Partial<Exif>, output: string): Promise<boolean> {
+    assertLocal(output, 'writeExif');
     try {
       const tagsToWrite: WriteTags = {
         ExifImageWidth: tags.exifImageWidth,
@@ -134,6 +137,8 @@ export class MediaRepository {
   }
 
   async copyTagGroup(tagGroup: string, source: string, target: string): Promise<boolean> {
+    assertLocal(source, 'copyTagGroup');
+    assertLocal(target, 'copyTagGroup');
     try {
       await exiftool.write(
         target,
@@ -151,6 +156,9 @@ export class MediaRepository {
   }
 
   async decodeImage(input: string | Buffer, options: DecodeToBufferOptions): Promise<Bitmap> {
+    if (typeof input === 'string') {
+      assertLocal(input, 'decodeImage');
+    }
     const decoded = await this.getImageDecodingPipeline(input, options).raw().toBuffer({ resolveWithObject: true });
     return await this.transform(decoded, options);
   }
@@ -179,6 +187,7 @@ export class MediaRepository {
   }
 
   async generateThumbnail(image: Bitmap, options: GenerateThumbnailOptions, output: string): Promise<void> {
+    assertLocal(output, 'generateThumbnail');
     const transformed = await this.transform(image, options);
     await this.tag(transformed, options.colorspace)
       .toFormat(options.format, {
@@ -254,6 +263,7 @@ export class MediaRepository {
   }
 
   async probe(input: string, options?: ProbeOptions): Promise<VideoInfo> {
+    assertLocal(input, 'probe');
     const results = await probe(input, options?.countFrames ? ['-count_packets'] : []); // gets frame count quickly: https://stackoverflow.com/a/28376817
     return {
       format: {
@@ -309,6 +319,7 @@ export class MediaRepository {
   Scanning packets for keyframes in JS is much faster than -skip_frame nokey since it avoids decoding the video.
   */
   probePackets(input: string, streamIndex: number): Promise<VideoPacketInfo | null> {
+    assertLocal(input, 'probePackets');
     const ffprobe = spawn(
       'ffprobe',
       [
@@ -396,6 +407,10 @@ export class MediaRepository {
   }
 
   transcode(input: string, output: string | Writable, options: TranscodeCommand): Promise<void> {
+    assertLocal(input, 'transcode');
+    if (typeof output === 'string') {
+      assertLocal(output, 'transcode');
+    }
     if (!options.twoPass) {
       return new Promise((resolve, reject) => {
         this.configureFfmpegCall(input, output, options)
@@ -434,6 +449,9 @@ export class MediaRepository {
   }
 
   async getImageMetadata(input: string | Buffer): Promise<ImageDimensions & { isTransparent: boolean }> {
+    if (typeof input === 'string') {
+      assertLocal(input, 'getImageMetadata');
+    }
     const { width = 0, height = 0, hasAlpha = false } = await sharp(input, { unlimited: true }).metadata();
     return { width, height, isTransparent: hasAlpha };
   }
