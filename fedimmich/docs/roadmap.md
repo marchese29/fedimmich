@@ -96,8 +96,8 @@ sequence, then 4 to 9 in any order.
 | # | Task | Contents | Size |
 |---|---|---|---|
 | 1 | Trusted-instance list and shadow-user table | The trusted-instance list as a fork setting (`fedimmich/config.ts`), moved here from epic 3. `fedimmich_shadow_user` through the fork migrator: user ID, instance, handle. A repository with `isShadow(userId)` and `isIndirect(userId, trusted)`. | 1 day |
-| 2 | Creating shadow users | Create a shadow user from (instance, user ID, handle, name, avatar change time), in one transaction: a cluster group, the `user` row and the federation row. The user ID is the person's ID on their own instance. Email is the handle under `.invalid`; no password, no OAuth ID. Calling it again updates name and avatar. Medium tests, including a user turning from indirect to direct when their instance is added to the list. | 1 day |
-| 3 | Avatars | `profileImagePath` holds the avatar URI. A medium test that `GET /users/:id/profile-image` serves a shadow user's avatar from the fake peer, and that a new change time is a new cache entry. | ½ day |
+| 2 | Creating shadow users | Create a shadow user from (instance, user ID, handle, name, and an avatar change time if there is one), in one transaction: a cluster group, the `user` row and the federation row. The user ID is the person's ID on their own instance. Email is the handle under `.invalid`; no password, no OAuth ID. Calling it again updates name and avatar. Medium tests, including a user turning from indirect to direct when their instance is added to the list. | 1 day |
+| 3 | Avatars | `profileImagePath` holds the avatar URI, or is empty when no change time was given. A medium test that `GET /users/:id/profile-image` serves a shadow user's avatar from the fake peer, and that a new change time is a new cache entry. | ½ day |
 | 4 | No sessions or API keys | Refuse to create a session or an API key for a shadow user. Sessions are created in two places (`services/session.service.ts`, `createLoginResponse` in `services/base.service.ts`) and API keys in one (`services/api-key.service.ts`). | ½ day |
 | 5 | Admin guards | `services/user-admin.service.ts` refuses update, delete, restore and preference changes for shadow users; reads still work. `grantAdminAccess` in `services/cli.service.ts` refuses them too. | ½ day |
 | 6 | Notifications | `services/notification.service.ts` skips shadow users: the album invite and album update emails, and the in-app cluster-group request notice. | ½ day |
@@ -151,10 +151,18 @@ Notes:
 |---|---|---|---|
 | 0 | Test setup | Docker Compose with three instances (A, B, C) and seed users. Every later epic is tested against it. | 1–2 days |
 | 4 | Peer sync stream | Own payload types. User directory and albums. Cursor held by the puller, poke plus slow poll, backfill. Guarded upserts, including the home instance's exception for its albums, checked against the `owner` row in `album_user`. Building shadow albums. Raising Immich's album invite and album update events for local members of a shadow album. Skipping and logging duplicate-checksum assets. Refusing shared links to shadow albums until epic 9. | 1–2 weeks |
-| 5 | Serving bytes and grants | `/federation/assets/<id>/<file>`. Issuing and checking album-scoped grants, including the issuer-is-home check. The real fetch behind the resolver. Live-photo video halves. Edited and original files. `/federation/users/<id>/avatar`: open to peers, and to grant holders when the person is a member of the grant's album. | 4–6 days |
+| 5 | Serving bytes and grants | `/federation/assets/<id>/<file>`. Issuing and checking album-scoped grants, including the issuer-is-home check. The real fetch behind the resolver. Live-photo video halves. Edited and original files. `/federation/users/<id>/avatar`: open to peers only. | 4–6 days |
 
 Milestone 1: two admins list each other. Dan on A shares an album with
 Bob on B, and Bob browses it in the unmodified mobile app.
+
+Notes for when these epics are broken down:
+
+- **Epic 4 clears avatars when an instance leaves the trusted list.**
+  Its shadow users that stay, because they are in a shared album, still
+  hold an avatar URI. The origin refuses new fetches, but a cached copy
+  would keep being served. Empty their `profileImagePath` and evict the
+  cached file.
 
 ## Phase 3: Collaboration
 
@@ -166,8 +174,9 @@ Bob on B, and Bob browses it in the unmodified mobile app.
 | 9 | Public links | Per-album setting on the home instance: nobody, owner only, or owner and editors. Registering a link with the home before creating it locally. The home's list of links. Revoking, and deleting links when the setting tightens. Uploads through a link routed as album writes. | 3–4 days |
 
 Milestone 2: Bob contributes photos and comments, and invites another
-person from B. Dan invites Carol on C, and she sees Bob's photos, name
-and avatar with no trust between B and C. Bob cannot invite Carol.
+person from B. Dan invites Carol on C, and she sees Bob's photos and
+name, with the default avatar and no trust between B and C. Bob cannot
+invite Carol.
 
 Notes for when these epics are broken down:
 

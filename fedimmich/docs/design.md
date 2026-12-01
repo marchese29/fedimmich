@@ -142,12 +142,14 @@ edit shadow users. Shadow users come and go with the peer's directory
 and the trusted-instance list, not through the admin pages. The admin
 user list leaves them out.
 
-**Avatars** work for every shadow user, direct or indirect.
-`profileImagePath` holds a remote URI (see Remote assets), and
+**Avatars** are shown for shadow users from a peer's directory, and only
+for them. `profileImagePath` holds a remote URI (see Remote assets), and
 `GET /users/:id/profile-image` already serves that column through
 `sendFile` (verified), so the resolver fetches and caches it like any
 other file. The URI carries the avatar's change time, so a new avatar is
-a new URI and a new cache entry. How the bytes are authorized is under
+a new URI and a new cache entry. A shadow user the directory never
+supplied has an empty `profileImagePath` and gets Immich's default
+avatar, as a local user without a profile photo does. See Avatars, under
 Transitive access.
 
 ## Shadow albums
@@ -581,21 +583,20 @@ private key, so grants are not bearer tokens.
 
 A person's avatar is served by their own instance at
 `GET /federation/users/<id>/avatar`, signed by the caller like every
-other request. Two cases:
+other request. **Only peers may fetch it.** A peer already has the
+person in its copy of the directory, so the avatar tells it nothing new.
+Grants do not cover avatars.
 
-- **The caller is a peer.** No grant is needed. The peer already has the
-  person in its copy of the directory, avatar included.
-- **The caller is not a peer** (an indirect shadow user's avatar). The
-  caller presents an album grant, as for an asset. The serving instance
-  makes the same checks on the grant, then checks that the person is a
-  member of that album in its own replica, in place of the asset check.
+An instance that is not a peer gets no avatar. Example: C shows Bob's
+photos in album X under his name and handle, which A vouches for, with
+Immich's default avatar.
 
-Example: C shows Bob's avatar. C holds a grant from A for album X. B
-checks the grant, sees that Bob is a member of X, and serves the file.
-
-One gap, accepted: a contributor who has left the album is no longer a
-member, so non-peers cannot fetch their avatar. Their photos still show
-their name, with the default avatar.
+Why not serve avatars under an album grant: anyone can be added to an
+album without doing anything, and their face would then go to an
+instance their own admin never listed. A contributed photo is different,
+because contributing is the consent (see Policy). The home instance
+sends a member's name and handle regardless; no one can be shown in an
+album without them.
 
 ### Policy
 
