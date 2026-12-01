@@ -28,6 +28,7 @@ import { UserAdminResponseDto, UserResponseDto, UserUpdateMeDto } from 'src/dtos
 import { ApiTag, Permission, RouteKey } from 'src/enum.js';
 import { Auth, Authenticated, FileResponse } from 'src/middleware/auth.guard.js';
 import { FileUploadInterceptor } from 'src/middleware/file-upload.interceptor.js';
+import { Resolver } from 'src/fedimmich/resolver.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserService } from 'src/services/user.service.js';
 import { sendFile } from 'src/utils/file.js';
@@ -39,6 +40,7 @@ export class UserController {
   constructor(
     private service: UserService,
     private logger: LoggingRepository,
+    private resolver: Resolver,
   ) {}
 
   @Get()
@@ -244,6 +246,6 @@ export class UserController {
     history: new HistoryBuilder().added('v1').beta('v1').stable('v2'),
   })
   async getProfileImage(@Res() res: Response, @Next() next: NextFunction, @Param() { id }: UUIDParamDto) {
-    await sendFile(res, next, () => this.service.getProfileImage(id), this.logger);
+    await sendFile(res, next, () => this.service.getProfileImage(id), this.logger, this.resolver);
   }
 }
