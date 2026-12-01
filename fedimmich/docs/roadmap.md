@@ -16,8 +16,8 @@ are under Cycles.
 |---|---|---|---|
 | G | Fork groundwork | The server's tests running locally. A migrator for the fork's own tables. The fork's first settings in server config. Every later epic builds on these. | 1–2 days |
 | 1 | Storage resolver | Resolve `fedimmich://` paths through a fetch interface. A size-capped on-disk cache with its index in Postgres. Refuse writes and moves of remote paths; turn their deletes into cache evictions. Stream bulk reads past the cache. Exclude remote assets from every job and integrity query. Tested against a fake peer. | 7–8 days |
-| 2 | Shadow users | Federation tables. Direct and indirect shadow users, and turning indirect into direct when instances peer. `.invalid` emails. No sessions or API keys for shadow users. Admin endpoint guards. Skip notifications. Filter indirect shadow users from `GET /users`. Refuse shadow users as partners, in person sharing and in cluster-group requests, and hide them from those pickers. Avatar URIs in `profileImagePath`. | 4–5 days |
-| 3 | Trust and transport | Instance keypair at a well-known URL. Signed requests (HTTP Message Signatures). WebFinger handles. Trusted-instance list in server config, with the mutual check. Versioned server-to-server API skeleton. | 3–4 days |
+| 2 | Shadow users | The trusted-instance list as a fork setting. Federation tables. Shadow users, direct or indirect by whether their instance is on the list. `.invalid` emails. No sessions or API keys for shadow users. Admin endpoint guards. Skip notifications. Keep shadow users out of `GET /users`; a share-candidates endpoint for the web album share picker. Refuse shadow users as partners, in person sharing and in cluster-group requests. Avatar URIs in `profileImagePath`. | 5–6 days |
+| 3 | Trust and transport | Instance keypair at a well-known URL. Signed requests (HTTP Message Signatures). WebFinger handles. The mutual check on the trusted-instance list. Versioned server-to-server API skeleton. | 3–4 days |
 
 Demo: a hand-inserted remote asset appears in the web app, with bytes
 served by the fake peer.
@@ -87,12 +87,70 @@ Notes:
 - **The cache directory must support hard links.** Checked at startup,
   with a clear error.
 
+### Epic 2 tasks
+
+About 5½ days. Tasks 1 to 3 are new files only. Tasks 4 to 9 change
+Immich code (paths relative to `server/src/`). Order: 1 to 3 in
+sequence, then 4 to 9 in any order.
+
+| # | Task | Contents | Size |
+|---|---|---|---|
+| 1 | Trusted-instance list and shadow-user table | The trusted-instance list as a fork setting (`fedimmich/config.ts`), moved here from epic 3. `fedimmich_shadow_user` through the fork migrator: user ID, instance, handle. A repository with `isShadow(userId)` and `isIndirect(userId, trusted)`. | 1 day |
+| 2 | Creating shadow users | Create a shadow user from (instance, user ID, handle, name, avatar change time), in one transaction: a cluster group, the `user` row and the federation row. The user ID is the person's ID on their own instance. Email is the handle under `.invalid`; no password, no OAuth ID. Calling it again updates name and avatar. Medium tests, including a user turning from indirect to direct when their instance is added to the list. | 1 day |
+| 3 | Avatars | `profileImagePath` holds the avatar URI. A medium test that `GET /users/:id/profile-image` serves a shadow user's avatar from the fake peer, and that a new change time is a new cache entry. | ½ day |
+| 4 | No sessions or API keys | Refuse to create a session or an API key for a shadow user. Sessions are created in two places (`services/session.service.ts`, `createLoginResponse` in `services/base.service.ts`) and API keys in one (`services/api-key.service.ts`). | ½ day |
+| 5 | Admin guards | `services/user-admin.service.ts` refuses update, delete, restore and preference changes for shadow users; reads still work. `grantAdminAccess` in `services/cli.service.ts` refuses them too. | ½ day |
+| 6 | Notifications | `services/notification.service.ts` skips shadow users: the album invite and album update emails, and the in-app cluster-group request notice. | ½ day |
+| 7 | Share candidates | A share-candidates endpoint for an album, in a fork controller: local users and direct shadow users, under the same `publicUsers` rule. The web album share picker (`web/src/lib/services/album.service.ts`) loads from it. The user sync stream is unchanged. | ½ day |
+| 8 | Sharing refusals | Partner create (`services/partner.service.ts`) and cluster-group requests (`services/cluster-group.service.ts`) refuse shadow users. Person sharing gets a test only. | ½ day |
+| 9 | Queries that list all users | A "not a shadow user" predicate on three queries in `repositories/user.repository.ts`: `getList`, `getUserStats` (server statistics) and `getCount` (telemetry). A test per query. | ½ day |
+
+Notes:
+
+- **Shadow users are not created through `createUser`** (`services/
+  base.service.ts`). It requires an admin to exist, hashes a password
+  and emits `UserCreate`, which counts the user in telemetry.
+- **`user.clusterGroupId` is required,** so each shadow user gets a
+  cluster group of its own, as a local user does.
+- **Person sharing is already refused.** It only accepts users in the
+  sharer's cluster group, and joining a group needs a login as the
+  joining user. The test pins that down.
+- **Only the album share picker wants shadow users.** Every other web
+  caller of `GET /users` wants local users, so that list drops shadow
+  users and the album picker gets its own endpoint. Epic 7 extends the
+  same endpoint for remote albums.
+- **Task 7 leaves one choice to its cycle's plan:** regenerate Immich's
+  checked-in OpenAPI spec and SDKs for the new endpoint, or call it from
+  web with a hand-written request.
+- **Nothing calls task 2 outside tests** until the peer sync stream
+  (epic 4).
+- **Direct or indirect is not stored.** A shadow user is indirect when
+  their instance is not on the trusted-instance list, read each time it
+  matters. Nothing has to be updated when the list changes, and there
+  is no promote step. Only the list moves here from epic 3; the mutual
+  check stays there.
+- **The predicate goes only on queries that list all users.** Lookups
+  by ID and joins must still find shadow users: they are album members,
+  asset owners and comment authors. Every such query is in
+  `repositories/user.repository.ts`, and all were checked. The ones not
+  in task 9 need nothing: the user delete job only sees soft-deleted
+  users, and unlinking all OAuth IDs finds none to unlink.
+- **`getList` never returns shadow users,** so it takes no option. That
+  hides them from `GET /users`, memory generation, the admin user list
+  and the CLI's `list-users`. Storage template migration also calls it,
+  only to read storage labels, and shadow users have none. Task 5's
+  guards are still needed: the admin endpoints take a user ID.
+- **The admin CLI was checked command by command.** `grant-admin` is
+  the only one that needs a guard (task 5). `media-location` may print
+  a remote URI among its example paths, and its rewrite is anchored to
+  the folder the admin types, so remote URIs are not changed.
+
 ## Phase 2: Two instances, read-only
 
 | # | Epic | Contents | Size |
 |---|---|---|---|
 | 0 | Test setup | Docker Compose with three instances (A, B, C) and seed users. Every later epic is tested against it. | 1–2 days |
-| 4 | Peer sync stream | Own payload types. User directory and albums. Cursor held by the puller, poke plus slow poll, backfill. Guarded upserts, including the home instance's exception for its albums, checked against the `owner` row in `album_user`. Building shadow albums. Skipping and logging duplicate-checksum assets. Refusing shared links to shadow albums until epic 9. | 1–2 weeks |
+| 4 | Peer sync stream | Own payload types. User directory and albums. Cursor held by the puller, poke plus slow poll, backfill. Guarded upserts, including the home instance's exception for its albums, checked against the `owner` row in `album_user`. Building shadow albums. Raising Immich's album invite and album update events for local members of a shadow album. Skipping and logging duplicate-checksum assets. Refusing shared links to shadow albums until epic 9. | 1–2 weeks |
 | 5 | Serving bytes and grants | `/federation/assets/<id>/<file>`. Issuing and checking album-scoped grants, including the issuer-is-home check. The real fetch behind the resolver. Live-photo video halves. Edited and original files. `/federation/users/<id>/avatar`: open to peers, and to grant holders when the person is a member of the grant's album. | 4–6 days |
 
 Milestone 1: two admins list each other. Dan on A shares an album with
@@ -103,12 +161,13 @@ Bob on B, and Bob browses it in the unmodified mobile app.
 | # | Epic | Contents | Size |
 |---|---|---|---|
 | 6 | Writes | Server-to-server operations. Single routing point. Splitting multi-album requests. Publishing a local asset to the home instance before adding it. Comments and likes read from the home instance. | 1 week |
-| 7 | Invites | Outbox with retries. Home-instance eligibility check. Per-album cross-instance invite setting. Album-scoped candidate list for the web share picker. Refusing shares to indirect shadow users. Three-instance end-to-end tests. | 4–6 days |
+| 7 | Invites | Outbox with retries. Home-instance eligibility check. Per-album cross-instance invite setting. The remote-album case of the share-candidates endpoint. Refusing shares to indirect shadow users. Three-instance end-to-end tests. | 4–6 days |
 | 8 | Video streaming | Proxying real-time streaming sessions to the origin; caching segments. | 2–3 days |
 | 9 | Public links | Per-album setting on the home instance: nobody, owner only, or owner and editors. Registering a link with the home before creating it locally. The home's list of links. Revoking, and deleting links when the setting tightens. Uploads through a link routed as album writes. | 3–4 days |
 
-Milestone 2: Bob contributes photos and comments. Bob invites Carol on C,
-and she sees Bob's photos, name and avatar with no trust between B and C.
+Milestone 2: Bob contributes photos and comments, and invites another
+person from B. Dan invites Carol on C, and she sees Bob's photos, name
+and avatar with no trust between B and C. Bob cannot invite Carol.
 
 Notes for when these epics are broken down:
 
@@ -162,13 +221,14 @@ How the cycles are cut:
 | 4 | Epic 1 task 6: read path. | Small, central | The phase 1 demo | 1 day |
 | 5 | Epic 1 tasks 7–10: write guards, bulk reads, processing rejects, job predicates. | Many small edits | A test per guard and per query | 2½ days |
 | 6 | CI workflow (from Phase 4). | None | A push runs the tests | 1 day |
-| 7 | Epic 2: federation tables. Creating direct and indirect shadow users, and promoting indirect to direct. `.invalid` emails. Avatar URIs. | None; the tables go through the fork migrator | Shadow users can be created and promoted in tests | 2 days |
-| 8 | Epic 2: guards. No sessions or API keys, admin endpoints, notifications, `GET /users`, partners, person sharing, cluster groups. | Many small edits | A test per entry point | 2½ days |
-| 9 | Epic 3: keypair and well-known URL. Signed requests. WebFinger. Trusted-instance list and the mutual check. Versioned API skeleton. | Little | Two keypairs exchange a signed, version-checked request in tests | 3–4 days |
+| 7 | Epic 2 tasks 1–3, fork-only code: trusted-instance list, shadow-user table, creating shadow users, avatars. | None | Shadow users are created in medium tests, turn direct when their instance is listed, and an avatar is served from the fake peer | 2½ days |
+| 8 | Epic 2 tasks 6, 7 and 9, changes to what Immich does: notifications, share candidates, queries that list all users. | A few small edits, and one line in web | A test per change, and the web album share picker lists a shadow user | 1½ days |
+| 9 | Epic 2 tasks 4, 5 and 8, guards: no sessions or API keys, admin guards, sharing refusals. | Many small edits | A test per entry point | 1½ days |
+| 10 | Epic 3: keypair and well-known URL. Signed requests. WebFinger. The mutual check on the trusted-instance list. Versioned API skeleton. | Little | Two keypairs exchange a signed, version-checked request in tests | 3–4 days |
 
-Cycles 1 to 6 follow task breakdowns. **Cycles 7 to 9 are a first
-guess:** epics 2 and 3 have no task breakdown yet, so expect their
-scope and sizes to change when each is planned.
+Cycles 1 to 9 follow task breakdowns. **Cycle 10 is a first guess:**
+epic 3 has no task breakdown yet, so expect its scope and size to
+change when it is planned.
 
 Cycle 4 is the one to review most closely. It puts one decision in the
 path of every file read.
