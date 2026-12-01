@@ -9,6 +9,7 @@ import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
 import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-content-cache-index.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { detectMediaLocation } from 'src/utils/storage.js';
@@ -49,5 +50,6 @@ export const fedimmichProviders: Provider[] = [
       return new Resolver(cache, fetcher);
     },
   },
+  ShadowUserRepository,
   CacheDirectoryCheck,
 ];
