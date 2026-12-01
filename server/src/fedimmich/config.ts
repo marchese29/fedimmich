@@ -1,12 +1,33 @@
 import { join } from 'node:path';
 import z from 'zod';
+import { isValidPeer } from 'src/fedimmich/uri.js';
 
 const GIB = 1024 ** 3;
+
+const trustedInstances = z
+  .string()
+  .default('')
+  .transform((value) => [
+    ...new Set(
+      value
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    ),
+  ])
+  .superRefine((entries, ctx) => {
+    for (const entry of entries) {
+      if (!isValidPeer(entry)) {
+        ctx.addIssue({ code: 'custom', message: `Invalid instance: ${entry}` });
+      }
+    }
+  });
 
 const EnvSchema = z.object({
   FEDIMMICH_REMOTE_CONTENT_CACHE_DIR: z.string().regex(/^\//, 'Must be an absolute path').optional(),
   FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB: z.coerce.number().positive().default(10),
   FEDIMMICH_FAKE_PEER_DIR: z.string().regex(/^\//, 'Must be an absolute path').optional(),
+  FEDIMMICH_TRUSTED_INSTANCES: trustedInstances,
 });
 
 export type FedimmichSettings = {
@@ -15,6 +36,8 @@ export type FedimmichSettings = {
   remoteContentCacheMaxBytes: number;
   /** Absolute. When set, remote files are read from this directory instead of a peer. */
   fakePeerDir?: string;
+  /** Instances whose users are direct peers, as `host` or `host:port`. */
+  trustedInstances: string[];
 };
 
 export const parseFedimmichSettings = (env: NodeJS.ProcessEnv = process.env): FedimmichSettings => {
@@ -29,6 +52,7 @@ export const parseFedimmichSettings = (env: NodeJS.ProcessEnv = process.env): Fe
     remoteContentCacheDir: data.FEDIMMICH_REMOTE_CONTENT_CACHE_DIR,
     remoteContentCacheMaxBytes: Math.floor(data.FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB * GIB),
     fakePeerDir: data.FEDIMMICH_FAKE_PEER_DIR,
+    trustedInstances: data.FEDIMMICH_TRUSTED_INSTANCES,
   };
 };
 

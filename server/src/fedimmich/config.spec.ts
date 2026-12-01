@@ -1,14 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import { parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
 
+const parse = (value?: string) => parseFedimmichSettings({ FEDIMMICH_TRUSTED_INSTANCES: value }).trustedInstances;
+
 describe(parseFedimmichSettings.name, () => {
   it('uses the defaults', () => {
     expect(parseFedimmichSettings({})).toEqual({
       remoteContentCacheDir: undefined,
       remoteContentCacheMaxBytes: 10 * 1024 ** 3,
       fakePeerDir: undefined,
+      trustedInstances: [],
     });
   });
+
+  it('reads the trusted instances', () => {
+    expect(parse('b.example')).toEqual(['b.example']);
+    expect(parse(' b.example , c.example:2283,,b.example ')).toEqual(['b.example', 'c.example:2283']);
+    expect(parse('')).toEqual([]);
+  });
+
+  it.each(['B.example', 'b.example/path', 'b.example:0', 'b.example,bad_host'])(
+    'rejects the trusted instances %s',
+    (value) => {
+      expect(() => parseFedimmichSettings({ FEDIMMICH_TRUSTED_INSTANCES: value })).toThrow(
+        'FEDIMMICH_TRUSTED_INSTANCES',
+      );
+    },
+  );
 
   it('reads each variable', () => {
     expect(
@@ -21,6 +39,7 @@ describe(parseFedimmichSettings.name, () => {
       remoteContentCacheDir: '/data/rcc',
       remoteContentCacheMaxBytes: 512 * 1024 ** 2,
       fakePeerDir: '/data/peer',
+      trustedInstances: [],
     });
   });
 
@@ -45,7 +64,7 @@ describe(parseFedimmichSettings.name, () => {
 });
 
 describe(resolveRemoteContentCacheDir.name, () => {
-  const base = { remoteContentCacheMaxBytes: 1 };
+  const base = { remoteContentCacheMaxBytes: 1, trustedInstances: [] };
 
   it('defaults to a directory under the media location', () => {
     expect(resolveRemoteContentCacheDir(base, '/usr/src/app/upload')).toBe(
