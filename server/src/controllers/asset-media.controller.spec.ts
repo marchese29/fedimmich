@@ -3,6 +3,7 @@ import { AssetMediaController } from 'src/controllers/asset-media.controller.js'
 import { AssetMediaStatus } from 'src/dtos/asset-media-response.dto.js';
 import { AssetMediaSize } from 'src/dtos/asset-media.dto.js';
 import { AssetMetadataKey } from 'src/enum.js';
+import { Resolver } from 'src/fedimmich/resolver.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
 import { factory } from 'test/small.factory.js';
@@ -33,6 +34,7 @@ describe(AssetMediaController.name, () => {
     ctx = await controllerSetup(AssetMediaController, [
       { provide: LoggingRepository, useValue: automock(LoggingRepository, { strict: false }) },
       { provide: AssetMediaService, useValue: service },
+      { provide: Resolver, useValue: {} },
     ]);
     return () => ctx.close();
   });
