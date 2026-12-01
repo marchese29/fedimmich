@@ -21,7 +21,7 @@ const FILE_PART = '[A-Za-z0-9][A-Za-z0-9_-]*';
 const ASSET_FILE_RE = new RegExp(String.raw`^${FILE_PART}(?:\.${FILE_PART})*\.[A-Za-z0-9]+$`);
 const AVATAR_FILE_RE = /^[0-9]+\.[A-Za-z0-9]+$/;
 
-const isValidPeer = (peer: string): boolean => {
+export const isValidPeer = (peer: string): boolean => {
   if (peer.length > MAX_PEER_LENGTH || !PEER_RE.test(peer)) {
     return false;
   }
