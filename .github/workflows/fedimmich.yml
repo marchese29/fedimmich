@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   pull_request:
   push:
+    branches: [main]
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -23,6 +24,9 @@ jobs:
 
       - name: Setup Mise
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: 2026.10.5
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run ci-unit
         run: mise run //server:ci-unit
@@ -41,6 +45,9 @@ jobs:
 
       - name: Setup Mise
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: 2026.10.5
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run ci-medium
         run: mise run //server:ci-medium
@@ -69,6 +76,9 @@ jobs:
 
       - name: Setup Mise
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: 2026.10.5
+          github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install server dependencies
         run: pnpm install --frozen-lockfile
