@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { UserController } from 'src/controllers/user.controller.js';
+import { Resolver } from 'src/fedimmich/resolver.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserService } from 'src/services/user.service.js';
 import { errorDto } from 'test/medium/responses.js';
@@ -13,6 +14,7 @@ describe(UserController.name, () => {
     ctx = await controllerSetup(UserController, [
       { provide: LoggingRepository, useValue: automock(LoggingRepository, { strict: false }) },
       { provide: UserService, useValue: service },
+      { provide: Resolver, useValue: {} },
     ]);
     return () => ctx.close();
   });

@@ -4,6 +4,8 @@ import { access, constants } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { promisify } from 'node:util';
 import { CacheControl } from 'src/enum.js';
+import type { CachePin } from 'src/fedimmich/remote-content-cache.js';
+import type { Resolver } from 'src/fedimmich/resolver.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { onRouteError } from 'src/utils/logger.js';
@@ -49,15 +51,21 @@ export const sendFile = async (
   next: NextFunction,
   handler: () => Promise<ImmichFileResponse> | ImmichFileResponse,
   logger: LoggingRepository,
+  resolver?: Resolver,
 ): Promise<void> => {
   // promisified version of 'res.sendFile' for cleaner async handling
   const _sendFile = (path: string, options: SendFileOptions) =>
     promisify<string, SendFileOptions>(res.sendFile).bind(res)(path, options);
 
+  let pin: CachePin | undefined;
   try {
     const file = await handler();
 
-    await access(file.path, constants.R_OK);
+    pin = resolver ? await resolver.acquire(file.path) : { path: file.path, release: () => Promise.resolve() };
+    const release = pin.release;
+    res.once('close', () => void release());
+
+    await access(pin.path, constants.R_OK);
 
     const cacheControlHeader = cacheControlHeaders[file.cacheControl];
     if (cacheControlHeader) {
@@ -70,12 +78,14 @@ export const sendFile = async (
       res.header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.fileName)}`);
     }
 
-    return await _sendFile(file.path, { dotfiles: 'allow' });
+    return await _sendFile(pin.path, { dotfiles: 'allow' });
   } catch (error: Error | any) {
     const { canWrite } = onRouteError(undefined, res, error, logger);
     if (canWrite) {
       next(new NotFoundException());
     }
+  } finally {
+    await pin?.release();
   }
 };
 

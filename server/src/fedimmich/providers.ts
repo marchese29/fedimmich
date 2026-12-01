@@ -1,0 +1,53 @@
+import { Injectable, OnApplicationBootstrap, Provider } from '@nestjs/common';
+import { Kysely } from 'kysely';
+import { KYSELY_MODULE_CONNECTION_TOKEN } from 'nestjs-kysely';
+import { existsSync } from 'node:fs';
+import { checkCacheDirectory } from 'src/fedimmich/cache-directory.js';
+import { FedimmichSettings, parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
+import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
+import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
+import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-content-cache-index.js';
+import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
+import { Resolver } from 'src/fedimmich/resolver.js';
+import { ConfigRepository } from 'src/repositories/config.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { detectMediaLocation } from 'src/utils/storage.js';
+
+export const createFetcher = (settings: FedimmichSettings): RemoteFetcher =>
+  settings.fakePeerDir ? new DirectoryFetcher(settings.fakePeerDir) : new NoPeerFetcher();
+
+const cacheDirectory = (configRepository: ConfigRepository) => {
+  const mediaLocation = detectMediaLocation(configRepository.getEnv().storage.mediaLocation, existsSync);
+  return { mediaLocation, dir: resolveRemoteContentCacheDir(parseFedimmichSettings(), mediaLocation) };
+};
+
+/** Fails startup, after Immich's own mount checks, if the cache directory is unusable. */
+@Injectable()
+export class CacheDirectoryCheck implements OnApplicationBootstrap {
+  constructor(private configRepository: ConfigRepository) {}
+
+  async onApplicationBootstrap() {
+    const { dir, mediaLocation } = cacheDirectory(this.configRepository);
+    await checkCacheDirectory(dir, mediaLocation);
+  }
+}
+
+export const fedimmichProviders: Provider[] = [
+  {
+    provide: Resolver,
+    inject: [KYSELY_MODULE_CONNECTION_TOKEN(), ConfigRepository, LoggingRepository],
+    useFactory: (db: Kysely<any>, configRepository: ConfigRepository, logger: LoggingRepository) => {
+      const settings = parseFedimmichSettings();
+      const fetcher = createFetcher(settings);
+      const cache = new RemoteContentCache({
+        dir: cacheDirectory(configRepository).dir,
+        index: new PostgresRemoteContentCacheIndex(db),
+        fetcher,
+        maxBytes: settings.remoteContentCacheMaxBytes,
+        logger,
+      });
+      return new Resolver(cache, fetcher);
+    },
+  },
+  CacheDirectoryCheck,
+];

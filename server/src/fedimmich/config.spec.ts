@@ -6,6 +6,7 @@ describe(parseFedimmichSettings.name, () => {
     expect(parseFedimmichSettings({})).toEqual({
       remoteContentCacheDir: undefined,
       remoteContentCacheMaxBytes: 10 * 1024 ** 3,
+      fakePeerDir: undefined,
     });
   });
 
@@ -14,15 +15,18 @@ describe(parseFedimmichSettings.name, () => {
       parseFedimmichSettings({
         FEDIMMICH_REMOTE_CONTENT_CACHE_DIR: '/data/rcc',
         FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB: '0.5',
+        FEDIMMICH_FAKE_PEER_DIR: '/data/peer',
       }),
     ).toEqual({
       remoteContentCacheDir: '/data/rcc',
       remoteContentCacheMaxBytes: 512 * 1024 ** 2,
+      fakePeerDir: '/data/peer',
     });
   });
 
   it.each([
     ['FEDIMMICH_REMOTE_CONTENT_CACHE_DIR', 'relative/path'],
+    ['FEDIMMICH_FAKE_PEER_DIR', 'relative/path'],
     ['FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB', '0'],
     ['FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB', '-1'],
     ['FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB', 'lots'],

@@ -207,9 +207,11 @@ kept at the end. A shadow user's avatar uses a second form,
 ### Resolver
 
 One function turns a stored path into a local path. Local paths pass
-through. Remote URIs are fetched into an on-disk cache. It is called in
-the repository layer, so services stay unaware of where a file lives, and
-the same bytes come back regardless of origin.
+through. Remote URIs are fetched into an on-disk cache. Client reads
+resolve in `sendFile`, so services stay unaware of where a file lives,
+and the same bytes come back regardless of origin. The storage
+repository does not resolve: its read methods reject remote paths, so a
+job that reaches one fails loudly.
 
 The cache has a design of its own: [cache-design.md](cache-design.md).
 What the rest of this design relies on:
