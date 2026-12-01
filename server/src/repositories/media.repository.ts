@@ -20,6 +20,7 @@ import {
   HevcProfile,
   LogLevel,
 } from 'src/enum.js';
+import { assertLocal } from 'src/fedimmich/guard.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import type {
   Bitmap,
@@ -71,6 +72,7 @@ export class MediaRepository {
   @throws if the file cannot be read
   */
   async getEmbeddedImages(input: string, tags: string[]): Promise<EmbeddedImage[]> {
+    assertLocal(input, 'getEmbeddedImages');
     // tags are named explicitly because -all skips some, e.g. JpgFromRaw in RW2
     const result = await exiftool.read(input, {
       readArgs: ['-g1', '-a', '-n', '-b', '-PhotometricInterpretation', ...tags.map((tag) => `-${tag}`)],
@@ -93,6 +95,7 @@ export class MediaRepository {
   }
 
   async writeExif(tags: Partial<Exif>, output: string): Promise<boolean> {
+    assertLocal(output, 'writeExif');
     try {
       const tagsToWrite: WriteTags = {
         ExifImageWidth: tags.exifImageWidth,
@@ -129,6 +132,8 @@ export class MediaRepository {
   }
 
   async copyTagGroup(tagGroup: string, source: string, target: string): Promise<boolean> {
+    assertLocal(source, 'copyTagGroup');
+    assertLocal(target, 'copyTagGroup');
     try {
       await exiftool.write(
         target,
@@ -146,6 +151,9 @@ export class MediaRepository {
   }
 
   async decodeImage(input: string | Buffer, options: Decode): Promise<Bitmap> {
+    if (typeof input === 'string') {
+      assertLocal(input, 'decodeImage');
+    }
     const bitmap = await decodeImage(input, options);
     // the pixels are outside the JS heap, so they are freed by scope rather than left to the garbage collector
     return Object.assign(bitmap, { [Symbol.dispose]: () => bitmap.close() });
@@ -168,7 +176,8 @@ export class MediaRepository {
     return { crop: crop && { left: crop.x, top: crop.y, width: crop.width, height: crop.height }, steps, size, fit };
   }
 
-  generateThumbnail(image: Bitmap, options: GenerateThumbnailOptions, output: string): Promise<void> {
+  async generateThumbnail(image: Bitmap, options: GenerateThumbnailOptions, output: string): Promise<void> {
+    assertLocal(output, 'generateThumbnail');
     const { size, fit, edits, ...encode } = options;
     return image.save(output, encode, this.transform({ size, fit, edits }));
   }
@@ -180,6 +189,7 @@ export class MediaRepository {
   }
 
   async probe(input: string, options?: ProbeOptions): Promise<VideoInfo> {
+    assertLocal(input, 'probe');
     const results = await probe(input, options?.countFrames ? ['-count_packets'] : []); // gets frame count quickly: https://stackoverflow.com/a/28376817
     return {
       format: {
@@ -238,6 +248,7 @@ export class MediaRepository {
   Scanning packets for keyframes in JS is much faster than -skip_frame nokey since it avoids decoding the video.
   */
   probePackets(input: string, streamIndex: number): Promise<VideoPacketInfo | null> {
+    assertLocal(input, 'probePackets');
     const ffprobe = spawn(
       'ffprobe',
       [
@@ -325,6 +336,10 @@ export class MediaRepository {
   }
 
   transcode(input: string, output: string | Writable, options: TranscodeCommand): Promise<void> {
+    assertLocal(input, 'transcode');
+    if (typeof output === 'string') {
+      assertLocal(output, 'transcode');
+    }
     if (!options.twoPass) {
       return new Promise((resolve, reject) => {
         this.configureFfmpegCall(input, output, options)
@@ -374,7 +389,10 @@ export class MediaRepository {
     return Buffer.concat(chunks);
   }
 
-  getImageMetadata(input: string | Buffer): Promise<ImageDimensions> {
+  async getImageMetadata(input: string | Buffer): Promise<ImageDimensions> {
+    if (typeof input === 'string') {
+      assertLocal(input, 'getImageMetadata');
+    }
     return imageDimensions(input);
   }
 

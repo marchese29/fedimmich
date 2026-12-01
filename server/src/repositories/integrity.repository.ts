@@ -3,6 +3,7 @@ import { sql, type Insertable, type Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetFileType, IntegrityReport } from 'src/enum.js';
+import { notRemote } from 'src/fedimmich/not-remote.js';
 import { DB } from 'src/schema/index.js';
 import { IntegrityReportTable } from 'src/schema/tables/integrity-report.table.js';
 
@@ -134,12 +135,13 @@ export class IntegrityRepository {
         join.onRef('asset.id', '=', 'asset_file.assetId').on('asset_file.type', '=', AssetFileType.EncodedVideo),
       )
       .select(['originalPath', 'asset_file.path as encodedVideoPath'])
+      .where(notRemote('asset.originalPath'))
       .stream();
   }
 
   @GenerateSql({ params: [], stream: true })
   streamAllAssetFilePaths() {
-    return this.db.selectFrom('asset_file').select(['path']).stream();
+    return this.db.selectFrom('asset_file').select(['path']).where(notRemote('asset_file.path')).stream();
   }
 
   @GenerateSql({ params: [], stream: true })
@@ -149,6 +151,7 @@ export class IntegrityRepository {
         eb
           .selectFrom('asset')
           .where('asset.deletedAt', 'is', null)
+          .where(notRemote('asset.originalPath'))
           .select('asset.originalPath as path')
           .select((eb) => [
             eb.ref('asset.id').$castTo<string | null>().as('assetId'),
@@ -157,6 +160,7 @@ export class IntegrityRepository {
           .unionAll(
             eb
               .selectFrom('asset_file')
+              .where(notRemote('asset_file.path'))
               .select(['path'])
               .select((eb) => [
                 sql<string | null>`null::uuid`.as('assetId'),
@@ -201,6 +205,7 @@ export class IntegrityRepository {
         'integrity_report.id as reportId',
       ])
       .where('asset.isExternal', '=', sql.lit(false))
+      .where(notRemote('asset.originalPath'))
       .$if(startMarker !== undefined, (qb) => qb.where('asset.createdAt', '>=', startMarker!))
       .orderBy('asset.createdAt', 'asc')
       .stream();

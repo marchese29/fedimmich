@@ -1,5 +1,5 @@
 import { Matcher, WalkOrderedBatch, walk, walkOrdered } from '@immich/walkrs';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ZipArchive } from 'archiver';
 import { ChokidarOptions, watch as chokidarWatch } from 'chokidar';
 import {
@@ -17,6 +17,9 @@ import path from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { createGunzip, createGzip } from 'node:zlib';
 import { CrawlOptionsDto, MatchOptionsDto, WalkOptionsDto } from 'src/dtos/library.dto.js';
+import { RemotePathError, assertLocal } from 'src/fedimmich/guard.js';
+import { Resolver } from 'src/fedimmich/resolver.js';
+import { isRemote } from 'src/fedimmich/uri.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 
@@ -52,11 +55,17 @@ export interface DiskUsage {
 
 @Injectable()
 export class StorageRepository {
-  constructor(private logger: LoggingRepository) {
+  constructor(
+    private logger: LoggingRepository,
+    @Optional() private resolver?: Resolver,
+  ) {
     this.logger.setContext(StorageRepository.name);
   }
 
   realpath(filepath: string) {
+    if (isRemote(filepath)) {
+      return Promise.resolve(filepath);
+    }
     return fs.realpath(filepath);
   }
 
@@ -69,14 +78,18 @@ export class StorageRepository {
   }
 
   copyFile(source: string, target: string) {
+    assertLocal(source, 'copyFile');
+    assertLocal(target, 'copyFile');
     return fs.copyFile(source, target);
   }
 
   stat(filepath: string) {
+    assertLocal(filepath, 'stat');
     return fs.stat(filepath);
   }
 
   createFile(filepath: string, buffer: Buffer) {
+    assertLocal(filepath, 'createFile');
     return fs.writeFile(filepath, buffer, { flag: 'wx' });
   }
 
@@ -84,35 +97,86 @@ export class StorageRepository {
     filepath: string,
     { flags = 'wx', flush = true }: { flags?: 'wx' | 'w' | 'a'; flush?: boolean } = {},
   ): Writable {
+    assertLocal(filepath, 'createWriteStream');
     return createWriteStream(filepath, { flags, flush, highWaterMark: 1024 * 1024 });
   }
 
   createOrOverwriteFile(filepath: string, buffer: Buffer) {
+    assertLocal(filepath, 'createOrOverwriteFile');
     return fs.writeFile(filepath, buffer, { flag: 'w' });
   }
 
   overwriteFile(filepath: string, buffer: Buffer) {
+    assertLocal(filepath, 'overwriteFile');
     return fs.writeFile(filepath, buffer, { flag: 'r+' });
   }
 
   rename(source: string, target: string) {
+    assertLocal(source, 'rename');
+    assertLocal(target, 'rename');
     return fs.rename(source, target);
   }
 
   utimes(filepath: string, atime: Date, mtime: Date) {
+    assertLocal(filepath, 'utimes');
     return fs.utimes(filepath, atime, mtime);
   }
 
   createZipStream(): ImmichZipStream {
     const archive = new ZipArchive({ store: true });
 
-    const addFile = (input: string, filename: string) => {
-      archive.file(input, { name: filename, mode: 0o644 });
+    // archiver starts reading an appended stream at once, so remote files are
+    // appended one at a time, each after the previous entry is written
+    const remotes: { input: string; name: string }[] = [];
+    let current: string | undefined;
+    let done: (() => void) | undefined;
+
+    const advance = () => {
+      const next = remotes.shift();
+      if (!next) {
+        void archive.finalize().then(done);
+        return;
+      }
+      current = next.name;
+      const source = Readable.from(this.openRemote(next.input));
+      source.on('error', (error) => {
+        archive.destroy(error);
+        done?.();
+      });
+      archive.append(source, { name: next.name, mode: 0o644 });
     };
 
-    const finalize = () => archive.finalize();
+    archive.on('entry', (entry: { name: string }) => {
+      if (current === undefined || entry.name !== current) {
+        return;
+      }
+      current = undefined;
+      advance();
+    });
+
+    const addFile = (input: string, filename: string) => {
+      if (!isRemote(input)) {
+        archive.file(input, { name: filename, mode: 0o644 });
+        return;
+      }
+      if (!this.resolver) {
+        throw new RemotePathError('createZipStream', input);
+      }
+      remotes.push({ input, name: filename });
+    };
+
+    const finalize = () =>
+      new Promise<void>((resolve) => {
+        done = resolve;
+        advance();
+      });
 
     return { stream: archive, addFile, finalize };
+  }
+
+  private async *openRemote(input: string) {
+    const { stream } = await this.resolver!.openStream(input);
+    yield* stream;
   }
 
   createGzip(): PassThrough {
@@ -124,10 +188,12 @@ export class StorageRepository {
   }
 
   createPlainReadStream(filepath: string): Readable {
+    assertLocal(filepath, 'createPlainReadStream');
     return createReadStream(filepath);
   }
 
   async createReadStream(filepath: string, mimeType?: string | null): Promise<ImmichReadStream> {
+    assertLocal(filepath, 'createReadStream');
     const { size } = await fs.stat(filepath);
     await fs.access(filepath, constants.R_OK);
     return {
@@ -138,6 +204,7 @@ export class StorageRepository {
   }
 
   async readFile(filepath: string, options?: ReadOptionsWithBuffer<Buffer>): Promise<Buffer> {
+    assertLocal(filepath, 'readFile');
     // read a slice
     if (options) {
       const file = await fs.open(filepath);
@@ -154,11 +221,13 @@ export class StorageRepository {
   }
 
   async readJsonFile<T>(filepath: string): Promise<T> {
+    assertLocal(filepath, 'readJsonFile');
     const file = await fs.readFile(filepath, 'utf8');
     return JSON.parse(file) as T;
   }
 
   async checkFileExists(filepath: string, mode = constants.F_OK): Promise<boolean> {
+    assertLocal(filepath, 'checkFileExists');
     try {
       await fs.access(filepath, mode);
       return true;
@@ -168,6 +237,10 @@ export class StorageRepository {
   }
 
   async unlink(file: string) {
+    if (isRemote(file)) {
+      await this.resolver?.evict(file);
+      return;
+    }
     try {
       await fs.unlink(file);
     } catch (error) {

@@ -10,6 +10,7 @@ import {
   StorageFolder,
   UserPathType,
 } from 'src/enum.js';
+import { isRemote } from 'src/fedimmich/uri.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { CryptoRepository } from 'src/repositories/crypto.repository.js';
@@ -198,6 +199,10 @@ export class StorageCore {
   async moveFile(request: MoveRequest) {
     const { entityId, ownerId, pathType, oldPath, newPath, assetInfo } = request;
     if (!oldPath || oldPath === newPath) {
+      return;
+    }
+
+    if (isRemote(oldPath)) {
       return;
     }
 

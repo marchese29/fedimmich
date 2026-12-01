@@ -209,6 +209,7 @@ where
       )
     )
   )
+  and "asset"."originalPath" not like $1
 
 -- AssetJobRepository.getForMigrationJob
 select
@@ -473,6 +474,7 @@ where
   "asset"."deletedAt" is null
   and "asset"."visibility" in ('archive', 'timeline')
   and "job_status"."duplicatesDetectedAt" is null
+  and "asset"."originalPath" not like $1
 
 -- AssetJobRepository.streamForEncodeClip
 select
@@ -498,6 +500,7 @@ where
     where
       "assetId" = "asset"."id"
   )
+  and "asset"."originalPath" not like $3
 
 -- AssetJobRepository.getForClipEncoding
 select
@@ -718,6 +721,7 @@ where
       and "asset_file"."type" = 'encoded_video'
   )
   and "asset"."deletedAt" is null
+  and "asset"."originalPath" not like $1
 
 -- AssetJobRepository.getForVideoConversion
 select
@@ -839,6 +843,7 @@ where
     or "asset_job_status"."assetId" is null
   )
   and "asset"."deletedAt" is null
+  and "asset"."originalPath" not like $1
 
 -- AssetJobRepository.getForStorageTemplateJob
 select
@@ -922,6 +927,7 @@ from
 where
   "asset"."deletedAt" is null
   and "asset"."visibility" != $2
+  and "asset"."originalPath" not like $3
 
 -- AssetJobRepository.streamForDeletedJob
 select
@@ -946,6 +952,7 @@ where
       "asset_file"."assetId" = "asset"."id"
       and "asset_file"."type" = $1
   )
+  and "asset"."originalPath" not like $2
 
 -- AssetJobRepository.streamForDetectFacesJob
 select
@@ -964,6 +971,7 @@ where
       "assetId" = "asset"."id"
       and "asset_file"."type" = $2
   )
+  and "asset"."originalPath" not like $3
 order by
   "asset"."fileCreatedAt" desc
 
@@ -977,6 +985,7 @@ where
   "asset_job_status"."ocrAt" is null
   and "asset"."deletedAt" is null
   and "asset"."visibility" != $1
+  and "asset"."originalPath" not like $2
 
 -- AssetJobRepository.streamForMigrationJob
 select
@@ -985,6 +994,7 @@ from
   "asset"
 where
   "asset"."deletedAt" is null
+  and "asset"."originalPath" not like $1
 
 -- AssetJobRepository.getForAssetUploadCleanupJob
 select
