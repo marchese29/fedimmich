@@ -62,8 +62,7 @@ export const sendFile = async (
     const file = await handler();
 
     pin = resolver ? await resolver.acquire(file.path) : { path: file.path, release: () => Promise.resolve() };
-    const release = pin.release;
-    res.once('close', () => void release());
+    res.once('close', () => void pin?.release());
 
     await access(pin.path, constants.R_OK);
 
