@@ -127,7 +127,9 @@ Notes for when these epics are broken down:
   locally (task G1). About 1 day.
 - A scripted rebase onto each new Immich release. The first one past
   `v3.4.2` picks up `getDownloadFile`; remote paths must take its
-  `originalFileName` branch (see the design, under Resolver). About
+  `originalFileName` branch (see the design, under Resolver). The script
+  must also disable any upstream workflow the rebase adds
+  (`gh workflow disable`), since new workflows start active. About
   1 day.
 
 ## Cycles
