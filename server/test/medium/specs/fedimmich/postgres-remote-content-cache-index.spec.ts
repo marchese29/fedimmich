@@ -1,9 +1,9 @@
 import { Kysely, sql } from 'kysely';
-import { describeRemoteContentCacheIndex } from 'src/fedimmich/remote-content-cache-index.contract.js';
 import {
   PostgresRemoteContentCacheIndex,
   REMOTE_CONTENT_CACHE_EVICTION_LOCK,
 } from 'src/fedimmich/postgres-remote-content-cache-index.js';
+import { describeRemoteContentCacheIndex } from 'src/fedimmich/remote-content-cache-index.contract.js';
 import type { RemoteContentCacheRow } from 'src/fedimmich/remote-content-cache-index.js';
 import { getKyselyConfig } from 'src/utils/database.js';
 import { getKyselyDB } from 'test/utils.js';

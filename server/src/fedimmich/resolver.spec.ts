@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -93,9 +93,9 @@ describe(Resolver.name, () => {
     });
 
     it('releases the pin when the callback throws', async () => {
-      await expect(
-        resolver.withLocalFile(REMOTE, () => Promise.reject(new Error('callback failed'))),
-      ).rejects.toThrow('callback failed');
+      await expect(resolver.withLocalFile(REMOTE, () => Promise.reject(new Error('callback failed')))).rejects.toThrow(
+        'callback failed',
+      );
 
       expect(await listFiles(join(cacheDir, 'pins'))).toEqual([]);
     });

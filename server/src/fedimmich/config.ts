@@ -4,15 +4,9 @@ import z from 'zod';
 const GIB = 1024 ** 3;
 
 const EnvSchema = z.object({
-  FEDIMMICH_REMOTE_CONTENT_CACHE_DIR: z
-    .string()
-    .regex(/^\//, 'Must be an absolute path')
-    .optional(),
+  FEDIMMICH_REMOTE_CONTENT_CACHE_DIR: z.string().regex(/^\//, 'Must be an absolute path').optional(),
   FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB: z.coerce.number().positive().default(10),
-  FEDIMMICH_FAKE_PEER_DIR: z
-    .string()
-    .regex(/^\//, 'Must be an absolute path')
-    .optional(),
+  FEDIMMICH_FAKE_PEER_DIR: z.string().regex(/^\//, 'Must be an absolute path').optional(),
 });
 
 export type FedimmichSettings = {

@@ -24,7 +24,13 @@ export const REMOTE_CONTENT_CACHE_EVICTION_LOCK = 73_431_001;
 const ageMsExpression = sql<number>`(extract(epoch from now() - "createdAt") * 1000)::float8`;
 const ageMs = ageMsExpression.as('ageMs');
 
-type RowResult = { id: string; uri: string; state: RemoteContentCacheState; size: string | number | null; ageMs: number };
+type RowResult = {
+  id: string;
+  uri: string;
+  state: RemoteContentCacheState;
+  size: string | number | null;
+  ageMs: number;
+};
 
 const toRow = (row: RowResult): RemoteContentCacheRow => ({
   id: row.id,
