@@ -22,6 +22,11 @@ local file.
 "Copy to library" has no code in v3.4.2 (`AssetService.copy` never copies
 original bytes), so there was nothing to guard.
 
+Demo passed on the dev stack with `fedimmich/demo/remote-asset.sql` and
+the fake peer: thumbnail and metadata "All" runs left the remote asset's
+EXIF alone, the album zip held the peer's original byte for byte without a
+cache row, and a permanent delete evicted its cache row and file.
+
 Other asset streams reviewed and left alone: `getDeletedIds` (must reach
 remote rows), `library.repository.ts` `streamAssetIds` (by library),
 `download.repository.ts` (user-requested), `getAllFaces` (no face rows for
