@@ -125,6 +125,13 @@ A `.invalid` address cannot collide with a real account, cannot match an
 OAuth profile, and cannot receive mail. Notifications to shadow users are
 skipped outright.
 
+**Handles** are `local@host` with no port (RFC 7565). The instance name
+may carry a port (`b.example:2283`); the handle's host must equal the
+instance's host. The user ID is the person's ID on their own instance,
+the name is as the directory gives it, and the other `user` columns take
+their defaults. A changed handle updates the email, name and avatar in
+one upsert.
+
 **Login is blocked** at every entry point (verified):
 
 | Entry point | Blocked by |
@@ -147,7 +154,8 @@ for them. `profileImagePath` holds a remote URI (see Remote assets), and
 `GET /users/:id/profile-image` already serves that column through
 `sendFile` (verified), so the resolver fetches and caches it like any
 other file. The URI carries the avatar's change time, so a new avatar is
-a new URI and a new cache entry. A shadow user the directory never
+a new URI and a new cache entry. The directory sends the avatar's file
+extension with its change time, since the URI needs both. A shadow user the directory never
 supplied has an empty `profileImagePath` and gets Immich's default
 avatar, as a local user without a profile photo does. See Avatars, under
 Transitive access.
@@ -207,6 +215,12 @@ admin does not trust.
   share one album row. The album is removed when its last local member is.
 - **Shadow albums are read replicas.** Every change is sent to the home
   instance first and applied locally only after it is accepted.
+- **A user ID overlap is refused.** A user ID that already belongs to a
+  local user, or to a shadow user of another instance, is never
+  overwritten. Random UUIDs do not overlap by accident; the real cases
+  are an instance cloned from another's database and an instance that
+  changed its hostname. Both are unsupported for now. A peer claiming a
+  local user's ID is refused for the same reason.
 - **Duplicate checksums are skipped.** Immich allows one owner two assets
   with the same checksum only when they are in external libraries
   (verified, unique indexes on `asset`). Remote rows have no library, so
@@ -695,8 +709,6 @@ These affect effort, not design.
   `integrity.repository.ts` selects assets on its own. Moves and deletes
   are already safe centrally: the storage repository refuses moves of
   remote paths and turns their deletes into cache evictions.
-- The other user properties a shadow user needs, and what each holds.
-  For example, the name could be the full handle.
 
 ## Repository layout
 
