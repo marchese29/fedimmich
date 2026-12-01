@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { BinaryField, DefaultReadTaskOptions, ExifTool, ReadTaskOptions, Tags } from 'exiftool-vendored';
 import geotz from 'geo-tz';
+import { assertLocal } from 'src/fedimmich/guard.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 
@@ -127,6 +128,7 @@ export class MetadataRepository {
   }
 
   readTags(path: string): Promise<ImmichTags> {
+    assertLocal(path, 'readTags');
     const options: ReadTaskOptions | undefined = mimeTypes.isVideo(path) ? { readArgs: ['-ee'] } : undefined;
 
     return this.exiftool.read(path, options).catch((error) => {
@@ -136,10 +138,12 @@ export class MetadataRepository {
   }
 
   extractBinaryTag(path: string, tagName: string): Promise<Buffer> {
+    assertLocal(path, 'extractBinaryTag');
     return this.exiftool.extractBinaryTagToBuffer(tagName, path);
   }
 
   async writeTags(path: string, tags: Partial<Tags>): Promise<void> {
+    assertLocal(path, 'writeTags');
     // If exiftool assigns a field with ^= instead of =, empty values will be written too.
     // Since exiftool-vendored doesn't support an option for this, we append the ^ to the name of the tag instead.
     // https://exiftool.org/exiftool_pod.html#:~:text=is%20used%20to%20write%20an%20empty%20string

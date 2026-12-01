@@ -101,12 +101,16 @@ from
   "asset"
   left join "asset_file" on "asset"."id" = "asset_file"."assetId"
   and "asset_file"."type" = $1
+where
+  "asset"."originalPath" not like $2
 
 -- IntegrityRepository.streamAllAssetFilePaths
 select
   "path"
 from
   "asset_file"
+where
+  "asset_file"."path" not like $1
 
 -- IntegrityRepository.streamAssetPathsForMissingFiles
 select
@@ -124,6 +128,7 @@ from
       "asset"
     where
       "asset"."deletedAt" is null
+      and "asset"."originalPath" not like $1
     union all
     select
       "path",
@@ -131,8 +136,10 @@ from
       "asset_file"."id" as "fileAssetId"
     from
       "asset_file"
+    where
+      "asset_file"."path" not like $2
   ) as "allPaths"
-  left join "integrity_report" on "integrity_report"."type" = $1
+  left join "integrity_report" on "integrity_report"."type" = $3
   and (
     "integrity_report"."assetId" = "allPaths"."assetId"
     or "integrity_report"."fileAssetId" = "allPaths"."fileAssetId"
@@ -152,7 +159,8 @@ from
 where
   "asset"."deletedAt" is null
   and "asset"."isExternal" = false
-  and "asset"."createdAt" >= $2
+  and "asset"."originalPath" not like $2
+  and "asset"."createdAt" >= $3
 order by
   "asset"."createdAt" asc
 
