@@ -1,0 +1,103 @@
+name: Fedimmich
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions: {}
+env:
+  MISE_LOCKED: '1'
+jobs:
+  server-unit:
+    name: Test & Lint Server
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Mise
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: 2026.10.5
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run ci-unit
+        run: mise run //server:ci-unit
+
+  server-medium:
+    name: Medium Tests (Server)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Setup Mise
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: 2026.10.5
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run ci-medium
+        run: mise run //server:ci-medium
+
+  server-sql:
+    name: SQL Up To Date
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3@sha256:dbf18b3ffea4a81434c65b71e20d27203baf903a0275f4341e4c16dfd901fd67
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_USER: postgres
+          POSTGRES_DB: immich
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        ports:
+          - 5432:5432
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Mise
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: 2026.10.5
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install server dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build plugins
+        run: mise //:plugins
+
+      - name: Build the app
+        run: mise //server:build
+
+      - name: Run migrations
+        run: pnpm --filter immich migrations:run
+        env:
+          DB_URL: postgres://postgres:postgres@localhost:5432/immich
+
+      - name: Run SQL generation
+        run: mise //:sql
+        env:
+          DB_URL: postgres://postgres:postgres@localhost:5432/immich
+
+      - name: Verify generated SQL has not changed
+        run: git diff --exit-code -- server/src/queries
