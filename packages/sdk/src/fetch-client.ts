@@ -4614,6 +4614,19 @@ export function getAlbumMapMarkers({ id, key, slug }: {
     }));
 }
 /**
+ * List users an album can be shared with
+ */
+export function getAlbumShareCandidates({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: UserResponseDto[];
+    }>(`/albums/${encodeURIComponent(id)}/share-candidates`, {
+        ...opts
+    }));
+}
+/**
  * Remove user from album
  */
 export function removeUserFromAlbum({ id, userId }: {

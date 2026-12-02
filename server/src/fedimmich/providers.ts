@@ -10,6 +10,8 @@ import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-c
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { ShareCandidatesController } from 'src/fedimmich/share-candidates.controller.js';
+import { ShareCandidatesService } from 'src/fedimmich/share-candidates.service.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { detectMediaLocation } from 'src/utils/storage.js';
@@ -51,5 +53,8 @@ export const fedimmichProviders: Provider[] = [
     },
   },
   ShadowUserRepository,
+  ShareCandidatesService,
   CacheDirectoryCheck,
 ];
+
+export const fedimmichControllers = [ShareCandidatesController];
