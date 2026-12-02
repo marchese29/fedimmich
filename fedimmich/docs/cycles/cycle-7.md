@@ -32,3 +32,11 @@ Things to know:
   out. Epic 4 evicts when an instance leaves the list.
 - **`create` does not check the trusted list.** Indirect shadow users are
   created for unlisted instances.
+
+## Upstream flake (2026-12-02)
+
+Immich's `test/medium/specs/sync/sync-album-user.spec.ts` ("should detect
+and sync a new shared user") fails now and then in CI. It expects two
+album-user rows in insert order, but when both `updateId`s (UUIDv7) land
+in the same millisecond, their order is random. A rerun passes. Not ours
+to fix in the fork.
