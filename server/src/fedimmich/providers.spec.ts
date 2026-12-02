@@ -5,11 +5,13 @@ import { createFetcher } from 'src/fedimmich/providers.js';
 
 describe(createFetcher.name, () => {
   it('reads from the fake peer directory when one is set', () => {
-    expect(createFetcher({ remoteContentCacheMaxBytes: 1, fakePeerDir: '/peer' })).toBeInstanceOf(DirectoryFetcher);
+    expect(createFetcher({ remoteContentCacheMaxBytes: 1, trustedInstances: [], fakePeerDir: '/peer' })).toBeInstanceOf(
+      DirectoryFetcher,
+    );
   });
 
   it('has no peer otherwise', () => {
-    expect(createFetcher({ remoteContentCacheMaxBytes: 1 })).toBeInstanceOf(NoPeerFetcher);
+    expect(createFetcher({ remoteContentCacheMaxBytes: 1, trustedInstances: [] })).toBeInstanceOf(NoPeerFetcher);
   });
 });
 
