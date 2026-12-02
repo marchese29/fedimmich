@@ -279,6 +279,15 @@ select
   ) as "metadata"
 from
   "user"
+where
+  not exists (
+    select
+      1
+    from
+      "fedimmich_shadow_user"
+    where
+      "fedimmich_shadow_user"."userId" = "user"."id"
+  )
 order by
   "createdAt" desc
 
@@ -320,6 +329,14 @@ from
   "user"
 where
   "user"."deletedAt" is null
+  and not exists (
+    select
+      1
+    from
+      "fedimmich_shadow_user"
+    where
+      "fedimmich_shadow_user"."userId" = "user"."id"
+  )
 order by
   "createdAt" desc
 
@@ -374,6 +391,15 @@ from
   left join "asset" on "asset"."ownerId" = "user"."id"
   and "asset"."deletedAt" is null
   left join "asset_exif" on "asset_exif"."assetId" = "asset"."id"
+where
+  not exists (
+    select
+      1
+    from
+      "fedimmich_shadow_user"
+    where
+      "fedimmich_shadow_user"."userId" = "user"."id"
+  )
 group by
   "user"."id"
 order by
@@ -386,6 +412,14 @@ from
   "user"
 where
   "user"."deletedAt" is null
+  and not exists (
+    select
+      1
+    from
+      "fedimmich_shadow_user"
+    where
+      "fedimmich_shadow_user"."userId" = "user"."id"
+  )
 
 -- UserRepository.updateUsage
 update "user"
