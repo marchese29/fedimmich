@@ -16,6 +16,7 @@ import { PNG } from 'pngjs';
 import { Mock, Mocked, assert, expect, vitest } from 'vitest';
 import { UploadFieldName } from 'src/dtos/asset-media.dto.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { AssetUploadInterceptor } from 'src/middleware/asset-upload.interceptor.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { FileUploadInterceptor } from 'src/middleware/file-upload.interceptor.js';
@@ -156,7 +157,7 @@ export const controllerSetup = async (controller: ControllerClass | ControllerCl
     routeConflictPolicy: { duplicate: 'error' },
     routeResolutionStrategy: 'specificity',
   });
-  app.use(json());
+  app.use(json({ verify: keepFederationRawBody }));
   await app.init();
 
   // allow the AuthController to override the AuthService itself

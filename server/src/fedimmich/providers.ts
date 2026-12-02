@@ -5,6 +5,8 @@ import { existsSync } from 'node:fs';
 import { checkCacheDirectory } from 'src/fedimmich/cache-directory.js';
 import { FedimmichSettings, parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
 import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
+import { FederationController } from 'src/fedimmich/federation.controller.js';
+import { FederationGuard } from 'src/fedimmich/federation.guard.js';
 import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
@@ -57,9 +59,10 @@ export const fedimmichProviders: Provider[] = [
   },
   InstanceKeyRepository,
   PeerKeyRepository,
+  FederationGuard,
   ShadowUserRepository,
   ShareCandidatesService,
   CacheDirectoryCheck,
 ];
 
-export const fedimmichControllers = [KeyDocumentController, ShareCandidatesController];
+export const fedimmichControllers = [KeyDocumentController, ShareCandidatesController, FederationController];
