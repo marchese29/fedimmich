@@ -37,6 +37,19 @@ describe('shadow user avatars', () => {
     return Number(rows[0].n);
   };
 
+  // The cache evicts in the background after a download; destroying the pool under it can hang.
+  const backgroundQueriesDone = async () => {
+    for (let i = 0; i < 100; i++) {
+      const { rows } = await sql<{ n: string }>`
+        SELECT count(*) AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle'`.execute(db);
+      if (Number(rows[0].n) === 0) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+
   const getAvatar = () => request(server).get('/avatar').responseType('blob');
 
   beforeEach(async () => {
@@ -86,6 +99,7 @@ describe('shadow user avatars', () => {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
     await rm(root, { recursive: true, force: true });
+    await backgroundQueriesDone();
     await db.destroy();
   });
 

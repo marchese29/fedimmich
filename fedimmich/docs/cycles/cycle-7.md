@@ -18,12 +18,14 @@ is edited:
 
 Things to know:
 
-- **`upsert` writes through `Kysely<DB>`, not `UserRepository`,** so a
-  rebase that changes the `user` table fails `tsc` here rather than at
-  runtime.
-- **Any unique violation retries once as an update,** not only the
-  primary key's. A second failure, such as an email clash with a local
-  user, surfaces as the original error.
+- **`upsert` reuses `UserRepository` and `ClusterGroupRepository`,**
+  constructed on the transaction (their only dependency is `Kysely<DB>`).
+  `createUser` is still avoided: it needs an admin and emits `UserCreate`.
+- **Concurrent upserts of one ID queue on an advisory lock** keyed on the
+  ID, then read and write. A row that does not exist yet cannot be locked
+  with `FOR UPDATE`.
+- **Handles are parsed by `parseHandle` in `uri.ts`** (RFC 7565 userpart,
+  no port), for WebFinger in epic 3 to reuse.
 - **A replaced avatar's cached file stays** until the size cap ages it
   out. Epic 4 evicts when an instance leaves the list.
 - **`create` does not check the trusted list.** Indirect shadow users are
