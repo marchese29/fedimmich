@@ -67,5 +67,8 @@ export const parseFedimmichSettings = (env: NodeJS.ProcessEnv = process.env): Fe
   };
 };
 
+export const instanceOrigin = (settings: FedimmichSettings, instance: string): string =>
+  `${settings.allowHttp ? 'http' : 'https'}://${instance}`;
+
 export const resolveRemoteContentCacheDir = (settings: FedimmichSettings, mediaLocation: string): string =>
   settings.remoteContentCacheDir ?? join(mediaLocation, 'fedimmich-remote-content-cache');
