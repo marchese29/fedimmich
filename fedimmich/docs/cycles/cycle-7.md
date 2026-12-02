@@ -18,9 +18,11 @@ is edited:
 
 Things to know:
 
-- **`upsert` reuses `UserRepository` and `ClusterGroupRepository`,**
-  constructed on the transaction (their only dependency is `Kysely<DB>`).
-  `createUser` is still avoided: it needs an admin and emits `UserCreate`.
+- **`upsert` writes `cluster_group` and `user` with Kysely in its own
+  transaction,** as Immich repositories do with tables they share (e.g.
+  `stack.repository.ts`). An injected repository would run outside the
+  transaction. Typed against `DB`, so a rebase that changes `user` fails
+  `tsc`. `createUser` is avoided: it needs an admin and emits `UserCreate`.
 - **Concurrent upserts of one ID queue on an advisory lock** keyed on the
   ID, then read and write. A row that does not exist yet cannot be locked
   with `FOR UPDATE`.

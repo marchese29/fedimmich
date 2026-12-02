@@ -2,8 +2,6 @@ import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { buildRemoteUri, isValidPeer, parseHandle, peerHost } from 'src/fedimmich/uri.js';
-import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
-import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 
 const TABLE = 'fedimmich_shadow_user';
@@ -37,8 +35,8 @@ export class ShadowUserConflictError extends Error {}
 export class ShadowUserRepository {
   private db: FedimmichDB;
 
-  constructor(@InjectKysely() private immichDb: Kysely<DB>) {
-    this.db = immichDb.withTables<Tables>();
+  constructor(@InjectKysely() db: Kysely<DB>) {
+    this.db = db.withTables<Tables>();
   }
 
   get(userId: string): Promise<ShadowUser | undefined> {
@@ -60,9 +58,7 @@ export class ShadowUserRepository {
     const { instance, userId, handle, name } = input;
     const fields = { email: `${handle}.invalid`, name, ...profile };
 
-    // Immich's repositories take `Kysely<DB>`, so the transaction starts there and the fork table is added after.
-    await this.immichDb.transaction().execute(async (immichTrx) => {
-      const trx = immichTrx.withTables<Tables>();
+    await this.db.transaction().execute(async (trx) => {
       // A row that does not exist yet cannot be locked, so concurrent upserts of one ID queue here instead.
       await sql`SELECT pg_advisory_xact_lock(${SHADOW_USER_LOCK}, hashtext(${userId}))`.execute(trx);
 
@@ -73,25 +69,27 @@ export class ShadowUserRepository {
         throw new ShadowUserConflictError(`User ${userId} already exists and is not a user of ${instance}`);
       }
 
-      const users = new UserRepository(immichTrx);
       if (user) {
-        await users.update(userId, fields);
+        await trx.updateTable('user').set(fields).where('id', '=', userId).execute();
         await trx.updateTable(TABLE).set({ handle }).where('userId', '=', userId).execute();
         return;
       }
 
-      const group = await new ClusterGroupRepository(immichTrx).create();
-      await users.create({
-        ...fields,
-        id: userId,
-        password: null,
-        oauthId: null,
-        pinCode: null,
-        storageLabel: null,
-        isAdmin: false,
-        shouldChangePassword: false,
-        clusterGroupId: group.id,
-      });
+      const group = await trx.insertInto('cluster_group').defaultValues().returning('id').executeTakeFirstOrThrow();
+      await trx
+        .insertInto('user')
+        .values({
+          ...fields,
+          id: userId,
+          password: null,
+          oauthId: null,
+          pinCode: null,
+          storageLabel: null,
+          isAdmin: false,
+          shouldChangePassword: false,
+          clusterGroupId: group.id,
+        })
+        .execute();
       await trx.insertInto(TABLE).values({ userId, instance, handle }).execute();
     });
   }
