@@ -10,6 +10,7 @@ import { findOrFail } from 'src/utils/misc.js';
 @Injectable()
 export class ApiKeyService extends BaseService {
   async create(auth: AuthDto, dto: ApiKeyCreateDto): Promise<ApiKeyCreateResponseDto> {
+    await this.requireNotShadow(auth.user.id);
     const token = this.cryptoRepository.randomBytesAsText(32);
     const hashed = this.cryptoRepository.hashSha256(token);
 

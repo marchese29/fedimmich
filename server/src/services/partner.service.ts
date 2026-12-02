@@ -22,6 +22,8 @@ export class PartnerService extends BaseService {
       throw new BadRequestException('Invalid user');
     }
 
+    await this.requireNotShadow(sharedWithId);
+
     const partner = await this.partnerRepository.create(partnerId);
     return this.mapPartner(partner, SharingDirection.SharedBy);
   }

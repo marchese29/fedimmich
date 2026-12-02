@@ -155,6 +155,7 @@ export class CliService extends BaseService {
       throw new Error('User does not exist');
     }
 
+    await this.requireNotShadow(user.id);
     await this.userRepository.update(user.id, { isAdmin: true });
   }
 

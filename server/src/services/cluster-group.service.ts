@@ -44,6 +44,7 @@ export class ClusterGroupService extends BaseService {
     }
 
     await findOrFail(() => this.userRepository.get(userId, {}), 'User');
+    await this.requireNotShadow(userId);
 
     const request = await findOrFail(
       () => this.clusterGroupRepository.createRequest({ clusterGroupId, userId }),
