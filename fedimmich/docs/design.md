@@ -68,9 +68,11 @@ Carol (instance C) is a member.
 
 ## Identity and connections
 
-- Handles look like `dan@photos.example`. A handle names a person;
-  nothing looks one up. An instance's address travels with the data: a
-  shadow user's row and a remote asset's path both carry it.
+- A handle is a person's user ID at their instance's host, such as
+  `3f2a9c1e-…@photos.example`. It identifies a person across instances
+  and is never shown; nothing looks one up. An instance's address
+  travels with the data: a shadow user's row and a remote asset's path
+  both carry it.
 - Each instance has a keypair, published at a well-known URL.
 - **The instance generates its own key** and stores it in a
   `fedimmich_*` table. The first process to start inserts it; the others
@@ -95,7 +97,7 @@ Carol (instance C) is a member.
   instances in server config: instances whose claims about their own
   users this admin believes. Trust is mutual: two instances are peers
   when each lists the other. No per-person handshake, and no UI.
-- Peers share their user directories (name, handle, avatar). Each user on
+- Peers share their user directories (user ID, name, avatar). Each user on
   a peer gets a shadow user on the local instance automatically. Shadow
   users cannot log in and own no local storage.
 - Shadow users appear in the normal album share picker. Sharing with a
@@ -129,9 +131,15 @@ A shadow user is listed in a federation table (user ID, instance,
 handle);
 Immich's `user` table is unchanged.
 
-**Email** is the handle under the reserved `.invalid` top-level domain
-(RFC 2606), for example `bob@b.example.invalid`. Never the person's real
-address, because the local instance would otherwise:
+**Email** is a display field, since a shadow user never logs in or
+receives mail. It is the person's name as a slug, at their instance's
+host, under the reserved `.invalid` top-level domain (RFC 2606): Bob
+Smith on `b.example` is `bob-smith@b.example.invalid`. The slug is the
+name in lower case, with each run of characters other than ASCII letters
+and digits turned into one hyphen. When that address is taken, or the
+slug is empty, the email is the handle under `.invalid` instead, which
+is always free. Never the person's real address, because the local
+instance would otherwise:
 
 - link an OAuth login with that email to the shadow user
   (`auth.service.ts`, "link by email"), letting whoever controls the
@@ -146,12 +154,13 @@ A `.invalid` address cannot collide with a real account, cannot match an
 OAuth profile, and cannot receive mail. Notifications to shadow users are
 skipped outright.
 
-**Handles** are `local@host` with no port (RFC 7565). The instance name
-may carry a port (`b.example:2283`); the handle's host must equal the
-instance's host. The user ID is the person's ID on their own instance,
-the name is as the directory gives it, and the other `user` columns take
-their defaults. A changed handle updates the email, name and avatar in
-one upsert.
+**Handles** are `user-id@host` with no port (RFC 7565). The instance
+name may carry a port (`b.example:2283`); the handle's host is the
+instance's host. The receiving instance builds the handle from the user
+ID and the instance, so the peer sync stream does not send one. The user
+ID is the person's ID on their own instance, the name is as the
+directory gives it, and the other `user` columns take their defaults. A
+changed name updates the name, email and avatar in one upsert.
 
 **Login is blocked** at every entry point (verified):
 
@@ -406,12 +415,12 @@ Immich's existing stream is not reused directly because (all verified):
 
 - It rejects API keys and stores checkpoints per session.
 - Its user stream sends every user on the instance, with email.
-- It carries no file path and no federated handle.
+- It carries no file path, and no instance for a user.
 - A live photo's video half is not in the album, so it is not sent.
 - `checksumAlgorithm`, a required asset column, is not in the payload.
 
 The peer stream carries: albums, membership, co-member users with their
-federated handles, assets (including live-photo video halves), file rows,
+instances, assets (including live-photo video halves), file rows,
 edit records, video stream analysis, EXIF, album-to-asset links, and
 deletes.
 
@@ -623,15 +632,15 @@ person in its copy of the directory, so the avatar tells it nothing new.
 Grants do not cover avatars.
 
 An instance that is not a peer gets no avatar. Example: C shows Bob's
-photos in album X under his name and handle, which A vouches for, with
-Immich's default avatar.
+photos in album X under his name and instance, which A vouches for,
+with Immich's default avatar.
 
 Why not serve avatars under an album grant: anyone can be added to an
 album without doing anything, and their face would then go to an
 instance their own admin never listed. A contributed photo is different,
 because contributing is the consent (see Policy). The home instance
-sends a member's name and handle regardless; no one can be shown in an
-album without them.
+sends a member's name and instance regardless; no one can be shown in
+an album without them.
 
 ### Policy
 
@@ -669,8 +678,8 @@ album without them.
 - C learns B's address from the asset's path in A's sync stream.
   B learns C's from the grant.
 - An album's home instance sees all of its metadata, and vouches for its
-  members to every origin instance. C shows Bob as `bob@b.example`
-  because A says so; C never checks with B.
+  members to every origin instance. C shows Bob under his name, as a
+  user of `b.example`, because A says so; C never checks with B.
 - **Indirect shadow users cannot receive new shares** (see Shadow
   albums). C refuses shares and invites to users whose instance it does
   not list, and leaves them out of the share picker.
