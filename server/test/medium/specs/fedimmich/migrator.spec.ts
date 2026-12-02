@@ -17,11 +17,15 @@ describe('fedimmich migrator', () => {
   it('creates the fork tables', async () => {
     const { rows } = await sql<{ table_name: string }>`
       SELECT table_name FROM information_schema.tables
-      WHERE table_name IN ('fedimmich_migrations', 'fedimmich_remote_content_cache', 'fedimmich_shadow_user')`.execute(
-      db,
-    );
+      WHERE table_name IN (
+        'fedimmich_migrations',
+        'fedimmich_remote_content_cache',
+        'fedimmich_shadow_user',
+        'fedimmich_instance_key'
+      )`.execute(db);
 
     expect(rows.map((row) => row.table_name).toSorted()).toEqual([
+      'fedimmich_instance_key',
       'fedimmich_migrations',
       'fedimmich_remote_content_cache',
       'fedimmich_shadow_user',

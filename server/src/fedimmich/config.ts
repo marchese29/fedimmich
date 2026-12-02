@@ -28,6 +28,11 @@ const EnvSchema = z.object({
   FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB: z.coerce.number().positive().default(10),
   FEDIMMICH_FAKE_PEER_DIR: z.string().regex(/^\//, 'Must be an absolute path').optional(),
   FEDIMMICH_TRUSTED_INSTANCES: trustedInstances,
+  FEDIMMICH_INSTANCE_NAME: z.string().refine(isValidPeer, 'Must be host or host:port').optional(),
+  FEDIMMICH_ALLOW_HTTP: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
 });
 
 export type FedimmichSettings = {
@@ -38,6 +43,10 @@ export type FedimmichSettings = {
   fakePeerDir?: string;
   /** Instances whose users are direct peers, as `host` or `host:port`. */
   trustedInstances: string[];
+  /** This instance's name, as `host` or `host:port`. */
+  instanceName?: string;
+  /** Peers are reached over plain HTTP instead of HTTPS. */
+  allowHttp: boolean;
 };
 
 export const parseFedimmichSettings = (env: NodeJS.ProcessEnv = process.env): FedimmichSettings => {
@@ -53,6 +62,8 @@ export const parseFedimmichSettings = (env: NodeJS.ProcessEnv = process.env): Fe
     remoteContentCacheMaxBytes: Math.floor(data.FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB * GIB),
     fakePeerDir: data.FEDIMMICH_FAKE_PEER_DIR,
     trustedInstances: data.FEDIMMICH_TRUSTED_INSTANCES,
+    instanceName: data.FEDIMMICH_INSTANCE_NAME,
+    allowHttp: data.FEDIMMICH_ALLOW_HTTP,
   };
 };
 

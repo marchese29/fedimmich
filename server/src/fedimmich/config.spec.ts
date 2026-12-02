@@ -10,7 +10,16 @@ describe(parseFedimmichSettings.name, () => {
       remoteContentCacheMaxBytes: 10 * 1024 ** 3,
       fakePeerDir: undefined,
       trustedInstances: [],
+      instanceName: undefined,
+      allowHttp: false,
     });
+  });
+
+  it('reads the instance name and HTTP switch', () => {
+    expect(
+      parseFedimmichSettings({ FEDIMMICH_INSTANCE_NAME: 'a.example:2283', FEDIMMICH_ALLOW_HTTP: 'true' }),
+    ).toMatchObject({ instanceName: 'a.example:2283', allowHttp: true });
+    expect(parseFedimmichSettings({ FEDIMMICH_ALLOW_HTTP: 'false' }).allowHttp).toBe(false);
   });
 
   it('reads the trusted instances', () => {
@@ -40,6 +49,8 @@ describe(parseFedimmichSettings.name, () => {
       remoteContentCacheMaxBytes: 512 * 1024 ** 2,
       fakePeerDir: '/data/peer',
       trustedInstances: [],
+      instanceName: undefined,
+      allowHttp: false,
     });
   });
 
@@ -49,6 +60,10 @@ describe(parseFedimmichSettings.name, () => {
     ['FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB', '0'],
     ['FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB', '-1'],
     ['FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB', 'lots'],
+    ['FEDIMMICH_INSTANCE_NAME', 'A.example'],
+    ['FEDIMMICH_INSTANCE_NAME', 'https://a.example'],
+    ['FEDIMMICH_INSTANCE_NAME', ''],
+    ['FEDIMMICH_ALLOW_HTTP', 'yes'],
   ])('rejects %s=%s', (name, value) => {
     expect(() => parseFedimmichSettings({ [name]: value })).toThrow(name);
   });
@@ -64,7 +79,7 @@ describe(parseFedimmichSettings.name, () => {
 });
 
 describe(resolveRemoteContentCacheDir.name, () => {
-  const base = { remoteContentCacheMaxBytes: 1, trustedInstances: [] };
+  const base = { remoteContentCacheMaxBytes: 1, trustedInstances: [], allowHttp: false };
 
   it('defaults to a directory under the media location', () => {
     expect(resolveRemoteContentCacheDir(base, '/usr/src/app/upload')).toBe(
