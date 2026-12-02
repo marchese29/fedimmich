@@ -17,7 +17,7 @@ are under Cycles.
 | G | Fork groundwork | The server's tests running locally. A migrator for the fork's own tables. The fork's first settings in server config. Every later epic builds on these. | 1–2 days |
 | 1 | Storage resolver | Resolve `fedimmich://` paths through a fetch interface. A size-capped on-disk cache with its index in Postgres. Refuse writes and moves of remote paths; turn their deletes into cache evictions. Stream bulk reads past the cache. Exclude remote assets from every job and integrity query. Tested against a fake peer. | 7–8 days |
 | 2 | Shadow users | The trusted-instance list as a fork setting. Federation tables. Shadow users, direct or indirect by whether their instance is on the list. `.invalid` emails. No sessions or API keys for shadow users. Admin endpoint guards. Skip notifications. Keep shadow users out of `GET /users`; a share-candidates endpoint for the web album share picker. Refuse shadow users as partners, in person sharing and in cluster-group requests. Avatar URIs in `profileImagePath`. | 5–6 days |
-| 3 | Trust and transport | Instance keypair at a well-known URL. Signed requests (HTTP Message Signatures). WebFinger handles. The mutual check on the trusted-instance list. Versioned server-to-server API skeleton. | 3–4 days |
+| 3 | Trust and transport | Instance keypair at a well-known URL. Signed requests (HTTP Message Signatures). Refusing instances that are not on the trusted-instance list. Versioned server-to-server API skeleton. | 4–5 days |
 
 Demo: a hand-inserted remote asset appears in the web app, with bytes
 served by the fake peer.
@@ -145,6 +145,49 @@ Notes:
   a remote URI among its example paths, and its rewrite is anchored to
   the folder the admin types, so remote URIs are not changed.
 
+### Epic 3 tasks
+
+About 4½ days. Tasks 1 to 6 are new files, apart from one line for
+task 3. Task 7 changes Immich code (paths relative to `server/src/`).
+Order: 1 to 7 in sequence. Decisions are in the design, under Identity
+and connections.
+
+| # | Task | Contents | Size |
+|---|---|---|---|
+| 1 | Instance name | Two fork settings (`fedimmich/config.ts`): the instance's own name, as `host` or `host:port`, and a switch that allows plain HTTP between instances, for tests. With no name set, the instance signs nothing and refuses every federation request. | ½ day |
+| 2 | Instance key | `fedimmich_instance_key` through the fork migrator. An Ed25519 keypair, inserted if absent and then read back. A medium test with two connections racing to create it. | ½ day |
+| 3 | Key document | `GET /.well-known/fedimmich`, public: the instance's name, its public key and the API version it speaks. One line in `excludePaths` (`constants.ts`). | ½ day |
+| 4 | Signing and verifying | Functions with no I/O. Sign a request and verify one against a given key (RFC 9421): method, target URI, creation time, and a digest of the body when there is one (RFC 9530). Refuse signatures outside a time window. Unit tests, including the RFC's Ed25519 test vector. | 1 day |
+| 5 | Peer keys | Fetch an instance's key document and cache it in memory. Refuse a document that names a different instance. One refetch when a signature fails, limited per instance. Tested against a local HTTP server. | ½ day |
+| 6 | Peer client | One function for outbound calls. It refuses instances that are not on the trusted-instance list, signs the request, and turns the two fixed refusals (not listed, wrong version) into typed errors. | ½ day |
+| 7 | Guard and API skeleton | A guard for federation routes: caller on the list, or the fixed error before any key fetch; then the signature; then the caller's name is handed to the handler. `GET` and `POST /api/federation/v1/hello` as the first routes. Any other version under `/api/federation/` gets the fixed version error. Keeping the raw body for the digest: one line in `app.common.ts`. A test where two instances with different keys call each other. | 1 day |
+
+Notes:
+
+- **The verifier builds the target URI from its own name,** not from
+  the `Host` header. A reverse proxy may rewrite `Host`, and a request
+  signed for another instance must fail.
+- **Replay protection is the time window only.** No store of seen
+  signatures. A replayed request inside the window repeats a call the
+  peer was allowed to make.
+- **Task 4 takes the key as an argument.** Epic 5 verifies requests from
+  instances that are not on the list but hold a grant, with the same
+  function behind a different guard.
+- **Federation routes are marked public for Immich's auth guard,** which
+  rejects any route that does not declare itself. The fork's guard does
+  the real check. They are left out of the OpenAPI spec.
+- **Design paths gain a prefix.** The design writes
+  `/federation/assets/...`; the routes are under `/api/federation/v1/`.
+- **The key is created on first use,** not at startup. The background
+  worker makes outbound calls too, and whichever process needs the key
+  first creates it.
+- **Task 4 leaves one choice to its cycle's plan:** a library for HTTP
+  Message Signatures, or a hand-written version that supports only the
+  fields above. `jose`, already a dependency, covers the key formats but
+  not the signatures.
+- **Task 7's raw-body line applies to every JSON request.** The plan
+  checks its memory cost, or limits it to federation paths.
+
 ## Phase 2: Two instances, read-only
 
 | # | Epic | Contents | Size |
@@ -233,11 +276,8 @@ How the cycles are cut:
 | 7 | Epic 2 tasks 1–3, fork-only code: trusted-instance list, shadow-user table, creating shadow users, avatars. | None | Shadow users are created in medium tests, turn direct when their instance is listed, and an avatar is served from the fake peer | 2½ days |
 | 8 | Epic 2 tasks 6, 7 and 9, changes to what Immich does: notifications, share candidates, queries that list all users. | A few small edits, and one line in web | A test per change, and the web album share picker lists a shadow user | 1½ days |
 | 9 | Epic 2 tasks 4, 5 and 8, guards: no sessions or API keys, admin guards, sharing refusals. | Many small edits | A test per entry point | 1½ days |
-| 10 | Epic 3: keypair and well-known URL. Signed requests. WebFinger. The mutual check on the trusted-instance list. Versioned API skeleton. | Little | Two keypairs exchange a signed, version-checked request in tests | 3–4 days |
-
-Cycles 1 to 9 follow task breakdowns. **Cycle 10 is a first guess:**
-epic 3 has no task breakdown yet, so expect its scope and size to
-change when it is planned.
+| 10 | Epic 3 tasks 1–4: instance name, instance key, key document, signing and verifying. | One line | The key document is served, and the RFC's test vector verifies | 2½ days |
+| 11 | Epic 3 tasks 5–7: peer keys, peer client, guard and API skeleton. | Two small edits | Two instances with different keys exchange a signed, version-checked request in tests | 2 days |
 
 Cycle 4 is the one to review most closely. It puts one decision in the
 path of every file read.
@@ -250,3 +290,6 @@ path of every file read.
   owner's list of links.
 - Partners, person sharing and cluster groups across instances.
 - Per-user "hide me from other instances" setting.
+- WebFinger, if a feature ever needs to find a person by a typed
+  handle. Nothing does today. It cannot serve an instance on a
+  non-default port (RFC 7033).

@@ -68,8 +68,28 @@ Carol (instance C) is a member.
 
 ## Identity and connections
 
-- Handles look like `dan@photos.example`. Lookup is by WebFinger.
+- Handles look like `dan@photos.example`. A handle names a person;
+  nothing looks one up. An instance's address travels with the data: a
+  shadow user's row and a remote asset's path both carry it.
 - Each instance has a keypair, published at a well-known URL.
+- **The instance generates its own key** and stores it in a
+  `fedimmich_*` table. The first process to start inserts it; the others
+  read the same row. It survives restarts and travels with a database
+  backup. There is no admin-supplied key and no rotation command: to
+  replace a key, delete the row and restart.
+- **Another instance's key is trusted because of where it was fetched:**
+  over HTTPS from that instance's well-known URL. It is cached. When a
+  signature fails against the cached key, the key is fetched once more
+  and the check retried, which is how a replaced key reaches other
+  instances. Keys are fetched only for instances on the trusted-instance
+  list and for the holder named in a valid grant, and refetches are
+  limited per instance. Whoever controls an instance's domain can speak
+  as that instance; nothing is pinned.
+- **Mutual trust is not negotiated or stored.** Each instance checks
+  only its own list: it calls only instances on it, and refuses requests
+  from any other with one fixed error, before fetching a key. A call
+  succeeds only when each side lists the other. An instance learns it
+  was removed from a peer's list when its next call is refused.
 - **Consent is at the admin level.** Each admin keeps a list of trusted
   instances in server config: instances whose claims about their own
   users this admin believes. Trust is mutual: two instances are peers
@@ -645,7 +665,7 @@ album without them.
 - When C fetches from B, C claims only "I am C", proven by its key from
   its own domain. The authorizing claim comes from A. C checks the bytes
   against the checksum in A's sync stream.
-- C learns B's address from the contributor's handle in A's sync stream.
+- C learns B's address from the asset's path in A's sync stream.
   B learns C's from the grant.
 - An album's home instance sees all of its metadata, and vouches for its
   members to every origin instance. C shows Bob as `bob@b.example`
