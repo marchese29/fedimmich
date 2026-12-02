@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
+import { instanceOrigin, parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
 
 const parse = (value?: string) => parseFedimmichSettings({ FEDIMMICH_TRUSTED_INSTANCES: value }).trustedInstances;
 
@@ -89,5 +89,14 @@ describe(resolveRemoteContentCacheDir.name, () => {
 
   it('prefers the configured directory', () => {
     expect(resolveRemoteContentCacheDir({ ...base, remoteContentCacheDir: '/data/rcc' }, '/media')).toBe('/data/rcc');
+  });
+});
+
+describe(instanceOrigin.name, () => {
+  const base = { remoteContentCacheMaxBytes: 1, trustedInstances: [], allowHttp: false };
+
+  it('uses HTTPS by default and HTTP when allowed', () => {
+    expect(instanceOrigin(base, 'b.example:2283')).toBe('https://b.example:2283');
+    expect(instanceOrigin({ ...base, allowHttp: true }, 'b.example')).toBe('http://b.example');
   });
 });

@@ -78,7 +78,8 @@ Carol (instance C) is a member.
   backup. There is no admin-supplied key and no rotation command: to
   replace a key, delete the row and restart.
 - **Another instance's key is trusted because of where it was fetched:**
-  over HTTPS from that instance's well-known URL. It is cached. When a
+  over HTTPS from that instance's well-known URL. It is cached in a
+  `fedimmich_*` table, shared by every process. When a
   signature fails against the cached key, the key is fetched once more
   and the check retried, which is how a replaced key reaches other
   instances. Keys are fetched only for instances on the trusted-instance
