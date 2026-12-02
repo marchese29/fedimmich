@@ -1,6 +1,6 @@
 import { Kysely, sql } from 'kysely';
-import { generateKeyPairSync, KeyObject } from 'node:crypto';
-import { createServer, Server, ServerResponse } from 'node:http';
+import { KeyObject, generateKeyPairSync } from 'node:crypto';
+import { Server, ServerResponse, createServer } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { getKyselyDB } from 'test/utils.js';
@@ -30,8 +30,7 @@ describe(PeerKeyRepository.name, () => {
   let requests: number;
   let reply: Reply;
 
-  const backdate = () =>
-    sql`UPDATE "fedimmich_peer_key" SET "attemptedAt" = now() - interval '61 seconds'`.execute(db);
+  const backdate = () => sql`UPDATE "fedimmich_peer_key" SET "attemptedAt" = now() - interval '61 seconds'`.execute(db);
 
   beforeAll(async () => {
     db = await getKyselyDB();

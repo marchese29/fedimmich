@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import { createPublicKey, KeyObject } from 'node:crypto';
+import { KeyObject, createPublicKey } from 'node:crypto';
+import z from 'zod';
 import { instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js';
 import { PEER_TIMEOUT_MS } from 'src/fedimmich/federation-api.js';
 import { DB } from 'src/schema/index.js';
-import z from 'zod';
 
 const TABLE = 'fedimmich_peer_key';
 
