@@ -208,6 +208,76 @@ Notes for when these epics are broken down:
   would keep being served. Empty their `profileImagePath` and evict the
   cached file.
 
+### Epic 4 tasks
+
+About 10½ days, half a day over the epic's estimate. All new files,
+apart from a job name and a schedule for task 7, and task 10, which
+changes Immich code (paths relative to `server/src/`). Order: 1 first.
+Then 2 and 3 (the instance that sends) and 4 to 6 (the instance that
+pulls), in either order. Then 7 to 11.
+
+| # | Task | Contents | Size |
+|---|---|---|---|
+| 1 | Payload types | One type per line of the stream: user, album, member, asset, album-to-asset link, delete, and a last line with the next cursor. An asset line carries its file rows, EXIF and edit records. The mapping from Immich rows. A local path becomes `fedimmich://<this instance>/<asset-id>/<file>`; a remote path is sent as it is. Unit tests. | 1 day |
+| 2 | Queries on the sending side | The caller's scope: albums with a member who is a shadow user of the calling instance. Queries for the user directory, albums, members, co-member users, assets with live-photo video halves, links, and deletes from Immich's audit tables. Each in two forms: changed since a cursor, and everything in one album. Medium tests, including that an album with no member from the caller is never sent. | 1½ days |
+| 3 | Sync route | `POST /api/federation/v1/sync`: takes a cursor, answers in JSON lines. An album the caller's users joined since the cursor is sent whole. A cursor older than the audit tables reach back gets a reset line. Tested with an instance calling itself. | 1 day |
+| 4 | Federation tables | `fedimmich_remote_album` (album ID, home instance) and a table holding one cursor per instance, through the fork migrator. A repository for each. | ½ day |
+| 5 | Applying users | The new email rule in `ShadowUserRepository.upsert`, with the handle built there. Directory entries become shadow users of the calling instance, and of no other. Co-member entries from an album's home instance may create indirect shadow users. A user ID that is already taken is refused and logged. A user removed from the directory is deleted. Clearing avatars when an instance leaves the list (note above). Medium tests. | 1 day |
+| 6 | Applying albums and assets | Guarded upserts for albums, members, assets, file rows, EXIF, edit records and links, and their deletes. The home instance's exception, checked against the `owner` row in `album_user`. Rows owned by a local user are never written. Duplicate checksums skipped and logged. The album is deleted when its last local member is removed. Medium tests per guard. | 2 days |
+| 7 | Pull job | A streaming call in the peer client. A job that pulls one instance: read the cursor, apply the stream, save the new cursor when the response is complete. One pull per instance at a time. A slow schedule over the trusted-instance list. An admin trigger, for tests. | 1 day |
+| 8 | Pokes | `POST /api/federation/v1/poke` queues a pull of the caller. The sending side pokes the instances whose scope changed. | 1 day |
+| 9 | Notifications | Raise `AlbumInvite` when the stream adds a local user to a shadow album, and `AlbumUpdate` for its local members when it adds assets. Not for the assets that arrive with a new album. | ½ day |
+| 10 | Shared-link refusal | `create` in `services/shared-link.service.ts` refuses an album that has a `fedimmich_remote_album` row. | ½ day |
+| 11 | Three-instance spec | Dan shares an album with Bob and Carol. B and C list the album, its members and its assets. B holds Carol as an indirect shadow user. A rename, an added asset and a removed member arrive. | 1 day |
+
+Notes:
+
+- **Nothing in `sync.repository.ts` is reused.** Every query there
+  filters on one user ID. The peer stream filters on the set of one
+  instance's shadow users, so it has its own queries of the same shape:
+  `updateId` ranges for changes and the audit tables for deletes. This
+  answers the design's first deferred question.
+- **Rows written on the pulling side get that instance's own
+  `updateId`,** set by Immich's `updated_at` trigger. Local clients then
+  receive shadow rows through Immich's sync stream with no change to it.
+- **File rows are sent with their asset, as a full set.** `asset_file`
+  has no audit table and is not in Immich's stream. The pulling side
+  replaces the set. A file row deleted with no other change is noticed
+  only when its asset next changes.
+- **Stream analysis is left to epic 8.** The design names a
+  `video_stream` table; in `v3.4.2` the analysis is in `asset_video`,
+  `asset_audio` and `asset_keyframe`, with no `updateId`. Only real-time
+  streaming reads it.
+- **Task 1 fixes the file names in remote URIs,** one per file type and
+  edited or not. Epic 5 serves the same names.
+- **The stream sends no handle.** A user line carries the user ID, the
+  instance and the name. The pulling side builds the handle,
+  `user-id@host`, and the email. See the design, under Shadow user
+  accounts.
+- **Task 5 changes how a shadow user's email is built.** Epic 2 made it
+  the handle under `.invalid`, with the handle passed in. It becomes
+  the name as a slug at the instance's host, and the handle form only
+  when that address is taken. The handle is no longer an input.
+- **Task 3 leaves one choice to its cycle's plan:** one cursor for the
+  whole stream, or one per line type as Immich has. Audit rows are kept
+  30 days, which sets the reset rule either way.
+- **Task 6 must delete the album itself.** Immich's trigger deletes an
+  album when its `owner` row goes (`album_user_delete`). A shadow
+  album's owner is a shadow user, so removing the last local member
+  leaves the album behind.
+- **An asset owned by a local user can come back from an album's home
+  instance,** once epic 6 lets members contribute. Task 6 keeps the
+  link and leaves the row alone.
+- **Task 7 leaves one choice to its cycle's plan:** an Immich job and
+  cron entry (edits to `enum.ts` and `types.ts`), or a timer of the
+  fork's own.
+- **Task 8 leaves one choice to its cycle's plan:** what counts as a
+  change. Immich's events miss some: an album rename and a removed
+  member raise none.
+- **The epic ends without bytes.** Albums, members and asset rows
+  arrive; thumbnails fail until epic 5 puts the real fetch behind the
+  resolver.
+
 ## Phase 3: Collaboration
 
 | # | Epic | Contents | Size |
@@ -288,6 +358,13 @@ path of every file read.
 | # | Scope | Immich code | Ends when | Size |
 |---|---|---|---|---|
 | 12 | Epic 0: Compose stack with instances A, B and C, seed users, and the first spec. | None; new files under `e2e/` | A calls B through the admin hello trigger, in a spec | 1 day |
+| 13 | Epic 4 tasks 1–3, the sending side: payload types, queries, sync route. | None | An instance that lists itself reads its own stream, in tests | 3½ days |
+| 14 | Epic 4 tasks 4–6, the pulling side: federation tables, applying users, albums and assets. | None | Medium tests apply a stream, and Immich's album API returns the shadow album | 3½ days |
+| 15 | Epic 4 tasks 7, 8 and 11: pull job, pokes, three-instance spec. | A job name and a schedule, if the plan picks an Immich job | Dan shares an album on A, and B and C list it, in a spec | 3 days |
+| 16 | Epic 4 tasks 9 and 10: notifications, shared-link refusal. | One small edit | A test per change | 1 day |
+
+Cycle 14 is the one to review most closely. Its guards decide which
+rows another instance may write.
 
 ## Later
 
@@ -297,6 +374,6 @@ path of every file read.
   owner's list of links.
 - Partners, person sharing and cluster groups across instances.
 - Per-user "hide me from other instances" setting.
-- WebFinger, if a feature ever needs to find a person by a typed
-  handle. Nothing does today. It cannot serve an instance on a
-  non-default port (RFC 7033).
+- A readable handle chosen by the person, and WebFinger to find them by
+  it, if a feature ever needs a typed handle. Nothing does today.
+  WebFinger cannot serve an instance on a non-default port (RFC 7033).
