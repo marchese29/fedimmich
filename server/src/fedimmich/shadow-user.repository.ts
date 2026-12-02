@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
+import { columns } from 'src/database.js';
 import { buildRemoteUri, isValidPeer, parseHandle, peerHost } from 'src/fedimmich/uri.js';
 import { DB } from 'src/schema/index.js';
 
@@ -51,6 +52,22 @@ export class ShadowUserRepository {
   async isIndirect(userId: string, trusted: string[]): Promise<boolean> {
     const shadow = await this.get(userId);
     return shadow !== undefined && !trusted.includes(shadow.instance);
+  }
+
+  /** Shadow users of the `trusted` instances, newest first. */
+  async getDirectUsers(trusted: string[]) {
+    if (trusted.length === 0) {
+      return [];
+    }
+
+    return this.db
+      .selectFrom('user')
+      .innerJoin(TABLE, `${TABLE}.userId`, 'user.id')
+      .select(columns.userAdmin.map((column) => `user.${column}` as const))
+      .where(`${TABLE}.instance`, '=', sql<string>`any(${trusted})`)
+      .where('user.deletedAt', 'is', null)
+      .orderBy('user.createdAt', 'desc')
+      .execute();
   }
 
   async upsert(input: ShadowUserInput): Promise<void> {
