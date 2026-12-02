@@ -403,6 +403,8 @@ export class BaseService {
     oauthSid?: string,
     oauthBearerToken?: string,
   ) {
+    await this.requireNotShadow(user.id);
+
     const token = this.cryptoRepository.randomBytesAsText(32);
     const hashed = this.cryptoRepository.hashSha256(token);
 
@@ -446,5 +448,11 @@ export class BaseService {
       userIds,
       recipientIds: userIds,
     });
+  }
+
+  protected async requireNotShadow(userId: string): Promise<void> {
+    if (await this.shadowUserRepository.isShadow(userId)) {
+      throw new BadRequestException('Not available for users of other instances');
+    }
   }
 }

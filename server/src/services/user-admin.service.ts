@@ -64,6 +64,7 @@ export class UserAdminService extends BaseService {
 
   async update(auth: AuthDto, id: string, dto: UserAdminUpdateDto): Promise<UserAdminResponseDto> {
     const user = await this.findOrFail(id, {});
+    await this.requireNotShadow(id);
 
     if (dto.isAdmin !== undefined && dto.isAdmin !== auth.user.isAdmin && auth.user.id === id) {
       throw new BadRequestException('Admin status can only be changed by another admin');
@@ -109,6 +110,7 @@ export class UserAdminService extends BaseService {
   async delete(auth: AuthDto, id: string, dto: UserAdminDeleteDto): Promise<UserAdminResponseDto> {
     const { force } = dto;
     await this.findOrFail(id, {});
+    await this.requireNotShadow(id);
     if (auth.user.id === id) {
       throw new ForbiddenException('Cannot delete your own account');
     }
@@ -133,6 +135,7 @@ export class UserAdminService extends BaseService {
 
   async restore(auth: AuthDto, id: string): Promise<UserAdminResponseDto> {
     await this.findOrFail(id, { withDeleted: true });
+    await this.requireNotShadow(id);
     await this.albumRepository.restoreAll(id);
     const user = await this.userRepository.restore(id);
     await this.sendUserUpdate(id);
@@ -168,6 +171,7 @@ export class UserAdminService extends BaseService {
 
   async updatePreferences(auth: AuthDto, id: string, dto: UserPreferencesUpdateDto) {
     await this.findOrFail(id, { withDeleted: false });
+    await this.requireNotShadow(id);
     const metadata = await this.userRepository.getMetadata(id);
     const { urls } = getPreferences(metadata).appriseNotifications;
     const newPreferences = mergePreferences(getPreferences(metadata), dto);

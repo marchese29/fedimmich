@@ -23,6 +23,8 @@ export class PartnerService extends BaseService {
       throw new BadRequestException('Invalid user');
     }
 
+    await this.requireNotShadow(sharedWithId);
+
     const partner = await this.partnerRepository.create(partnerId);
     this.resourceRepository.send({ userIds: [auth.user.id, sharedWithId], changed: [Resource.partners()] });
     this.resourceRepository.send({ userIds: [sharedWithId], changed: [Resource.mapMarkers()] });
