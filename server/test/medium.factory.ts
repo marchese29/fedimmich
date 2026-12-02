@@ -156,6 +156,11 @@ export class MediumTestContext<S extends ClassConstructor<typeof BaseService> = 
       if (options.mock.includes(dep)) {
         return newMockRepository(dep);
       }
+
+      // Fedimmich guards in Immich services read it, so upstream specs get it without listing it.
+      if (dep === ShadowUserRepository) {
+        return this.get(dep);
+      }
     }) as unknown as ClassConstructorsToInstances<BaseServiceDeps>;
   }
 

@@ -19,3 +19,6 @@ Things to know:
 - **Person sharing needs no guard.** A shadow user is never in the
   sharer's cluster group, so the existing check refuses it; a medium test
   pins this.
+- **Medium specs always get a real `ShadowUserRepository`.**
+  `newMediumService` supplies it when a spec does not list it, so the
+  guards work in upstream specs without editing them.
