@@ -32,6 +32,8 @@ export class SessionService extends BaseService {
       throw new BadRequestException('This endpoint can only be used with a session token');
     }
 
+    await this.requireNotShadow(auth.user.id);
+
     const token = this.cryptoRepository.randomBytesAsText(32);
     const hashed = this.cryptoRepository.hashSha256(token);
     const session = await this.sessionRepository.create({
