@@ -27,6 +27,15 @@ Done. Epic 3 tasks 5–7.
 - `GET /api/admin/fedimmich/hello/:instance` (admin) makes this
   instance call another's hello route.
 
+Check passed on the dev stack, with the instance named
+`localhost:2283` and listing itself: the trigger returned
+`{ name, peer }`, and a second call read the key from the table.
+Unsigned and `v2` requests were refused. After the instance key was
+deleted and the server restarted, a call 39 s after the last fetch was
+refused (the limit blocked the refetch), and one after 60 s refetched
+the key and succeeded. With the list emptied, the trigger refused
+before sending anything.
+
 Things to know:
 
 - **Two servers with different keys have not talked yet.** The
