@@ -716,6 +716,9 @@ importers:
       helmet:
         specifier: ^9.0.0
         version: 9.0.0
+      http-message-signatures:
+        specifier: ^1.1.2
+        version: 1.1.2
       ioredis:
         specifier: ^6.0.0
         version: 6.1.1(supports-color@7.2.0)
@@ -8928,6 +8931,9 @@ packages:
   http-errors@2.0.1:
     resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
     engines: {node: '>= 0.8'}
+
+  http-message-signatures@1.1.2:
+    resolution: {integrity: sha512-oj0km8p0O5DDwCSzwMtx+2Jq9nkJCsiNS/Oct2xd8u5eYJOZ9DK6MgGeXXsWF86Su6T6jexgrA6lPKqugVqlyw==}
 
   http-parser-js@0.5.10:
     resolution: {integrity: sha512-Pysuw9XpUq5dVc/2SMHpuTY01RFl8fttgcyunjL7eEMhGM3cI4eOmiCycJDVCo/7O7ClfQD3SaI6ftDzqOXYMA==}
@@ -23104,6 +23110,10 @@ snapshots:
       setprototypeof: 1.2.0
       statuses: 2.0.2
       toidentifier: 1.0.1
+
+  http-message-signatures@1.1.2:
+    dependencies:
+      structured-headers: 2.1.1
 
   http-parser-js@0.5.10: {}
 
