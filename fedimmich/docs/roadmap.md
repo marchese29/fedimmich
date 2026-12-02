@@ -192,7 +192,7 @@ Notes:
 
 | # | Epic | Contents | Size |
 |---|---|---|---|
-| 0 | Test setup | Docker Compose with three instances (A, B, C) and seed users. Every later epic is tested against it. | 1–2 days |
+| 0 | Test setup | Docker Compose with three instances (A, B, C) and seed users. Every later epic is tested against it. Its first spec has A call B through the admin hello trigger. | 1–2 days |
 | 4 | Peer sync stream | Own payload types. User directory and albums. Cursor held by the puller, poke plus slow poll, backfill. Guarded upserts, including the home instance's exception for its albums, checked against the `owner` row in `album_user`. Building shadow albums. Raising Immich's album invite and album update events for local members of a shadow album. Skipping and logging duplicate-checksum assets. Refusing shared links to shadow albums until epic 9. | 1–2 weeks |
 | 5 | Serving bytes and grants | `/federation/assets/<id>/<file>`. Issuing and checking album-scoped grants, including the issuer-is-home check. The real fetch behind the resolver. Live-photo video halves. Edited and original files. `/federation/users/<id>/avatar`: open to peers only. | 4–6 days |
 
@@ -277,7 +277,7 @@ How the cycles are cut:
 | 8 | Epic 2 tasks 6, 7 and 9, changes to what Immich does: notifications, share candidates, queries that list all users. | A few small edits, and one line in web | A test per change, and the web album share picker lists a shadow user | 1½ days |
 | 9 | Epic 2 tasks 4, 5 and 8, guards: no sessions or API keys, admin guards, sharing refusals. | Many small edits | A test per entry point | 1½ days |
 | 10 | Epic 3 tasks 1–4: instance name, instance key, key document, signing and verifying. | One line | The key document is served, and the RFC's test vector verifies | 2½ days |
-| 11 | Epic 3 tasks 5–7: peer keys, peer client, guard and API skeleton. | Two small edits | Two instances with different keys exchange a signed, version-checked request in tests | 2 days |
+| 11 | Epic 3 tasks 5–7: peer keys, peer client, guard and API skeleton, and an admin hello trigger. | Two small edits | An instance that lists itself calls its own hello route over a real socket, in tests. Two instances with different keys are left to epic 0 | 2½ days |
 
 Cycle 4 is the one to review most closely. It puts one decision in the
 path of every file read.
