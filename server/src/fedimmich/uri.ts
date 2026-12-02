@@ -87,5 +87,20 @@ export const buildRemoteUri = (parts: RemoteUri): string => {
     : `${REMOTE_SCHEME}${parts.peer}/user/${parts.userId}/${parts.file}`;
 };
 
+// RFC 7565 userpart: unreserved, sub-delims or percent-encoded.
+const USERPART = `(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[0-9A-Fa-f]{2})+`;
+const HANDLE_RE = new RegExp(`^(${USERPART})@(${HOST})$`);
+
+export type Handle = { local: string; host: string };
+
+/** Parse `local@host`. The host carries no port; undefined when the handle is invalid. */
+export const parseHandle = (handle: string): Handle | undefined => {
+  const match = HANDLE_RE.exec(handle);
+  return match && match[2].length <= MAX_PEER_LENGTH ? { local: match[1], host: match[2] } : undefined;
+};
+
+/** The peer without its port. */
+export const peerHost = (peer: string): string => peer.replace(/:\d+$/, '');
+
 /** Directory name for a peer on disk. Hostnames cannot contain `_` (RFC 1123), so names cannot collide. */
 export const peerDirName = (peer: string): string => peer.replace(':', '_');

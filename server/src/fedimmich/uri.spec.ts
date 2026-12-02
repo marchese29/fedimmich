@@ -6,8 +6,10 @@ import {
   RemoteUri,
   buildRemoteUri,
   isRemote,
+  parseHandle,
   parseRemoteUri,
   peerDirName,
+  peerHost,
 } from 'src/fedimmich/uri.js';
 
 const ID = '0a1b2c3d-4e5f-6789-abcd-ef0123456789';
@@ -142,5 +144,36 @@ describe('peerDirName', () => {
 
   it('should replace the colon of a port', () => {
     expect(peerDirName('b.example:2283')).toBe('b.example_2283');
+  });
+});
+
+describe('parseHandle', () => {
+  it.each([
+    ['bob@b.example', { local: 'bob', host: 'b.example' }],
+    ["Bob.Smith_1~!$&'()*+,;=-@b.example", { local: "Bob.Smith_1~!$&'()*+,;=-", host: 'b.example' }],
+    ['b%C3%B6b@b.example', { local: 'b%C3%B6b', host: 'b.example' }],
+  ])('should parse %s', (handle, expected) => {
+    expect(parseHandle(handle)).toEqual(expected);
+  });
+
+  it.each([
+    '@b.example',
+    'bob@',
+    'bob',
+    'a@bob@b.example',
+    'bob@b.example:2283',
+    'bob@B.example',
+    'b ob@b.example',
+    'b%zzob@b.example',
+    `bob@${'a'.repeat(MAX_PEER_LENGTH + 1)}`,
+  ])('should reject %s', (handle) => {
+    expect(parseHandle(handle)).toBeUndefined();
+  });
+});
+
+describe('peerHost', () => {
+  it('should drop the port', () => {
+    expect(peerHost('b.example:2283')).toBe('b.example');
+    expect(peerHost('b.example')).toBe('b.example');
   });
 });

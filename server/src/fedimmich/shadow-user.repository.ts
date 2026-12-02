@@ -1,17 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import { buildRemoteUri, isValidPeer } from 'src/fedimmich/uri.js';
+import { buildRemoteUri, isValidPeer, parseHandle, peerHost } from 'src/fedimmich/uri.js';
+import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
+import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 
+const TABLE = 'fedimmich_shadow_user';
+
 type Tables = {
-  fedimmich_shadow_user: { userId: string; instance: string; handle: string };
+  [TABLE]: { userId: string; instance: string; handle: string };
 };
 
 type FedimmichDB = Kysely<DB & Tables>;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const UNIQUE_VIOLATION = '23505';
+
+/** First key of a two-key advisory lock, so it cannot meet Immich's one-key `DatabaseLock` values. */
+export const SHADOW_USER_LOCK = 73_431_002;
 
 export type ShadowUser = { userId: string; instance: string; handle: string };
 
@@ -31,12 +37,12 @@ export class ShadowUserConflictError extends Error {}
 export class ShadowUserRepository {
   private db: FedimmichDB;
 
-  constructor(@InjectKysely() db: Kysely<DB>) {
-    this.db = db.withTables<Tables>();
+  constructor(@InjectKysely() private immichDb: Kysely<DB>) {
+    this.db = immichDb.withTables<Tables>();
   }
 
   get(userId: string): Promise<ShadowUser | undefined> {
-    return this.db.selectFrom('fedimmich_shadow_user').selectAll().where('userId', '=', userId).executeTakeFirst();
+    return this.db.selectFrom(TABLE).selectAll().where('userId', '=', userId).executeTakeFirst();
   }
 
   async isShadow(userId: string): Promise<boolean> {
@@ -51,60 +57,42 @@ export class ShadowUserRepository {
 
   async upsert(input: ShadowUserInput): Promise<void> {
     const profile = toProfile(input);
-    try {
-      await this.save(input, profile);
-    } catch (error) {
-      if ((error as { code?: string }).code !== UNIQUE_VIOLATION) {
-        throw error;
-      }
-      // Another connection created the same user first, so this is now an update.
-      await this.save(input, profile);
-    }
-  }
-
-  private save(input: ShadowUserInput, profile: Profile): Promise<void> {
     const { instance, userId, handle, name } = input;
-    return this.db.transaction().execute(async (trx) => {
-      const user = await trx.selectFrom('user').select('id').where('id', '=', userId).forUpdate().executeTakeFirst();
-      const shadow = await trx
-        .selectFrom('fedimmich_shadow_user')
-        .select('instance')
-        .where('userId', '=', userId)
-        .forUpdate()
-        .executeTakeFirst();
+    const fields = { email: `${handle}.invalid`, name, ...profile };
 
-      if (user && (!shadow || shadow.instance !== instance)) {
+    // Immich's repositories take `Kysely<DB>`, so the transaction starts there and the fork table is added after.
+    await this.immichDb.transaction().execute(async (immichTrx) => {
+      const trx = immichTrx.withTables<Tables>();
+      // A row that does not exist yet cannot be locked, so concurrent upserts of one ID queue here instead.
+      await sql`SELECT pg_advisory_xact_lock(${SHADOW_USER_LOCK}, hashtext(${userId}))`.execute(trx);
+
+      const user = await trx.selectFrom('user').select('id').where('id', '=', userId).executeTakeFirst();
+      const shadow = await trx.selectFrom(TABLE).select('instance').where('userId', '=', userId).executeTakeFirst();
+
+      if (user && shadow?.instance !== instance) {
         throw new ShadowUserConflictError(`User ${userId} already exists and is not a user of ${instance}`);
       }
 
+      const users = new UserRepository(immichTrx);
       if (user) {
-        await trx
-          .updateTable('user')
-          .set({ email: `${handle}.invalid`, name, ...profile })
-          .where('id', '=', userId)
-          .execute();
-        await trx.updateTable('fedimmich_shadow_user').set({ handle }).where('userId', '=', userId).execute();
+        await users.update(userId, fields);
+        await trx.updateTable(TABLE).set({ handle }).where('userId', '=', userId).execute();
         return;
       }
 
-      const group = await trx.insertInto('cluster_group').defaultValues().returning('id').executeTakeFirstOrThrow();
-      await trx
-        .insertInto('user')
-        .values({
-          id: userId,
-          email: `${handle}.invalid`,
-          name,
-          password: null,
-          oauthId: null,
-          pinCode: null,
-          storageLabel: null,
-          isAdmin: false,
-          shouldChangePassword: false,
-          clusterGroupId: group.id,
-          ...profile,
-        })
-        .execute();
-      await trx.insertInto('fedimmich_shadow_user').values({ userId, instance, handle }).execute();
+      const group = await new ClusterGroupRepository(immichTrx).create();
+      await users.create({
+        ...fields,
+        id: userId,
+        password: null,
+        oauthId: null,
+        pinCode: null,
+        storageLabel: null,
+        isAdmin: false,
+        shouldChangePassword: false,
+        clusterGroupId: group.id,
+      });
+      await trx.insertInto(TABLE).values({ userId, instance, handle }).execute();
     });
   }
 }
@@ -122,8 +110,7 @@ const toProfile = ({ instance, userId, handle, avatar }: ShadowUserInput): Profi
   if (!UUID_RE.test(userId)) {
     invalid('user id');
   }
-  const parts = handle.split('@');
-  if (parts.length !== 2 || !parts[0] || parts[1] !== instance.replace(/:\d+$/, '')) {
+  if (parseHandle(handle)?.host !== peerHost(instance)) {
     invalid('handle');
   }
   if (!avatar) {
