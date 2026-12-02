@@ -20,6 +20,7 @@ import {
   SyncEntityType,
   SyncRequestType,
 } from 'src/enum.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { ActivityRepository } from 'src/repositories/activity.repository.js';
 import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
@@ -544,7 +545,8 @@ const newRealRepository = <T extends BaseServiceDeps[number]>(key: T, db: Kysely
     case UserRepository:
     case VersionHistoryRepository:
     case ViewRepository:
-    case WorkflowRepository: {
+    case WorkflowRepository:
+    case ShadowUserRepository: {
       return new key(db) as InstanceType<T>;
     }
 
@@ -613,7 +615,8 @@ const newMockRepository = <T>(key: ClassConstructor<T>) => {
     case UserRepository:
     case VersionHistoryRepository:
     case TagRepository:
-    case WorkflowRepository: {
+    case WorkflowRepository:
+    case ShadowUserRepository: {
       return automock(key);
     }
 
