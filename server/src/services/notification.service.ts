@@ -253,6 +253,10 @@ export class NotificationService extends BaseService {
 
   @OnEvent({ name: 'ClusterGroupRequest' })
   async onClusterGroupRequest({ clusterGroupId, userId, senderName }: ArgOf<'ClusterGroupRequest'>) {
+    if (await this.shadowUserRepository.isShadow(userId)) {
+      return;
+    }
+
     const item = await this.notificationRepository.create({
       userId,
       type: NotificationType.ClusterGroupRequest,
@@ -345,7 +349,7 @@ export class NotificationService extends BaseService {
     }
 
     const recipient = await this.userRepository.get(recipientId, { withDeleted: false });
-    if (!recipient) {
+    if (!recipient || (await this.shadowUserRepository.isShadow(recipientId))) {
       return JobStatus.Skipped;
     }
 
@@ -396,7 +400,7 @@ export class NotificationService extends BaseService {
     }
 
     const recipient = await this.userRepository.get(recipientId, { withDeleted: false });
-    if (!recipient) {
+    if (!recipient || (await this.shadowUserRepository.isShadow(recipientId))) {
       return JobStatus.Skipped;
     }
 

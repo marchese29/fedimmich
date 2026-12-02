@@ -6,6 +6,7 @@ import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetType, AssetVisibility, UserStatus } from 'src/enum.js';
+import { notShadow } from 'src/fedimmich/not-shadow.js';
 import { DB } from 'src/schema/index.js';
 import { UserTable } from 'src/schema/tables/user.table.js';
 import type { UserMetadata, UserMetadataItem } from 'src/types.js';
@@ -167,6 +168,7 @@ export class UserRepository {
       .select(withMetadata)
       .$if(!withDeleted, (eb) => eb.where('user.deletedAt', 'is', null))
       .$if(!!id, (eb) => eb.where('user.id', '=', id!))
+      .where(notShadow())
       .orderBy('createdAt', 'desc')
       .execute();
   }
@@ -281,6 +283,7 @@ export class UserRepository {
           )
           .as('usageVideos'),
       ])
+      .where(notShadow())
       .groupBy('user.id')
       .orderBy('user.createdAt', 'asc')
       .execute();
@@ -292,6 +295,7 @@ export class UserRepository {
       .selectFrom('user')
       .select((eb) => eb.fn.countAll().as('count'))
       .where('user.deletedAt', 'is', null)
+      .where(notShadow())
       .executeTakeFirstOrThrow();
     return Number(result.count);
   }
