@@ -1,0 +1,108 @@
+name: fedimmich-e2e
+
+x-server: &server
+  image: immich-server:latest
+  environment: &server-env
+    DB_USERNAME: postgres
+    DB_PASSWORD: postgres
+    DB_DATABASE_NAME: immich
+    IMMICH_MACHINE_LEARNING_ENABLED: 'false'
+    IMMICH_ENV: testing
+    IMMICH_IGNORE_MOUNT_CHECK_ERRORS: 'true'
+    FEDIMMICH_ALLOW_HTTP: 'true'
+
+x-database: &database
+  image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+  command: -c fsync=off -c shared_preload_libraries=vchord.so -c config_file=/var/lib/postgresql/data/postgresql.conf
+  environment:
+    POSTGRES_PASSWORD: postgres
+    POSTGRES_USER: postgres
+    POSTGRES_DB: immich
+  shm_size: 128mb
+  healthcheck:
+    test: ['CMD-SHELL', 'pg_isready -U postgres -d immich']
+    interval: 1s
+    timeout: 5s
+    retries: 30
+    start_period: 10s
+
+x-redis: &redis
+  image: ghcr.io/valkey-io/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
+  healthcheck:
+    test: redis-cli ping || exit 1
+
+services:
+  server-a:
+    <<: *server
+    build:
+      context: ../
+      dockerfile: server/Dockerfile
+      args:
+        - BUILD_ID=1234567890
+        - BUILD_IMAGE=e2e
+        - BUILD_SOURCE_REF=e2e
+        - BUILD_SOURCE_COMMIT=e2eeeeeeeeeeeeeeeeee
+    environment:
+      <<: *server-env
+      DB_HOSTNAME: database-a
+      REDIS_HOSTNAME: redis-a
+      FEDIMMICH_INSTANCE_NAME: a.example:2283
+      FEDIMMICH_TRUSTED_INSTANCES: b.example:2283,c.example:2283
+    depends_on:
+      redis-a:
+        condition: service_started
+      database-a:
+        condition: service_healthy
+    networks:
+      default:
+        aliases: [a.example]
+    ports:
+      - 2291:2283
+
+  server-b:
+    <<: *server
+    pull_policy: never
+    environment:
+      <<: *server-env
+      DB_HOSTNAME: database-b
+      REDIS_HOSTNAME: redis-b
+      FEDIMMICH_INSTANCE_NAME: b.example:2283
+      FEDIMMICH_TRUSTED_INSTANCES: a.example:2283
+    depends_on:
+      redis-b:
+        condition: service_started
+      database-b:
+        condition: service_healthy
+    networks:
+      default:
+        aliases: [b.example]
+    ports:
+      - 2292:2283
+
+  server-c:
+    <<: *server
+    pull_policy: never
+    environment:
+      <<: *server-env
+      DB_HOSTNAME: database-c
+      REDIS_HOSTNAME: redis-c
+      FEDIMMICH_INSTANCE_NAME: c.example:2283
+      FEDIMMICH_TRUSTED_INSTANCES: a.example:2283
+    depends_on:
+      redis-c:
+        condition: service_started
+      database-c:
+        condition: service_healthy
+    networks:
+      default:
+        aliases: [c.example]
+    ports:
+      - 2293:2283
+
+  redis-a: *redis
+  redis-b: *redis
+  redis-c: *redis
+
+  database-a: *database
+  database-b: *database
+  database-c: *database
