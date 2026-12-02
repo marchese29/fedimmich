@@ -6,6 +6,8 @@ import { checkCacheDirectory } from 'src/fedimmich/cache-directory.js';
 import { FedimmichSettings, parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
 import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
 import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
+import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
+import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
 import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-content-cache-index.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
@@ -52,9 +54,10 @@ export const fedimmichProviders: Provider[] = [
       return new Resolver(cache, fetcher);
     },
   },
+  InstanceKeyRepository,
   ShadowUserRepository,
   ShareCandidatesService,
   CacheDirectoryCheck,
 ];
 
-export const fedimmichControllers = [ShareCandidatesController];
+export const fedimmichControllers = [KeyDocumentController, ShareCandidatesController];
