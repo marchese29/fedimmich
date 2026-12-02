@@ -6,6 +6,7 @@ import helmetMiddleware from 'helmet';
 import { existsSync } from 'node:fs';
 import sirv from 'sirv';
 import { IMMICH_SERVER_START, excludePaths, serverVersion } from 'src/constants.js';
+import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { MaintenanceWorkerService } from 'src/maintenance/maintenance-worker.service.js';
 import { WebSocketAdapter } from 'src/middleware/websocket.adapter.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
@@ -53,7 +54,7 @@ export async function configureExpress(
   }
 
   app.use(cookieParser());
-  app.use(json({ limit: '10mb' }));
+  app.use(json({ limit: '10mb', verify: keepFederationRawBody }));
   app.use(urlencoded({ limit: '10mb' }));
 
   if (configRepository.isDev()) {

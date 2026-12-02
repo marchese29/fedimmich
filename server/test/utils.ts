@@ -145,6 +145,7 @@ export const controllerSetup = async (controller: ControllerClass | ControllerCl
     .useValue(noopInterceptor)
     .compile();
   const app = moduleRef.createNestApplication({
+    rawBody: true,
     routeConflictPolicy: { duplicate: 'error' },
     routeResolutionStrategy: 'specificity',
   });
