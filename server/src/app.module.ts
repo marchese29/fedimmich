@@ -14,7 +14,7 @@ import { commandsAndQuestions } from 'src/commands/index.js';
 import { IWorker } from 'src/constants.js';
 import { controllers } from 'src/controllers/index.js';
 import { ImmichEnvironment, ImmichWorker } from 'src/enum.js';
-import { fedimmichProviders } from 'src/fedimmich/providers.js';
+import { fedimmichControllers, fedimmichProviders } from 'src/fedimmich/providers.js';
 import { MaintenanceAuthGuard } from 'src/maintenance/maintenance-auth.guard.js';
 import { MaintenanceHealthRepository } from 'src/maintenance/maintenance-health.repository.js';
 import { MaintenanceWebsocketRepository } from 'src/maintenance/maintenance-websocket.repository.js';
@@ -140,7 +140,7 @@ export class BaseModule implements OnModuleInit, OnModuleDestroy {
       }),
     }),
   ],
-  controllers: [...controllers],
+  controllers: [...controllers, ...fedimmichControllers],
   providers: [...common, ...apiMiddleware, { provide: IWorker, useValue: ImmichWorker.Api }],
   exports: [AuthService, WebsocketRepository],
 })
