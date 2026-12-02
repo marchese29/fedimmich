@@ -9,8 +9,7 @@ largest unknown.
 
 ## Phase 1: Foundations
 
-Testable on a single instance. This is the current phase; its cycles
-are under Cycles.
+Testable on a single instance. Done; its cycles are under Cycles.
 
 | # | Epic | Contents | Size |
 |---|---|---|---|
@@ -190,6 +189,8 @@ Notes:
 
 ## Phase 2: Two instances, read-only
 
+This is the current phase; its cycles are under Cycles.
+
 | # | Epic | Contents | Size |
 |---|---|---|---|
 | 0 | Test setup | Docker Compose with three instances (A, B, C) and seed users. Every later epic is tested against it. Its first spec has A call B through the admin hello trigger. | 1–2 days |
@@ -281,6 +282,12 @@ How the cycles are cut:
 
 Cycle 4 is the one to review most closely. It puts one decision in the
 path of every file read.
+
+### Phase 2 cycles
+
+| # | Scope | Immich code | Ends when | Size |
+|---|---|---|---|---|
+| 12 | Epic 0: Compose stack with instances A, B and C, seed users, and the first spec. | None; new files under `e2e/` | A calls B through the admin hello trigger, in a spec | 1 day |
 
 ## Later
 
