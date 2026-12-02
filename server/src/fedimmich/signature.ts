@@ -89,7 +89,11 @@ const checkDigest = (request: ReceivedRequest) => {
   }
 };
 
-/** Throws a `SignatureError` unless the request is signed by `publicKey` under this profile. */
+/**
+Throws a `SignatureError` unless a signature on the request verifies with `publicKey`, covers
+the method, target URI and (with a body) a matching sha-256 Content-Digest, and was created
+between 300 s ago and 60 s from `now`.
+*/
 export const verifyRequest = async (request: ReceivedRequest, publicKey: KeyObject, now = new Date()) => {
   if (header(request.headers, 'signature') === undefined || header(request.headers, 'signature-input') === undefined) {
     throw new SignatureError('Not signed');
