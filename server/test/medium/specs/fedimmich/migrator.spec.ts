@@ -21,12 +21,14 @@ describe('fedimmich migrator', () => {
         'fedimmich_migrations',
         'fedimmich_remote_content_cache',
         'fedimmich_shadow_user',
-        'fedimmich_instance_key'
+        'fedimmich_instance_key',
+        'fedimmich_peer_key'
       )`.execute(db);
 
     expect(rows.map((row) => row.table_name).toSorted()).toEqual([
       'fedimmich_instance_key',
       'fedimmich_migrations',
+      'fedimmich_peer_key',
       'fedimmich_remote_content_cache',
       'fedimmich_shadow_user',
     ]);

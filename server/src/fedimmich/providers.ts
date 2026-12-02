@@ -8,6 +8,7 @@ import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
 import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
+import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-content-cache-index.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
@@ -55,6 +56,7 @@ export const fedimmichProviders: Provider[] = [
     },
   },
   InstanceKeyRepository,
+  PeerKeyRepository,
   ShadowUserRepository,
   ShareCandidatesService,
   CacheDirectoryCheck,
