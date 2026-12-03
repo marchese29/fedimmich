@@ -1,9 +1,9 @@
 import {
   All,
-  BadRequestException,
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   NotFoundException,
@@ -16,7 +16,7 @@ import type { Response } from 'express';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
 import { UnsupportedVersionException } from 'src/fedimmich/federation-api.js';
 import { FederationRoute, Peer } from 'src/fedimmich/federation.guard.js';
-import { InvalidAckError, parseCursors } from 'src/fedimmich/peer-sync-payload.js';
+import { SyncRequestDto } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
 
@@ -41,17 +41,8 @@ export class FederationController {
   @Post('v1/sync')
   @HttpCode(HttpStatus.OK)
   @FederationRoute()
-  async sync(@Peer() peer: string, @Body() body: unknown, @Res() res: Response) {
-    let cursors;
-    try {
-      cursors = parseCursors(body);
-    } catch (error) {
-      if (error instanceof InvalidAckError) {
-        throw new BadRequestException(error.message);
-      }
-      throw error;
-    }
-    res.setHeader('Content-Type', 'application/jsonlines+json');
+  @Header('Content-Type', 'application/jsonlines+json')
+  async sync(@Peer() peer: string, @Body() { cursors }: SyncRequestDto, @Res() res: Response) {
     await this.peerSyncService.stream(peer, cursors, res);
   }
 
