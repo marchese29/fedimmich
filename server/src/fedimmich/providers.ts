@@ -11,6 +11,8 @@ import { FederationGuard } from 'src/fedimmich/federation.guard.js';
 import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
+import { PeerApplyRepository } from 'src/fedimmich/peer-apply.repository.js';
+import { PeerApplyService } from 'src/fedimmich/peer-apply.service.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
@@ -66,6 +68,8 @@ export const fedimmichProviders: Provider[] = [
   InstanceKeyRepository,
   PeerKeyRepository,
   PeerClient,
+  PeerApplyRepository,
+  PeerApplyService,
   PeerCursorRepository,
   PeerSyncRepository,
   PeerSyncService,
