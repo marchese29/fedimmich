@@ -1,32 +1,20 @@
 import { Injectable } from '@nestjs/common';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
-import { PeerApplyRepository, Trx } from 'src/fedimmich/peer-apply.repository.js';
+import { PeerApplyAlbums } from 'src/fedimmich/peer-apply-albums.js';
+import { Batch, Data, Result, SkipReason, skip, written } from 'src/fedimmich/peer-apply-result.js';
+import { PeerApplyRepository } from 'src/fedimmich/peer-apply.repository.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { InboundLine, ParsedLine, parseLine } from 'src/fedimmich/peer-sync-line.js';
+import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
 export class PeerSyncResetError extends Error {}
 
-export type SkipReason =
-  'invalid_line' | 'unsupported' | 'rejected_by_database' | 'own_instance' | 'user_id_taken' | 'not_ours';
-
 export type LineOutcome = { type: string; id?: string } & (
   { outcome: 'applied' | 'unchanged' } | { outcome: 'skipped'; reason: SkipReason }
 );
-
-type Skip = { reason: SkipReason; quiet: boolean };
-
-type Result = 'applied' | 'unchanged' | Skip;
-
-export type Batch = { trx: Trx; peer: string; thisInstance: string; trusted: string[] };
-
-type Data<T extends InboundLine['type']> = Extract<InboundLine, { type: T }>['data'];
-
-const skip = (reason: SkipReason, quiet = false): Skip => ({ reason, quiet });
-
-const written = (changed: boolean): Result => (changed ? 'applied' : 'unchanged');
 
 /** Postgres data exceptions (class 22) and integrity violations (class 23). */
 const isDataError = (error: unknown): boolean => {
@@ -36,14 +24,18 @@ const isDataError = (error: unknown): boolean => {
 
 @Injectable()
 export class PeerApplyService {
+  private albums: PeerApplyAlbums;
+
   constructor(
     private repository: PeerApplyRepository,
     private shadowUsers: ShadowUserRepository,
+    remoteAlbums: RemoteAlbumRepository,
     private cursors: PeerCursorRepository,
     private resolver: Resolver,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(PeerApplyService.name);
+    this.albums = new PeerApplyAlbums(repository, remoteAlbums);
   }
 
   /** Applies lines pulled from `peer` and saves their acks, all in one transaction. */
@@ -103,6 +95,18 @@ export class PeerApplyService {
       case 'userDelete': {
         return this.applyUserDelete(batch, line.data);
       }
+      case 'album': {
+        return this.albums.album(batch, line.data);
+      }
+      case 'albumDelete': {
+        return this.albums.albumDelete(batch, line.data);
+      }
+      case 'member': {
+        return this.albums.member(batch, line.data);
+      }
+      case 'memberDelete': {
+        return this.albums.memberDelete(batch, line.data);
+      }
       case 'ack':
       case 'complete': {
         return Promise.resolve('unchanged');
@@ -139,8 +143,14 @@ export class PeerApplyService {
 
   private async applyUserDelete({ trx, peer }: Batch, { userId }: Data<'userDelete'>): Promise<Result> {
     // The peer's audit table also lists users of other instances.
-    const deleted = await this.shadowUsers.delete(userId, peer, trx);
-    return deleted ? 'applied' : skip('not_ours', true);
+    const user = await this.repository.getUser(userId, trx);
+    if (user?.instance !== peer) {
+      return skip('not_ours', true);
+    }
+    // Deleting the owner would let Immich's trigger drop their albums without cleaning up the assets.
+    await this.repository.removeOwnedAlbums(userId, peer, trx);
+    await this.shadowUsers.delete(userId, peer, trx);
+    return 'applied';
   }
 
   private report(peer: string, { type, id }: ParsedLine, result: Result): LineOutcome {
