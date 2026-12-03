@@ -121,7 +121,6 @@ describe('federation loopback', () => {
       await new ShadowUserRepository(db).upsert({
         instance: name,
         userId: member,
-        handle: `u-${member}@127.0.0.1`,
         name: member,
       });
       await ctx.newAlbumUser({ albumId: album.id, userId: member });

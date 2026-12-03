@@ -28,7 +28,6 @@ const newShadowUser = async () => {
   await new ShadowUserRepository(database).upsert({
     instance: 'b.example',
     userId,
-    handle: `user-${userId}@b.example`,
     name: userId,
   });
   return userId;

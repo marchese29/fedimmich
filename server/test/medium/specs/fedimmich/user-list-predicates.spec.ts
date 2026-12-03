@@ -28,7 +28,6 @@ const setup = async () => {
   await new ShadowUserRepository(defaultDatabase).upsert({
     instance: 'b.example',
     userId: shadowId,
-    handle: `bob-${shadowId}@b.example`,
     name: 'Bob',
   });
 
