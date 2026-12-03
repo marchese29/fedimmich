@@ -2,7 +2,7 @@ import { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { AssetType, AssetVisibility } from 'src/enum.js';
-import { PeerSyncLine, parseAck, parseCursors, toAck } from 'src/fedimmich/peer-sync-payload.js';
+import { PeerSyncLine, SyncRequestSchema, parseAck, toAck } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
@@ -110,7 +110,7 @@ const setup = () => {
     response.on('data', (chunk: Buffer) => {
       chunks.push(chunk);
     });
-    await sut.stream(peer, parseCursors({ cursors: [...cursors] }), response);
+    await sut.stream(peer, SyncRequestSchema.parse({ cursors: [...cursors] }).cursors, response);
     return Buffer.concat(chunks)
       .toString()
       .split('\n')

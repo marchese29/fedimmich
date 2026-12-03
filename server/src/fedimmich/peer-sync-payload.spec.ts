@@ -3,13 +3,13 @@ import { AssetFileType, AssetType, AssetVisibility, ChecksumAlgorithm } from 'sr
 import {
   AssetRow,
   InvalidAckError,
+  SyncRequestSchema,
   UserRow,
   ackTime,
   mapAsset,
   mapUser,
   originalFileName,
   parseAck,
-  parseCursors,
   remoteFileName,
   toAck,
 } from 'src/fedimmich/peer-sync-payload.js';
@@ -76,10 +76,12 @@ describe('acks', () => {
   });
 
   it('reads cursors', () => {
-    expect(parseCursors({ cursors: [] })).toEqual({});
-    expect(parseCursors({ cursors: [toAck('user', ID), toAck('linkBackfill', ID, OTHER)] })).toEqual({
-      user: { type: 'user', updateId: ID, extraId: '' },
-      linkBackfill: { type: 'linkBackfill', updateId: ID, extraId: OTHER },
+    expect(SyncRequestSchema.parse({ cursors: [] })).toEqual({ cursors: {} });
+    expect(SyncRequestSchema.parse({ cursors: [toAck('user', ID), toAck('linkBackfill', ID, OTHER)] })).toEqual({
+      cursors: {
+        user: { type: 'user', updateId: ID, extraId: '' },
+        linkBackfill: { type: 'linkBackfill', updateId: ID, extraId: OTHER },
+      },
     });
   });
 
@@ -92,7 +94,7 @@ describe('acks', () => {
     ['a bad cursor', { cursors: ['user|nope|'] }],
     ['a repeated type', { cursors: [toAck('user', ID), toAck('user', OTHER)] }],
   ])('refuses %s', (_, body) => {
-    expect(() => parseCursors(body)).toThrow(InvalidAckError);
+    expect(SyncRequestSchema.safeParse(body).success).toBe(false);
   });
 
   it('reads the time of a v7 UUID', () => {

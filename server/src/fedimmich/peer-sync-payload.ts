@@ -1,5 +1,7 @@
 import { Selectable } from 'kysely';
+import { createZodDto } from 'nestjs-zod';
 import { extname } from 'node:path';
+import z from 'zod';
 import { columns } from 'src/database.js';
 import { AssetEditAction } from 'src/dtos/editing.dto.js';
 import { AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
@@ -53,25 +55,29 @@ export const parseAck = (text: string): PeerAck => {
 
 export type PeerCursors = Partial<Record<CursorType, PeerAck>>;
 
-/** Reads a sync request body: `{ "cursors": string[] }`, at most one per type. */
-export const parseCursors = (body: unknown): PeerCursors => {
-  const cursors = (body as { cursors?: unknown } | null)?.cursors;
-  if (typeof body !== 'object' || Array.isArray(body) || !Array.isArray(cursors)) {
-    throw new InvalidAckError('Expected an object with a cursors array');
+const AckSchema = z.string().transform((text, ctx) => {
+  try {
+    return parseAck(text);
+  } catch (error) {
+    ctx.issues.push({ code: 'custom', message: (error as Error).message, input: text });
+    return z.NEVER;
   }
+});
+
+/** A sync request body: `{ "cursors": string[] }`, at most one per type. */
+export const SyncRequestSchema = z.object({ cursors: z.array(AckSchema) }).transform(({ cursors }, ctx) => {
   const result: PeerCursors = {};
-  for (const text of cursors) {
-    if (typeof text !== 'string') {
-      throw new InvalidAckError('Cursors must be strings');
-    }
-    const ack = parseAck(text);
+  for (const ack of cursors) {
     if (result[ack.type]) {
-      throw new InvalidAckError(`Repeated cursor type: ${ack.type}`);
+      ctx.issues.push({ code: 'custom', message: `Repeated cursor type: ${ack.type}`, input: cursors });
+      return z.NEVER;
     }
     result[ack.type] = ack;
   }
-  return result;
-};
+  return { cursors: result };
+});
+
+export class SyncRequestDto extends createZodDto(SyncRequestSchema) {}
 
 /** The time in the first 48 bits of a v7 UUID. */
 export const ackTime = ({ updateId }: PeerAck): Date =>
