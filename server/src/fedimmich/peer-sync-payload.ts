@@ -51,6 +51,28 @@ export const parseAck = (text: string): PeerAck => {
   return { type: type as CursorType, updateId, extraId };
 };
 
+export type PeerCursors = Partial<Record<CursorType, PeerAck>>;
+
+/** Reads a sync request body: `{ "cursors": string[] }`, at most one per type. */
+export const parseCursors = (body: unknown): PeerCursors => {
+  const cursors = (body as { cursors?: unknown } | null)?.cursors;
+  if (typeof body !== 'object' || Array.isArray(body) || !Array.isArray(cursors)) {
+    throw new InvalidAckError('Expected an object with a cursors array');
+  }
+  const result: PeerCursors = {};
+  for (const text of cursors) {
+    if (typeof text !== 'string') {
+      throw new InvalidAckError('Cursors must be strings');
+    }
+    const ack = parseAck(text);
+    if (result[ack.type]) {
+      throw new InvalidAckError(`Repeated cursor type: ${ack.type}`);
+    }
+    result[ack.type] = ack;
+  }
+  return result;
+};
+
 /** The time in the first 48 bits of a v7 UUID. */
 export const ackTime = ({ updateId }: PeerAck): Date =>
   new Date(Number.parseInt(updateId.replaceAll('-', '').slice(0, 12), 16));

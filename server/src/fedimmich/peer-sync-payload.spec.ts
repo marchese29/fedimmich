@@ -9,6 +9,7 @@ import {
   mapUser,
   originalFileName,
   parseAck,
+  parseCursors,
   remoteFileName,
   toAck,
 } from 'src/fedimmich/peer-sync-payload.js';
@@ -72,6 +73,26 @@ describe('acks', () => {
     ['an extra id that is not a UUID', `user|${ID}|nope`],
   ])('refuses %s', (_, text) => {
     expect(() => parseAck(text)).toThrow(InvalidAckError);
+  });
+
+  it('reads cursors', () => {
+    expect(parseCursors({ cursors: [] })).toEqual({});
+    expect(parseCursors({ cursors: [toAck('user', ID), toAck('linkBackfill', ID, OTHER)] })).toEqual({
+      user: { type: 'user', updateId: ID, extraId: '' },
+      linkBackfill: { type: 'linkBackfill', updateId: ID, extraId: OTHER },
+    });
+  });
+
+  it.each([
+    ['a body that is not an object', 'cursors'],
+    ['a null body', null],
+    ['an array body', [toAck('user', ID)]],
+    ['cursors that are not an array', { cursors: toAck('user', ID) }],
+    ['a cursor that is not a string', { cursors: [1] }],
+    ['a bad cursor', { cursors: ['user|nope|'] }],
+    ['a repeated type', { cursors: [toAck('user', ID), toAck('user', OTHER)] }],
+  ])('refuses %s', (_, body) => {
+    expect(() => parseCursors(body)).toThrow(InvalidAckError);
   });
 
   it('reads the time of a v7 UUID', () => {
