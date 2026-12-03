@@ -405,7 +405,8 @@ is a finite JSON-lines response (verified, `services/sync.service.ts`).
   carries no permissions.
 - **Authorization**: the source sends what that peer's shadow users may see
   under Immich's normal rules. Scope is the union across those users.
-- **Cursor**: held by the pulling side and sent with each request.
+- **Cursor**: one per line type, held by the pulling side and sent with
+  each request. A pull that stops partway resumes from them.
 - **Poke**: on change, the source sends a small "you have changes" request.
   A slow scheduled poll covers lost pokes.
 - **Backfill**: triggered when a shadow user joins an album, as Immich does
