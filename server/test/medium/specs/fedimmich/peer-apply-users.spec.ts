@@ -296,13 +296,6 @@ describe('the batch', () => {
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', undefined);
     await expect(sut.applyBatch(P, [line])).rejects.toThrow(/no name/);
   });
-
-  it('skips line types it does not handle yet', async () => {
-    const { apply } = setup();
-    const link = { type: 'link', data: { albumId: randomUUID(), assetId: randomUUID() }, ack: nextAck('link') };
-
-    expect(await apply(link)).toEqual([skipped('link', link.data.albumId, 'unsupported')]);
-  });
 });
 
 describe('clearAvatars', () => {

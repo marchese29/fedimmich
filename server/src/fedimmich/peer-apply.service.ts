@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
 import { PeerApplyAlbums } from 'src/fedimmich/peer-apply-albums.js';
+import { PeerApplyAssets } from 'src/fedimmich/peer-apply-assets.js';
 import { Batch, Data, Result, SkipReason, skip, written } from 'src/fedimmich/peer-apply-result.js';
 import { PeerApplyRepository } from 'src/fedimmich/peer-apply.repository.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
@@ -25,6 +26,7 @@ const isDataError = (error: unknown): boolean => {
 @Injectable()
 export class PeerApplyService {
   private albums: PeerApplyAlbums;
+  private assets: PeerApplyAssets;
 
   constructor(
     private repository: PeerApplyRepository,
@@ -36,6 +38,7 @@ export class PeerApplyService {
   ) {
     this.logger.setContext(PeerApplyService.name);
     this.albums = new PeerApplyAlbums(repository, remoteAlbums);
+    this.assets = new PeerApplyAssets(repository, remoteAlbums);
   }
 
   /** Applies lines pulled from `peer` and saves their acks, all in one transaction. */
@@ -107,12 +110,21 @@ export class PeerApplyService {
       case 'memberDelete': {
         return this.albums.memberDelete(batch, line.data);
       }
+      case 'asset': {
+        return this.assets.asset(batch, line.data);
+      }
+      case 'link': {
+        return this.assets.link(batch, line.data);
+      }
+      case 'linkDelete': {
+        return this.assets.linkDelete(batch, line.data);
+      }
       case 'ack':
       case 'complete': {
         return Promise.resolve('unchanged');
       }
-      default: {
-        return Promise.resolve(skip('unsupported'));
+      case 'reset': {
+        throw new PeerSyncResetError(`${batch.peer} sent a reset`);
       }
     }
   }

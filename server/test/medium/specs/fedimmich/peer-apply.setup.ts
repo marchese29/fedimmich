@@ -1,7 +1,7 @@
 import { Kysely } from 'kysely';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Mock } from 'vitest';
-import { AlbumUserRole, AssetOrder } from 'src/enum.js';
+import { AlbumUserRole, AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import { PeerApplyRepository } from 'src/fedimmich/peer-apply.repository.js';
 import { PeerApplyService } from 'src/fedimmich/peer-apply.service.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
@@ -74,6 +74,57 @@ export const memberDelete = (albumId: string, userId: string) => ({
   ack: nextAck('memberDelete'),
 });
 
+/** An asset whose files are at `origin`, with a preview, no EXIF and no edits. */
+export const assetLine = (id: string, ownerId: string, origin = P, extra: Record<string, unknown> = {}) => ({
+  type: 'asset',
+  data: {
+    id,
+    ownerId,
+    type: AssetType.Image,
+    originalPath: `fedimmich://${origin}/${id}/original.jpg`,
+    originalFileName: 'photo.jpg',
+    checksum: randomBytes(20).toString('base64'),
+    checksumAlgorithm: ChecksumAlgorithm.sha1File,
+    thumbhash: null,
+    fileCreatedAt: '2026-01-01T00:00:00.000Z',
+    fileModifiedAt: '2026-01-01T00:00:00.000Z',
+    localDateTime: '2026-01-01T00:00:00.000Z',
+    createdAt: '2026-01-02T00:00:00.000Z',
+    duration: null,
+    width: 10,
+    height: 20,
+    visibility: AssetVisibility.Timeline,
+    deletedAt: null,
+    livePhotoVideoId: null,
+    isEdited: false,
+    files: [
+      {
+        type: AssetFileType.Preview,
+        isEdited: false,
+        isProgressive: false,
+        isTransparent: false,
+        path: `fedimmich://${origin}/${id}/preview.jpg`,
+      },
+    ],
+    exif: null,
+    edits: [],
+    ...extra,
+  },
+  ack: nextAck('assetCreate'),
+});
+
+export const linkLine = (albumId: string, assetId: string) => ({
+  type: 'link',
+  data: { albumId, assetId },
+  ack: nextAck('link'),
+});
+
+export const linkDelete = (albumId: string, assetId: string) => ({
+  type: 'linkDelete',
+  data: { albumId, assetId },
+  ack: nextAck('linkDelete'),
+});
+
 export const applied = (type: string, id?: string) => ({ type, id, outcome: 'applied' });
 export const unchanged = (type: string, id?: string) => ({ type, id, outcome: 'unchanged' });
 export const skipped = (type: string, id: string | undefined, reason: string) => ({
@@ -108,6 +159,8 @@ export const newApplySetup = (db: Kysely<DB>) => {
 
   const getAlbum = (id: string) => db.selectFrom('album').selectAll().where('id', '=', id).executeTakeFirst();
 
+  const getAsset = (id: string) => db.selectFrom('asset').selectAll().where('id', '=', id).executeTakeFirst();
+
   const getMembers = (albumId: string) =>
     db.selectFrom('album_user').select(['userId', 'role']).where('albumId', '=', albumId).orderBy('userId').execute();
 
@@ -141,6 +194,7 @@ export const newApplySetup = (db: Kysely<DB>) => {
     apply,
     getUser,
     getAlbum,
+    getAsset,
     getMembers,
     newShadow,
     newRemoteAlbum,
