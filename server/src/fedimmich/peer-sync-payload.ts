@@ -1,0 +1,294 @@
+import { Selectable } from 'kysely';
+import { extname } from 'node:path';
+import { columns } from 'src/database.js';
+import { AssetEditAction } from 'src/dtos/editing.dto.js';
+import { AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import { buildRemoteUri, isRemote } from 'src/fedimmich/uri.js';
+import { DB } from 'src/schema/index.js';
+
+export const CURSOR_TYPES = [
+  'user',
+  'userDelete',
+  'assetBackfill',
+  'assetUpdate',
+  'assetCreate',
+  'album',
+  'albumDelete',
+  'memberBackfill',
+  'member',
+  'memberDelete',
+  'linkBackfill',
+  'link',
+  'linkDelete',
+  'complete',
+] as const;
+
+export type CursorType = (typeof CURSOR_TYPES)[number];
+
+export type PeerAck = { type: CursorType; updateId: string; extraId: string };
+
+export class InvalidAckError extends Error {}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export const toAck = (type: CursorType, updateId: string, extraId = ''): string => `${type}|${updateId}|${extraId}`;
+
+export const parseAck = (text: string): PeerAck => {
+  const parts = text.split('|');
+  if (parts.length !== 3) {
+    throw new InvalidAckError(`Invalid ack: ${text}`);
+  }
+  const [type, updateId, extraId] = parts;
+  if (!(CURSOR_TYPES as readonly string[]).includes(type)) {
+    throw new InvalidAckError(`Invalid ack type: ${type}`);
+  }
+  if (!UUID_RE.test(updateId)) {
+    throw new InvalidAckError(`Invalid ack id: ${updateId}`);
+  }
+  if (extraId !== '' && extraId !== 'complete' && !UUID_RE.test(extraId)) {
+    throw new InvalidAckError(`Invalid ack extra id: ${extraId}`);
+  }
+  return { type: type as CursorType, updateId, extraId };
+};
+
+/** The time in the first 48 bits of a v7 UUID. */
+export const ackTime = ({ updateId }: PeerAck): Date =>
+  new Date(Number.parseInt(updateId.replaceAll('-', '').slice(0, 12), 16));
+
+type DateLike = Date | string;
+
+const iso = (value: DateLike): string => new Date(value).toISOString();
+
+const isoOrNull = (value: DateLike | null): string | null => (value === null ? null : iso(value));
+
+type ExifKey = Exclude<(typeof columns.syncAssetExif)[number] extends `asset_exif.${infer K}` ? K : never, 'assetId'>;
+
+type DateExifKey = 'dateTimeOriginal' | 'modifyDate';
+
+export type ExifLine = Omit<Pick<Selectable<DB['asset_exif']>, ExifKey>, DateExifKey> & {
+  [K in DateExifKey]: string | null;
+};
+
+export type AssetFileLine = {
+  type: AssetFileType;
+  isEdited: boolean;
+  isProgressive: boolean;
+  isTransparent: boolean;
+  path: string;
+};
+
+export type AssetEditLine = { id: string; sequence: number; action: AssetEditAction; parameters: unknown };
+
+export type AssetLine = {
+  id: string;
+  ownerId: string;
+  type: AssetType;
+  originalPath: string;
+  originalFileName: string;
+  checksum: string;
+  checksumAlgorithm: ChecksumAlgorithm;
+  thumbhash: string | null;
+  fileCreatedAt: string;
+  fileModifiedAt: string;
+  localDateTime: string;
+  createdAt: string;
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  visibility: AssetVisibility.Timeline | AssetVisibility.Hidden;
+  deletedAt: string | null;
+  livePhotoVideoId: string | null;
+  isEdited: boolean;
+  files: AssetFileLine[];
+  exif: ExifLine | null;
+  edits: AssetEditLine[];
+};
+
+export type UserLine = {
+  id: string;
+  instance: string;
+  name: string;
+  deletedAt: string | null;
+  avatar?: { changedAt: string; extension: string };
+};
+
+export type AlbumLine = {
+  id: string;
+  name: string;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+  thumbnailAssetId: string | null;
+  isActivityEnabled: boolean;
+  order: AssetOrder;
+};
+
+type Line<T extends string, D> = { type: T; data: D; ack?: string };
+
+export type PeerSyncLine =
+  | Line<'user', UserLine>
+  | Line<'userDelete', { userId: string }>
+  | Line<'asset', AssetLine>
+  | Line<'album', AlbumLine>
+  | Line<'albumDelete', { albumId: string }>
+  | Line<'member', { albumId: string; userId: string; role: string }>
+  | Line<'memberDelete', { albumId: string; userId: string }>
+  | Line<'link', { albumId: string; assetId: string }>
+  | Line<'linkDelete', { albumId: string; assetId: string }>
+  | Line<'ack', Record<string, never>>
+  | Line<'reset', Record<string, never>>
+  | Line<'complete', Record<string, never>>;
+
+const FILE_NAMES: Record<AssetFileType, string> = {
+  [AssetFileType.FullSize]: 'fullsize',
+  [AssetFileType.Preview]: 'preview',
+  [AssetFileType.Thumbnail]: 'thumbnail',
+  [AssetFileType.Sidecar]: 'sidecar',
+  [AssetFileType.EncodedVideo]: 'encoded-video',
+};
+
+const extension = (path: string): string | undefined => extname(path).slice(1).toLowerCase() || undefined;
+
+const withExtension = (base: string, path: string): string | undefined => {
+  const ext = extension(path);
+  return ext === undefined ? undefined : `${base}.${ext}`;
+};
+
+export const remoteFileName = (type: AssetFileType, isEdited: boolean, path: string): string | undefined =>
+  withExtension(`${FILE_NAMES[type]}${isEdited ? '-edited' : ''}`, path);
+
+export const originalFileName = (path: string): string | undefined => withExtension('original', path);
+
+const toRemotePath = (thisInstance: string, assetId: string, path: string, file: string | undefined) => {
+  if (isRemote(path)) {
+    return path;
+  }
+  if (file === undefined) {
+    return;
+  }
+  try {
+    return buildRemoteUri({ kind: 'asset', peer: thisInstance, assetId, file });
+  } catch {
+    return;
+  }
+};
+
+export type UserRow = {
+  id: string;
+  name: string;
+  profileImagePath: string;
+  profileChangedAt: DateLike;
+  deletedAt: DateLike | null;
+  instance: string | null;
+};
+
+export const mapUser = (row: UserRow, thisInstance: string): UserLine => {
+  const line: UserLine = {
+    id: row.id,
+    instance: row.instance ?? thisInstance,
+    name: row.name,
+    deletedAt: isoOrNull(row.deletedAt),
+  };
+  const ext = row.instance === null && row.profileImagePath !== '' ? extension(row.profileImagePath) : undefined;
+  if (ext !== undefined) {
+    line.avatar = { changedAt: iso(row.profileChangedAt), extension: ext };
+  }
+  return line;
+};
+
+export type AssetRow = {
+  id: string;
+  ownerId: string;
+  type: AssetType;
+  originalPath: string;
+  originalFileName: string;
+  checksum: string;
+  checksumAlgorithm: ChecksumAlgorithm;
+  thumbhash: string | null;
+  fileCreatedAt: DateLike;
+  fileModifiedAt: DateLike;
+  localDateTime: DateLike;
+  createdAt: DateLike;
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  visibility: AssetVisibility;
+  deletedAt: DateLike | null;
+  livePhotoVideoId: string | null;
+  isEdited: boolean;
+  files: AssetFileLine[];
+  exif: (Omit<ExifLine, DateExifKey> & { [K in DateExifKey]: DateLike | null }) | null;
+  edits: AssetEditLine[];
+};
+
+export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undefined => {
+  const originalPath = toRemotePath(thisInstance, row.id, row.originalPath, originalFileName(row.originalPath));
+  if (originalPath === undefined) {
+    return;
+  }
+
+  const files: AssetFileLine[] = [];
+  for (const file of row.files) {
+    const path = toRemotePath(thisInstance, row.id, file.path, remoteFileName(file.type, file.isEdited, file.path));
+    if (path !== undefined) {
+      files.push({
+        type: file.type,
+        isEdited: file.isEdited,
+        isProgressive: file.isProgressive,
+        isTransparent: file.isTransparent,
+        path,
+      });
+    }
+  }
+
+  return {
+    id: row.id,
+    ownerId: row.ownerId,
+    type: row.type,
+    originalPath,
+    originalFileName: row.originalFileName,
+    checksum: row.checksum,
+    checksumAlgorithm: row.checksumAlgorithm,
+    thumbhash: row.thumbhash,
+    fileCreatedAt: iso(row.fileCreatedAt),
+    fileModifiedAt: iso(row.fileModifiedAt),
+    localDateTime: iso(row.localDateTime),
+    createdAt: iso(row.createdAt),
+    duration: row.duration,
+    width: row.width,
+    height: row.height,
+    visibility: row.visibility === AssetVisibility.Hidden ? AssetVisibility.Hidden : AssetVisibility.Timeline,
+    deletedAt: isoOrNull(row.deletedAt),
+    livePhotoVideoId: row.livePhotoVideoId,
+    isEdited: row.isEdited,
+    files,
+    exif: row.exif && {
+      ...row.exif,
+      dateTimeOriginal: isoOrNull(row.exif.dateTimeOriginal),
+      modifyDate: isoOrNull(row.exif.modifyDate),
+    },
+    edits: row.edits.map(({ id, sequence, action, parameters }) => ({ id, sequence, action, parameters })),
+  };
+};
+
+export type AlbumRow = {
+  id: string;
+  albumName: string;
+  description: string | null;
+  createdAt: DateLike;
+  updatedAt: DateLike;
+  albumThumbnailAssetId: string | null;
+  isActivityEnabled: boolean;
+  order: AssetOrder;
+};
+
+export const mapAlbum = (row: AlbumRow): AlbumLine => ({
+  id: row.id,
+  name: row.albumName,
+  description: row.description,
+  createdAt: iso(row.createdAt),
+  updatedAt: iso(row.updatedAt),
+  thumbnailAssetId: row.albumThumbnailAssetId,
+  isActivityEnabled: row.isActivityEnabled,
+  order: row.order,
+});
