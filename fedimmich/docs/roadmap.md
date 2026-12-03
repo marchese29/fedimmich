@@ -194,7 +194,7 @@ This is the current phase; its cycles are under Cycles.
 | # | Epic | Contents | Size |
 |---|---|---|---|
 | 0 | Test setup | Docker Compose with three instances (A, B, C) and seed users. Every later epic is tested against it. Its first spec has A call B through the admin hello trigger. | 1–2 days |
-| 4 | Peer sync stream | Own payload types. User directory and albums. A cursor per line type, held by the puller. Poke plus slow poll, backfill. Guarded upserts, including the home instance's exception for its albums, checked against the `owner` row in `album_user`. Building shadow albums. Raising Immich's album invite and album update events for local members of a shadow album. Skipping and logging duplicate-checksum assets. Refusing shared links to shadow albums until epic 9. | About 2½ weeks |
+| 4 | Peer sync stream | Own payload types. User directory and albums. A cursor per line type, held by the puller. Poke plus slow poll, backfill. Applying pulled lines under the design's authority rule. Building shadow albums. Raising Immich's album invite and album update events for local members of a shadow album. Skipping and logging duplicate-checksum assets. Refusing shared links to shadow albums until epic 9. | About 3 weeks |
 | 5 | Serving bytes and grants | `/federation/assets/<id>/<file>`. Issuing and checking album-scoped grants, including the issuer-is-home check. The real fetch behind the resolver. Live-photo video halves. Edited and original files. `/federation/users/<id>/avatar`: open to peers only. | 4–6 days |
 
 Milestone 1: two admins list each other. Dan on A shares an album with
@@ -210,25 +210,26 @@ Notes for when these epics are broken down:
 
 ### Epic 4 tasks
 
-About 12 days. All new files,
-apart from a job name and a schedule for task 7, and task 10, which
+About 15 days. All new files,
+apart from a job name and a schedule for task 8, and task 11, which
 changes Immich code (paths relative to `server/src/`). Order: 1 first.
-Then 2 and 3 (the instance that sends) and 4 to 6 (the instance that
-pulls), in either order. Then 7 to 11.
+Then 2 and 3 (the instance that sends) and 4 to 7 (the instance that
+pulls), in either order. Then 8 to 12.
 
 | # | Task | Contents | Size |
 |---|---|---|---|
 | 1 | Payload types | One type per line of the stream: user, album, member, asset, album-to-asset link, their deletes, and ack, reset and complete lines. Every line carries an ack that moves one cursor. An asset line carries its file rows, EXIF and edit records. The mapping from Immich rows. A local path becomes `fedimmich://<this instance>/<asset-id>/<file>`; a remote path is sent as it is. Unit tests. | 1 day |
 | 2 | Queries on the sending side | The caller's scope: albums with a local owner and a member who is a shadow user of the calling instance. Queries for the user directory, albums, members, co-member users, assets with live-photo video halves, links, and deletes from Immich's audit tables. Changes since a cursor, and everything in one album up to a cursor; assets also by new link. The albums the caller's users joined, in join order. Medium tests, including that an album with no member from the caller is never sent. | 2 days |
 | 3 | Sync route | `POST /api/federation/v1/sync`: takes a cursor per line type, answers in JSON lines. An album the caller's users joined since its cursor is sent whole, and a pull that stopped inside one resumes there. A cursor older than the audit tables reach back gets a reset line. Tested with an instance calling itself. | 1½ days |
-| 4 | Federation tables | `fedimmich_remote_album` (album ID, home instance) and a table holding one cursor per instance and line type, through the fork migrator. A repository for each. | ½ day |
-| 5 | Applying users | The new email rule in `ShadowUserRepository.upsert`, with the handle built there. Directory entries become shadow users of the calling instance, and of no other. Co-member entries from an album's home instance may create indirect shadow users. A user ID that is already taken is refused and logged. A user removed from the directory is deleted. Clearing avatars when an instance leaves the list (note above). Medium tests. | 1 day |
-| 6 | Applying albums and assets | Guarded upserts for albums, members, assets, file rows, EXIF, edit records and links, and their deletes. The home instance's exception, checked against the `owner` row in `album_user`. Rows owned by a local user are never written. Duplicate checksums skipped and logged. An unchanged row is not rewritten. A shadow asset is deleted when its last link goes. The album is deleted when its last local member is removed. Medium tests per guard. | 2 days |
-| 7 | Pull job | A streaming call in the peer client. A job that pulls one instance: read the cursors, apply the stream in batches, save each batch's cursors in its transaction. One pull per instance at a time. A slow schedule over the trusted-instance list. An admin trigger, for tests. | 1½ days |
-| 8 | Pokes | `POST /api/federation/v1/poke` queues a pull of the caller. The sending side pokes the instances whose scope changed. | 1 day |
-| 9 | Notifications | Raise `AlbumInvite` when the stream adds a local user to a shadow album, and `AlbumUpdate` for its local members when it adds assets. Not for the assets that arrive with a new album. | ½ day |
-| 10 | Shared-link refusal | `create` in `services/shared-link.service.ts` refuses an album that has a `fedimmich_remote_album` row. | ½ day |
-| 11 | Three-instance spec | Dan shares an album with Bob and Carol. B and C list the album, its members and its assets. B holds Carol as an indirect shadow user. A rename, an added asset and a removed member arrive. | 1 day |
+| 4 | Applying a stream | A table holding one cursor per instance and line type, through the fork migrator, and its repository. Schemas that validate each inbound line. Applying one batch: its lines in order, then its cursors, in one transaction. A line that fails is skipped and logged, and its cursor still moves. A handler per line type behind one interface, with none written yet. Medium tests against a recording handler. | 1½ days |
+| 5 | Applying users | The new email rule in `ShadowUserRepository.upsert`, with the handle built there. `user` and `userDelete` lines: directory entries become shadow users of the calling instance, and of no other. Co-member entries from an album's home instance may create indirect shadow users. A user ID that is already taken is refused and logged. A user removed from the directory is deleted. Clearing avatars when an instance leaves the list (note above). Medium tests. | 1 day |
+| 6 | Applying albums and assets | `fedimmich_remote_album` (album ID, home instance) and its repository. `album`, `member`, `asset` and `link` lines, in that order: albums, members, assets with their file rows, EXIF and edit records, and links. No deletes. Medium tests per row of the design's authority table. | 2½ days |
+| 7 | Applying removals | `albumDelete`, `memberDelete` and `linkDelete` lines. A shadow asset is deleted when its last link goes. The album is deleted when its owner or its last local member is removed, and when its owner's user is deleted. Medium tests. | 1 day |
+| 8 | Pull job | A streaming call in the peer client. A job that pulls one instance: read the cursors and apply the stream batch by batch through task 4. One pull per instance at a time. A slow schedule over the trusted-instance list. An admin trigger, for tests. | 1½ days |
+| 9 | Pokes | `POST /api/federation/v1/poke` queues a pull of the caller. The sending side pokes the instances whose scope changed. | 1 day |
+| 10 | Notifications | Raise `AlbumInvite` when the stream adds a local user to a shadow album, and `AlbumUpdate` for its local members when it adds assets. Not for the assets that arrive with a new album. | ½ day |
+| 11 | Shared-link refusal | `create` in `services/shared-link.service.ts` refuses an album that has a `fedimmich_remote_album` row. | ½ day |
+| 12 | Three-instance spec | Dan shares an album with Bob and Carol. B and C list the album, its members and its assets. B holds Carol as an indirect shadow user. A rename, an added asset and a removed member arrive. | 1 day |
 
 Notes:
 
@@ -257,28 +258,58 @@ Notes:
 - **Task 5 changes how a shadow user's email is built.** Epic 2 made it
   the handle under `.invalid`, with the handle passed in. It becomes
   the name as a slug at the instance's host, and the handle form only
-  when that address is taken. The handle is no longer an input.
+  when that address is taken. The handle is no longer an input. The
+  slug is cut to 64 characters, the limit for an address's local part.
 - **The stream has a cursor per line type, as Immich's has.** The
   puller saves them as it applies lines, so a pull that stops partway
   resumes where it stopped, and no failure depends on an album's size.
   The sending side keeps no state per caller. Audit rows are kept 30
   days, which sets the reset rule.
-- **A cursor must be saved with the lines it covers.** Task 7 commits
+- **A cursor must be saved with the lines it covers.** Task 4 commits
   each batch and its cursors together; apart, a crash skips or repeats
   lines.
-- **Task 6 must delete the album itself.** Immich's trigger deletes an
-  album when its `owner` row goes (`album_user_delete`). A shadow
-  album's owner is a shadow user, so removing the last local member
-  leaves the album behind.
+- **Task 4 applies lines in groups.** A line without an ack belongs to
+  the next line that has one. A batch ends on an ack.
+- **Only a line's own failure may be skipped.** Task 4 skips a line
+  that fails validation, the authority rule, or a Postgres data or
+  constraint check. Any other error fails the batch, and would fail it
+  again on every pull. So the line schemas bound what Postgres would
+  refuse some other way: text that reaches a btree index
+  (`originalFileName`, EXIF `city`), the checksum's length, and the
+  number and depth of edit records.
+- **Tasks 5 to 7 add no rule of their own.** What a peer may write is
+  the design's table, under Applying a pulled stream. A case the table
+  does not cover goes back to the design, not into a handler.
+- **A peer's `userDelete` lines include users of other instances,**
+  because they come from its audit table. Task 5 skips those quietly.
+- **Task 6 handles a still whose video half is missing.** A still may
+  name a `livePhotoVideoId` this instance does not hold, or one with a
+  different owner. It is stored without it.
+- **Task 7 must delete the album itself, and its assets.** Immich's
+  trigger deletes an album when its `owner` row goes
+  (`album_user_delete`), and leaves its shadow assets behind. Removing
+  the last local member leaves the album behind. In both cases task 7
+  deletes the album and the shadow assets no other album holds, with
+  their video halves. Deleting the owner's user is the same case.
 - **An asset owned by a local user can come back from an album's home
   instance,** once epic 6 lets members contribute. Task 6 keeps the
   link and leaves the row alone.
-- **Task 7 leaves one choice to its cycle's plan:** an Immich job and
+- **Task 8 leaves one choice to its cycle's plan:** an Immich job and
   cron entry (edits to `enum.ts` and `types.ts`), or a timer of the
   fork's own.
-- **Task 8 leaves one choice to its cycle's plan:** what counts as a
+- **Task 8 needs its own timeout.** The peer client's 10 s limit covers
+  a whole response body, which a large album would exceed.
+- **Task 9 leaves one choice to its cycle's plan:** what counts as a
   change. Immich's events miss some: an album rename and a removed
   member raise none.
+- **Known gaps at the end of the epic:**
+  - A shadow asset whose link never arrives stays until its origin
+    deletes it. Nobody can see it.
+  - Trash days differ. Immich's trash job hard-deletes a trashed shadow
+    asset on this instance's delay; if the origin restores it later,
+    the row comes back without its link.
+  - A user who leaves a shadow album here is not reported to its home
+    until epic 6.
 - **The epic ends without bytes.** Albums, members and asset rows
   arrive; thumbnails fail until epic 5 puts the real fetch behind the
   resolver.
@@ -334,6 +365,9 @@ How the cycles are cut:
   are cheap and contained.
 - **Edits to Immich files are kept small.** Each one is a future rebase
   conflict, and the diff review is the main check on it.
+- **One mechanism per cycle.** New code is cheap to fix but not cheap
+  to review. A rule about what another instance may write is settled in
+  the design before the cycle that builds it.
 - **Every cycle ends at something that runs:** passing tests or a demo.
 - **Three to four days at most.**
 
@@ -365,12 +399,16 @@ path of every file read.
 | 12 | Epic 0: Compose stack with instances A, B and C, seed users, and the first spec. | None; new files under `e2e/` | A calls B through the admin hello trigger, in a spec | 1 day |
 | 13 | Epic 4 tasks 1–2, what the sending side reads: payload types, queries. | None | Medium tests pass on every query | 3 days |
 | 14 | Epic 4 task 3: sync route. | None | An instance that lists itself reads its own stream, in tests | 1½ days |
-| 15 | Epic 4 tasks 4–6, the pulling side: federation tables, applying users, albums and assets. | None | Medium tests apply a stream, and Immich's album API returns the shadow album | 3½ days |
-| 16 | Epic 4 tasks 7, 8 and 11: pull job, pokes, three-instance spec. | A job name and a schedule, if the plan picks an Immich job | Dan shares an album on A, and B and C list it, in a spec | 3½ days |
-| 17 | Epic 4 tasks 9 and 10: notifications, shared-link refusal. | One small edit | A test per change | 1 day |
+| 15 | Epic 4 task 4: applying a stream, with no line type handled. | None | Medium tests feed a stream to a recording handler: cursors move with each batch, and a bad line is skipped | 1½ days |
+| 16 | Epic 4 task 5: applying users. | None | A peer's directory becomes shadow users, in medium tests | 1 day |
+| 17 | Epic 4 task 6: applying albums and members, then assets and links. No deletes. | None | Medium tests apply a stream, and Immich's album API returns the shadow album and its assets | 2½ days |
+| 18 | Epic 4 task 7: applying removals. | None | A removed link, member and album are gone, with the shadow assets no other album holds | 1 day |
+| 19 | Epic 4 tasks 8, 9 and 12: pull job, pokes, three-instance spec. | A job name and a schedule, if the plan picks an Immich job | Dan shares an album on A, and B and C list it, in a spec | 3½ days |
+| 20 | Epic 4 tasks 10 and 11: notifications, shared-link refusal. | One small edit | A test per change | 1 day |
 
-Cycle 15 is the one to review most closely. Its guards decide which
-rows another instance may write.
+The design's authority rule, under Applying a pulled stream, is the
+thing to review most closely. It decides which rows another instance
+may write. Cycles 16 to 18 build it line by line and add nothing to it.
 
 ## Later
 
