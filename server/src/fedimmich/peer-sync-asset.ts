@@ -2,9 +2,11 @@ import { ExpressionBuilder, SelectQueryBuilder, expressionBuilder, sql } from 'k
 import { jsonArrayFrom, jsonObjectFrom } from 'kysely/helpers/postgres';
 import { columns } from 'src/database.js';
 import { AssetVisibility } from 'src/enum.js';
-import type { FedimmichDB } from 'src/fedimmich/peer-sync.repository.js';
+import { FedimmichDB, PeerSyncBackfill, PeerSyncBase, PeerSyncRange } from 'src/fedimmich/peer-sync-base.js';
 
 type AssetBuilder = ExpressionBuilder<FedimmichDB, 'asset'>;
+
+type AssetPart = 'asset_exif' | 'asset_file' | 'asset_edit' | 'asset_edit_audit';
 
 const EXIF_COLUMNS = columns.syncAssetExif.filter(
   (column): column is Exclude<typeof column, 'asset_exif.assetId'> => column !== 'asset_exif.assetId',
@@ -14,11 +16,7 @@ const EXIF_COLUMNS = columns.syncAssetExif.filter(
 const base64 = (column: string) => sql<string>`translate(encode(${sql.ref(column)}, 'base64'), chr(10), '')`;
 
 /** The newest `column` among the rows of `table` that belong to the asset. */
-const latest = (
-  eb: AssetBuilder,
-  table: 'asset_exif' | 'asset_file' | 'asset_edit' | 'asset_edit_audit',
-  column: 'id' | 'updateId',
-) =>
+const latest = (eb: AssetBuilder, table: AssetPart, column: 'id' | 'updateId') =>
   eb
     .selectFrom(table)
     .select(sql.ref<string>(`${table}.${column}`).as(column))
@@ -102,3 +100,65 @@ export const withLivePhotoVideo = <O>(qb: SelectQueryBuilder<FedimmichDB, 'asset
         'livePhotoVideo',
       ),
     );
+
+export class PeerAssetSync extends PeerSyncBase {
+  getBackfill(backfill: PeerSyncBackfill) {
+    const query = this.db
+      .selectFrom('album_asset')
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
+      .select(assetFields)
+      .select('album_asset.updateId')
+      .where('album_asset.albumId', '=', backfill.albumId);
+    return this.inBackfill(withLivePhotoVideo(query), sql.ref('album_asset.updateId'), backfill).stream();
+  }
+
+  /** Assets whose `changeId` is in range and their video halves, by a scope album link no newer than `linkUpTo`. */
+  getUpdates(peer: string, range: PeerSyncRange, linkUpTo: string) {
+    const query = this.db
+      .selectFrom('asset')
+      .select(assetFields)
+      .select(changeId.as('changeId'))
+      .where('asset.id', 'in', this.linked(peer, range.nowId, linkUpTo))
+      .$if(!!range.after, (qb) => qb.where('asset.id', 'in', this.touched(range)));
+    return this.inRange(query, changeId, range).stream();
+  }
+
+  getCreates(peer: string, range: PeerSyncRange) {
+    const query = this.db
+      .selectFrom('album_asset')
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
+      .select(assetFields)
+      .select(['album_asset.albumId', 'album_asset.updateId'])
+      .where('album_asset.albumId', 'in', this.scope(peer, range.nowId));
+    return this.inRange(withLivePhotoVideo(query), sql.ref('album_asset.updateId'), range).stream();
+  }
+
+  /** Assets linked to a scope album no later than `linkUpTo`, and their video halves. */
+  private linked(peer: string, nowId: string, linkUpTo: string) {
+    const links = this.db
+      .selectFrom('album_asset')
+      .where('album_asset.updateId', '<=', linkUpTo)
+      .where('album_asset.albumId', 'in', this.scope(peer, nowId));
+    return links.select('album_asset.assetId as id').union(
+      links
+        .innerJoin('asset as still', 'still.id', 'album_asset.assetId')
+        .select((eb) => eb.ref('still.livePhotoVideoId').$notNull().as('id'))
+        .where('still.livePhotoVideoId', 'is not', null),
+    );
+  }
+
+  /** Assets with a part written in range, found through each part's indexed id, so `changeId` is only computed for them. */
+  private touched(range: PeerSyncRange) {
+    const part = (table: AssetPart, column: 'id' | 'updateId') =>
+      this.within(
+        this.db.selectFrom(table).select(sql.ref<string>(`${table}.assetId`).as('id')),
+        sql.ref(`${table}.${column}`),
+        range,
+      );
+    return this.within(this.db.selectFrom('asset').select('asset.id'), sql.ref('asset.updateId'), range)
+      .union(part('asset_exif', 'updateId'))
+      .union(part('asset_file', 'updateId'))
+      .union(part('asset_edit', 'updateId'))
+      .union(part('asset_edit_audit', 'id'));
+  }
+}
