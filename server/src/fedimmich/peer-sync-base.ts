@@ -4,6 +4,8 @@ import { DB } from 'src/schema/index.js';
 
 export type Tables = {
   fedimmich_shadow_user: { userId: string; instance: string; handle: string };
+  fedimmich_remote_album: { albumId: string; instance: string };
+  fedimmich_peer_cursor: { instance: string; type: string; ack: string };
 };
 
 export type FedimmichDB = DB & Tables;
