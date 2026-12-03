@@ -198,9 +198,11 @@ For each remote album a local user belongs to, the local instance holds:
 - Membership rows for all members, with their roles. The real owner's
   shadow user holds the `owner` role. `album` has no owner column;
   ownership is an `album_user` row, one per album (verified,
-  `schema/tables/album-user.table.ts`), so the upsert guard checks there.
+  `schema/tables/album-user.table.ts`).
 - Asset rows with remote URIs, each owned by its contributor's shadow user.
-- A federation-table row recording the album's home instance.
+- A federation-table row recording the album's home instance: the peer
+  that first sent the album. The album line arrives before its members,
+  so the home cannot be read from the `owner` row.
 
 ### Indirect shadow users
 
@@ -238,9 +240,10 @@ admin does not trust.
 
 - **IDs are reused.** Album and asset UUIDs are the same on every instance.
   Sync is idempotent, and one asset arriving through two albums is one row.
-- **Upserts are guarded.** A peer may only create or change rows owned by
-  its own shadow users, plus, as an album's home instance, that album's
-  rows and the indirect shadow users and asset rows it vouches for.
+- **A peer writes only its own rows.** Its own users and their assets,
+  and, as an album's home instance, that album's rows and the indirect
+  shadow users and asset rows it vouches for. A local user's row is
+  never written. See Applying a pulled stream.
 - **One album per instance.** Two local members of the same remote album
   share one album row. The album is removed when its last local member is.
 - **Shadow albums are read replicas.** Every change is sent to the home
@@ -424,6 +427,58 @@ The peer stream carries: albums, membership, co-member users with their
 instances, assets (including live-photo video halves), file rows,
 edit records, video stream analysis, EXIF, album-to-asset links, and
 deletes.
+
+### Applying a pulled stream
+
+The pulling side has three parts, kept apart:
+
+- **Consuming the stream.** Lines are applied in batches. A batch and
+  the cursors it reaches are committed together. A line that cannot be
+  applied is skipped and logged, and the cursor still moves past it, so
+  one bad line never stops the stream. This part knows nothing about
+  albums.
+- **Handling a line.** Each line type maps to Immich rows. An unchanged
+  row is not rewritten.
+- **Authority.** Whether the peer may make this write.
+
+**Authority is about instances, never users.** No user acts on this
+path. The actor is the peer pulled from, P, and the trusted-instance
+list and the transport have already settled that P is a peer and that
+the stream is P's. What is left is whether a row is P's to write. P can
+make two claims:
+
+| P's claim | Rows it covers |
+|---|---|
+| "This is my user" | Shadow users of P, and the assets they own |
+| "This is my album": P is its home | The album, its members and its links, and the users and assets of other instances that appear in it |
+
+Three limits keep a wrong claim inside P's own rows:
+
+- A local user's row is never written. When the home sends a link to a
+  local user's asset, which is how a member's own contribution comes
+  back, the link is written and the asset row is left alone.
+- An album's owner is a shadow user of its home, one per album.
+- An asset's file paths all point at its owner's instance.
+
+**No user permission is checked here.** Whether Bob may add a photo to
+Dan's album was decided by the album's home when Bob asked (see
+Writes). The pulling side believes the home about its album and does
+not ask again.
+
+Per line:
+
+| Line | Written when |
+|---|---|
+| `user` of P | The ID is free, or is a shadow user of P |
+| `user` of another instance | Sent as a co-member. Not a user of this instance. The ID is free, or is a shadow user of that instance. A row whose instance is on the trusted-instance list is left as it is: that instance's own directory fills it |
+| `userDelete` | The user is a shadow user of P |
+| `album`, `albumDelete` | The ID is free, or the album's home is P |
+| `member`, `memberDelete` | The album's home is P |
+| `asset` | The owner is a shadow user. The ID is free, or has the same owner. A change comes from the owner's instance, or from the home of an album holding the asset or the still it is the video half of, or no album holds either |
+| `link`, `linkDelete` | The album's home is P |
+
+A line that names a user or asset this instance does not hold is
+skipped, as is one Postgres refuses, such as a duplicate checksum.
 
 ### Writes
 
