@@ -1,8 +1,10 @@
 import { generateKeyPairSync } from 'node:crypto';
+import { Writable } from 'node:stream';
 import request from 'supertest';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
+import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 import { ControllerContext, controllerSetup } from 'test/utils.js';
 
@@ -13,6 +15,7 @@ describe(FederationController.name, () => {
   const key = generateKeyPairSync('ed25519');
   const otherKey = generateKeyPairSync('ed25519');
   const peerKeys = { get: vi.fn(), refresh: vi.fn() };
+  const peerSync = { stream: vi.fn() };
 
   const signed = async (
     method: 'GET' | 'POST',
@@ -27,6 +30,7 @@ describe(FederationController.name, () => {
     ctx = await controllerSetup(FederationController, [
       FederationGuard,
       { provide: PeerKeyRepository, useValue: peerKeys },
+      { provide: PeerSyncService, useValue: peerSync },
     ]);
     return () => ctx.close();
   });
@@ -34,6 +38,7 @@ describe(FederationController.name, () => {
   beforeEach(() => {
     peerKeys.get.mockReset().mockResolvedValue(key.publicKey);
     peerKeys.refresh.mockReset().mockResolvedValue(key.publicKey);
+    peerSync.stream.mockReset();
     ctx.reset();
     vi.unstubAllEnvs();
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
@@ -157,6 +162,56 @@ describe(FederationController.name, () => {
 
       expect(status).toBe(401);
       expect(body.code).toBe('bad_signature');
+    });
+  });
+
+  describe('POST /federation/v1/sync', () => {
+    const SYNC = '/federation/v1/sync';
+    const ID = '019b7a2c-8000-7000-8000-000000000000';
+
+    const post = async (payload: string, { sign = true } = {}) => {
+      const req = request(ctx.getHttpServer()).post(SYNC).set('Content-Type', 'application/json');
+      if (sign) {
+        req.set(
+          await signRequest(
+            { method: 'POST', url: `https://a.example${SYNC}`, body: Buffer.from(payload) },
+            { name: 'b.example', privateKey: key.privateKey },
+          ),
+        );
+      }
+      return req.send(payload);
+    };
+
+    it('streams for the caller with the parsed cursors', async () => {
+      peerSync.stream.mockImplementation((_peer, _cursors, res: Writable) => {
+        res.end('{"type":"complete"}\n');
+        return Promise.resolve();
+      });
+
+      const { status, headers, text } = await post(JSON.stringify({ cursors: [`user|${ID}|`] }));
+
+      expect(status).toBe(200);
+      expect(headers['content-type']).toContain('application/jsonlines+json');
+      expect(text).toBe('{"type":"complete"}\n');
+      expect(peerSync.stream).toHaveBeenCalledWith(
+        'b.example',
+        { user: { type: 'user', updateId: ID, extraId: '' } },
+        expect.anything(),
+      );
+    });
+
+    it('refuses a bad cursor', async () => {
+      const { status } = await post(JSON.stringify({ cursors: ['user|nope|'] }));
+
+      expect(status).toBe(400);
+      expect(peerSync.stream).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unsigned request', async () => {
+      const { status } = await post(JSON.stringify({ cursors: [] }), { sign: false });
+
+      expect(status).toBe(401);
+      expect(peerSync.stream).not.toHaveBeenCalled();
     });
   });
 
