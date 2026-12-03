@@ -129,16 +129,16 @@ describe(PeerSyncRepository.name, () => {
         const all = await collect(rows);
         return all.map((r) => r.albumId);
       };
-      const joined = await sut.getJoinedAlbums(peer, now);
-      const albums = await collect(sut.getAlbums(peer, range));
+      const joined = await sut.album.getJoined(peer, now);
+      const albums = await collect(sut.album.getUpserts(peer, range));
       const found = {
-        joined: joined.map((r) => r.albumId),
-        albums: albums.map((r) => r.id),
-        members: await albumIds(sut.getMembers(peer, range)),
-        memberDeletes: await albumIds(sut.getMemberDeletes(peer, range)),
-        links: await albumIds(sut.getLinks(peer, range)),
-        linkDeletes: await albumIds(sut.getLinkDeletes(peer, range)),
-        creates: await albumIds(sut.getAssetCreates(peer, range)),
+        'album.getJoined': joined.map((r) => r.albumId),
+        'album.getUpserts': albums.map((r) => r.id),
+        'member.getUpserts': await albumIds(sut.member.getUpserts(peer, range)),
+        'member.getDeletes': await albumIds(sut.member.getDeletes(peer, range)),
+        'link.getUpserts': await albumIds(sut.link.getUpserts(peer, range)),
+        'link.getDeletes': await albumIds(sut.link.getDeletes(peer, range)),
+        'asset.getCreates': await albumIds(sut.asset.getCreates(peer, range)),
       };
 
       for (const [method, ids] of Object.entries(found)) {
@@ -148,7 +148,7 @@ describe(PeerSyncRepository.name, () => {
         }
       }
 
-      const updates = await collect(sut.getAssetUpdates(peer, range, now));
+      const updates = await collect(sut.asset.getUpdates(peer, range, now));
       const includedAssets = await ctx.database
         .selectFrom('album_asset')
         .select('assetId')
@@ -158,23 +158,24 @@ describe(PeerSyncRepository.name, () => {
     });
   });
 
-  describe('getJoinedAlbums', () => {
+  describe('album.getJoined', () => {
     it('takes the first join from the peer, orders by it, and starts at fromJoinId inclusive', async () => {
       const { ctx, sut, peer, newShadowUser, nowId, newScopeAlbum, createId } = setup();
       const first = await newScopeAlbum();
       const second = await newShadowUser();
       await ctx.newAlbumUser({ albumId: first.album.id, userId: second });
+      await wait(2);
       const later = await newScopeAlbum(second);
       const now = await nowId();
 
       const firstJoin = await createId(first.album.id, first.peerUser);
       const laterJoin = await createId(later.album.id, second);
 
-      await expect(sut.getJoinedAlbums(peer, now)).resolves.toEqual([
+      await expect(sut.album.getJoined(peer, now)).resolves.toEqual([
         { albumId: first.album.id, joinId: firstJoin },
         { albumId: later.album.id, joinId: laterJoin },
       ]);
-      await expect(sut.getJoinedAlbums(peer, now, laterJoin)).resolves.toEqual([
+      await expect(sut.album.getJoined(peer, now, laterJoin)).resolves.toEqual([
         { albumId: later.album.id, joinId: laterJoin },
       ]);
     });
@@ -190,12 +191,13 @@ describe(PeerSyncRepository.name, () => {
         assets.push(asset.id);
       }
       await ctx.newAlbumAsset({ albumId: album.id, assetId: assets[0] });
+      await wait(2);
       await ctx.newAlbumAsset({ albumId: album.id, assetId: assets[1] });
       const now = await nowId();
       await ctx.newAlbumAsset({ albumId: album.id, assetId: assets[2] });
 
       const after = await linkId(album.id, assets[0]);
-      const rows = await collect(sut.getLinks(peer, { nowId: now, after }));
+      const rows = await collect(sut.link.getUpserts(peer, { nowId: now, after }));
       expect(rows.map((r) => r.assetId)).toEqual([assets[1]]);
     });
 
@@ -208,13 +210,15 @@ describe(PeerSyncRepository.name, () => {
         assets.push(asset.id);
       }
       for (const assetId of assets.slice(0, 3)) {
+        // Two v7 ids from the same millisecond sort at random.
+        await wait(2);
         await ctx.newAlbumAsset({ albumId: album.id, assetId });
       }
       const now = await nowId();
       await ctx.newAlbumAsset({ albumId: album.id, assetId: assets[3] });
 
       const ids = async (options: { upTo: string; after?: string }) => {
-        const rows = await collect(sut.getLinkBackfill({ nowId: now, albumId: album.id, ...options }));
+        const rows = await collect(sut.link.getBackfill({ nowId: now, albumId: album.id, ...options }));
         return rows.map((r) => r.assetId);
       };
 
@@ -225,7 +229,7 @@ describe(PeerSyncRepository.name, () => {
     });
   });
 
-  describe('getUsers', () => {
+  describe('user.getUpserts', () => {
     it('returns local users and co-members, not unrelated shadow users or the peer’s own', async () => {
       const { ctx, sut, peer, other, newShadowUser, nowId, newScopeAlbum } = setup();
       const { album, owner, peerUser } = await newScopeAlbum();
@@ -237,7 +241,7 @@ describe(PeerSyncRepository.name, () => {
       const unrelated = await newShadowUser(other);
       const now = await nowId();
 
-      const rows = await collect(sut.getUsers(peer, { nowId: now }));
+      const rows = await collect(sut.user.getUpserts(peer, { nowId: now }));
       const byId = new Map(rows.map((row) => [row.id, row]));
 
       expect(byId.get(owner.id)?.instance).toBeNull();
@@ -272,8 +276,8 @@ describe(PeerSyncRepository.name, () => {
       await ctx.newAlbumAsset({ albumId: album.id, assetId: foreign.id });
       const now = await nowId();
 
-      const creates = await collect(sut.getAssetCreates(peer, { nowId: now }));
-      const backfill = await collect(sut.getAssetBackfill({ nowId: now, albumId: album.id, upTo: MAX_ID }));
+      const creates = await collect(sut.asset.getCreates(peer, { nowId: now }));
+      const backfill = await collect(sut.asset.getBackfill({ nowId: now, albumId: album.id, upTo: MAX_ID }));
 
       for (const rows of [creates, backfill]) {
         const byId = new Map(rows.map((row) => [row.id, row]));
@@ -304,7 +308,7 @@ describe(PeerSyncRepository.name, () => {
     });
   });
 
-  describe('getAssetUpdates', () => {
+  describe('asset.getUpdates', () => {
     it('moves changeId on every part of an asset', async () => {
       const { ctx, sut, db, peer, nowId, newScopeAlbum } = setup();
       const { album, owner } = await newScopeAlbum();
@@ -325,10 +329,10 @@ describe(PeerSyncRepository.name, () => {
 
       for (const [name, change] of changes) {
         const before = await nowId();
-        await expect(collect(sut.getAssetUpdates(peer, { nowId: before, after }, before)), name).resolves.toEqual([]);
+        await expect(collect(sut.asset.getUpdates(peer, { nowId: before, after }, before)), name).resolves.toEqual([]);
         await change();
         const now = await nowId();
-        const rows = await collect(sut.getAssetUpdates(peer, { nowId: now, after }, now));
+        const rows = await collect(sut.asset.getUpdates(peer, { nowId: now, after }, now));
         expect(
           rows.map((row) => row.id),
           name,
@@ -347,7 +351,7 @@ describe(PeerSyncRepository.name, () => {
       await db.updateTable('asset').set({ width: 5 }).where('id', '=', video.id).execute();
       const now = await nowId();
 
-      const rows = await collect(sut.getAssetUpdates(peer, { nowId: now, after }, now));
+      const rows = await collect(sut.asset.getUpdates(peer, { nowId: now, after }, now));
       expect(rows.map((row) => row.id)).toEqual([video.id]);
     });
 
@@ -360,7 +364,7 @@ describe(PeerSyncRepository.name, () => {
       await ctx.newAlbumAsset({ albumId: second.album.id, assetId: asset.id });
       const now = await nowId();
 
-      const rows = await collect(sut.getAssetUpdates(peer, { nowId: now }, now));
+      const rows = await collect(sut.asset.getUpdates(peer, { nowId: now }, now));
       expect(rows.map((row) => row.id)).toEqual([asset.id]);
     });
 
@@ -372,8 +376,8 @@ describe(PeerSyncRepository.name, () => {
       await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
       const now = await nowId();
 
-      await expect(collect(sut.getAssetUpdates(peer, { nowId: now }, linkUpTo))).resolves.toEqual([]);
-      await expect(collect(sut.getAssetUpdates(peer, { nowId: now }, now))).resolves.toHaveLength(1);
+      await expect(collect(sut.asset.getUpdates(peer, { nowId: now }, linkUpTo))).resolves.toEqual([]);
+      await expect(collect(sut.asset.getUpdates(peer, { nowId: now }, now))).resolves.toHaveLength(1);
     });
   });
 
@@ -391,7 +395,7 @@ describe(PeerSyncRepository.name, () => {
       await removeMember(stayed.album.id, stayed.peerUser);
       const now = await nowId();
 
-      const rows = await collect(sut.getAlbumDeletes(peer, { nowId: now, after }));
+      const rows = await collect(sut.album.getDeletes(peer, { nowId: now, after }));
       expect(rows.map((row) => row.albumId).toSorted()).toEqual([left.album.id, deleted.album.id].toSorted());
     });
 
@@ -411,13 +415,13 @@ describe(PeerSyncRepository.name, () => {
       const now = await nowId();
       const range = { nowId: now, after };
 
-      await expect(collect(sut.getMemberDeletes(peer, range))).resolves.toEqual([
+      await expect(collect(sut.member.getDeletes(peer, range))).resolves.toEqual([
         expect.objectContaining({ albumId: album.id, userId: user.id }),
       ]);
-      await expect(collect(sut.getLinkDeletes(peer, range))).resolves.toEqual([
+      await expect(collect(sut.link.getDeletes(peer, range))).resolves.toEqual([
         expect.objectContaining({ albumId: album.id, assetId: asset.id }),
       ]);
-      const userDeletes = await collect(sut.getUserDeletes(range));
+      const userDeletes = await collect(sut.user.getDeletes(range));
       expect(userDeletes.map((row) => row.userId)).toContain(doomed.id);
     });
   });
