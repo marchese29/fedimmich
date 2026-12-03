@@ -1,21 +1,23 @@
 import { Kysely, sql } from 'kysely';
 import { randomUUID } from 'node:crypto';
-import { PeerApplyRepository } from 'src/fedimmich/peer-apply.repository.js';
-import { PeerApplyService, PeerSyncResetError } from 'src/fedimmich/peer-apply.service.js';
-import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
-import { InvalidAckError, toAck } from 'src/fedimmich/peer-sync-payload.js';
-import { Resolver } from 'src/fedimmich/resolver.js';
-import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
-import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { PeerSyncResetError } from 'src/fedimmich/peer-apply.service.js';
+import { InvalidAckError } from 'src/fedimmich/peer-sync-payload.js';
 import { DB } from 'src/schema/index.js';
-import { BaseService } from 'src/services/base.service.js';
-import { newMediumService } from 'test/medium.factory.js';
+import {
+  L,
+  P,
+  T,
+  U,
+  applied,
+  newApplySetup,
+  nextAck,
+  skipped,
+  stubSettings,
+  unchanged,
+  userDelete,
+  userLine,
+} from 'test/medium/specs/fedimmich/peer-apply.setup.js';
 import { getKyselyDB } from 'test/utils.js';
-
-const L = 'l.example';
-const P = 'p.example';
-const T = 't.example';
-const U = 'u.example';
 
 let db: Kysely<DB>;
 
@@ -27,58 +29,9 @@ afterAll(async () => {
   await db.destroy();
 });
 
-beforeEach(() => {
-  vi.unstubAllEnvs();
-  vi.stubEnv('FEDIMMICH_INSTANCE_NAME', L);
-  vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${P},${T}`);
-});
+beforeEach(stubSettings);
 
-let ackCount = 0;
-/** A v7-shaped UUID that grows with each call, for acks. */
-const nextAck = (type: Parameters<typeof toAck>[0]) =>
-  toAck(type, `019b7a2c-8000-7000-8000-${(++ackCount).toString(16).padStart(12, '0')}`);
-
-const userLine = (id: string, instance: string, name = 'Name', extra: Record<string, unknown> = {}) => ({
-  type: 'user',
-  data: { id, instance, name, deletedAt: null, ...extra },
-  ack: instance === P ? nextAck('user') : undefined,
-});
-
-const userDelete = (userId: string) => ({ type: 'userDelete', data: { userId }, ack: nextAck('userDelete') });
-
-const setup = () => {
-  const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
-  const shadowUsers = new ShadowUserRepository(db);
-  const cursors = new PeerCursorRepository(db);
-  const evict = vi.fn();
-  const sut = new PeerApplyService(
-    new PeerApplyRepository(db),
-    shadowUsers,
-    cursors,
-    { evict } as unknown as Resolver,
-    LoggingRepository.create(),
-  );
-
-  /** Applies the lines and a closing ack; returns the lines' outcomes. */
-  const apply = async (...lines: unknown[]) => {
-    const outcomes = await sut.applyBatch(P, [...lines, { type: 'ack', data: {}, ack: nextAck('complete') }]);
-    return outcomes.slice(0, -1);
-  };
-
-  const getUser = (id: string) => db.selectFrom('user').selectAll().where('id', '=', id).executeTakeFirst();
-
-  const newShadow = async (instance: string, name = 'Shadow', avatar?: { changedAt: Date; extension: string }) => {
-    const userId = randomUUID();
-    await shadowUsers.upsert({ instance, userId, name, avatar });
-    return (await getUser(userId))!;
-  };
-
-  return { ctx, sut, shadowUsers, cursors, evict, apply, getUser, newShadow };
-};
-
-const applied = (type: string, id?: string) => ({ type, id, outcome: 'applied' });
-const unchanged = (id: string) => ({ type: 'user', id, outcome: 'unchanged' });
-const skipped = (type: string, id: string | undefined, reason: string) => ({ type, id, outcome: 'skipped', reason });
+const setup = () => newApplySetup(db);
 
 describe('user lines', () => {
   describe("the peer's own user", () => {
@@ -104,7 +57,7 @@ describe('user lines', () => {
 
       expect(await apply(userLine(id, P, 'Robert'))).toEqual([applied('user', id)]);
       const before = await getUser(id);
-      expect(await apply(userLine(id, P, 'Robert'))).toEqual([unchanged(id)]);
+      expect(await apply(userLine(id, P, 'Robert'))).toEqual([unchanged('user', id)]);
 
       expect(await getUser(id)).toEqual(before);
       expect(before).toMatchObject({ name: 'Robert' });
@@ -174,7 +127,7 @@ describe('user lines', () => {
       const { apply, getUser, newShadow } = setup();
       const user = await newShadow(T, 'Tess', { changedAt: new Date('2026-01-02T03:04:05.000Z'), extension: 'png' });
 
-      expect(await apply(userLine(user.id, T, 'Mallory'))).toEqual([unchanged(user.id)]);
+      expect(await apply(userLine(user.id, T, 'Mallory'))).toEqual([unchanged('user', user.id)]);
       expect(await getUser(user.id)).toEqual(user);
     });
 
