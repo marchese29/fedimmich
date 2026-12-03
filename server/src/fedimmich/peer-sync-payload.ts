@@ -1,5 +1,7 @@
 import { Selectable } from 'kysely';
+import { createZodDto } from 'nestjs-zod';
 import { extname } from 'node:path';
+import z from 'zod';
 import { columns } from 'src/database.js';
 import { AssetEditAction } from 'src/dtos/editing.dto.js';
 import { AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
@@ -50,6 +52,32 @@ export const parseAck = (text: string): PeerAck => {
   }
   return { type: type as CursorType, updateId, extraId };
 };
+
+export type PeerCursors = Partial<Record<CursorType, PeerAck>>;
+
+const AckSchema = z.string().transform((text, ctx) => {
+  try {
+    return parseAck(text);
+  } catch (error) {
+    ctx.issues.push({ code: 'custom', message: (error as Error).message, input: text });
+    return z.NEVER;
+  }
+});
+
+/** A sync request body: `{ "cursors": string[] }`, at most one per type. */
+export const SyncRequestSchema = z.object({ cursors: z.array(AckSchema) }).transform(({ cursors }, ctx) => {
+  const result: PeerCursors = {};
+  for (const ack of cursors) {
+    if (result[ack.type]) {
+      ctx.issues.push({ code: 'custom', message: `Repeated cursor type: ${ack.type}`, input: cursors });
+      return z.NEVER;
+    }
+    result[ack.type] = ack;
+  }
+  return { cursors: result };
+});
+
+export class SyncRequestDto extends createZodDto(SyncRequestSchema) {}
 
 /** The time in the first 48 bits of a v7 UUID. */
 export const ackTime = ({ updateId }: PeerAck): Date =>

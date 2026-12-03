@@ -1,9 +1,11 @@
 import { INestApplication } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { json } from 'body-parser';
 import { Kysely, sql } from 'kysely';
 import { ClsService } from 'nestjs-cls';
+import { ZodValidationPipe } from 'nestjs-zod';
+import { randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 import { excludePaths } from 'src/constants.js';
 import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
@@ -13,18 +15,40 @@ import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js'
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
 import { InstanceNotTrustedError, PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
+import { PeerSyncLine } from 'src/fedimmich/peer-sync-payload.js';
+import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
+import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { AuthService } from 'src/services/auth.service.js';
+import { BaseService } from 'src/services/base.service.js';
+import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB } from 'test/utils.js';
+
+const readLines = async (response: Response) => {
+  const text = await response.text();
+  return text
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as PeerSyncLine);
+};
 
 describe('federation loopback', () => {
   let db: Kysely<any>;
   let app: INestApplication;
   let name: string;
   let client: PeerClient;
+
+  const sync = async (cursors: unknown[]) => {
+    const url = `http://${name}/api/federation/v1/sync`;
+    const body = JSON.stringify({ cursors });
+    const { privateKey } = await app.get(InstanceKeyRepository).getOrCreate();
+    const headers = await signRequest({ method: 'POST', url, body: Buffer.from(body) }, { name, privateKey });
+    return fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body });
+  };
 
   beforeAll(async () => {
     db = await getKyselyDB();
@@ -34,11 +58,14 @@ describe('federation loopback', () => {
       providers: [
         { provide: APP_FILTER, useClass: GlobalExceptionFilter },
         { provide: APP_GUARD, useClass: AuthGuard },
+        { provide: APP_PIPE, useClass: ZodValidationPipe },
         { provide: LoggingRepository, useValue: LoggingRepository.create() },
         { provide: ClsService, useValue: { getId: vi.fn() } },
         { provide: AuthService, useValue: { authenticate: vi.fn(), requireSetupAvailable: vi.fn() } },
         { provide: InstanceKeyRepository, useValue: instanceKeys },
         { provide: PeerKeyRepository, useValue: new PeerKeyRepository(db) },
+        { provide: PeerSyncRepository, useValue: new PeerSyncRepository(db) },
+        PeerSyncService,
         FederationGuard,
         PeerClient,
       ],
@@ -82,6 +109,43 @@ describe('federation loopback', () => {
       name,
       peer: name,
       echo: body,
+    });
+  });
+
+  describe('sync', () => {
+    it('reads its own stream, and resumes from the latest acks', async () => {
+      const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
+      const { user: owner } = await ctx.newUser();
+      const { album } = await ctx.newAlbum({ ownerId: owner.id });
+      const member = randomUUID();
+      await new ShadowUserRepository(db).upsert({
+        instance: name,
+        userId: member,
+        handle: `u-${member}@127.0.0.1`,
+        name: member,
+      });
+      await ctx.newAlbumUser({ albumId: album.id, userId: member });
+      const { asset } = await ctx.newAsset({ ownerId: owner.id });
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
+
+      const response = await sync([]);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('application/jsonlines+json');
+      const first = await readLines(response);
+      expect(first.at(-1)?.type).toBe('complete');
+      expect(first).toContainEqual(
+        expect.objectContaining({ type: 'album', data: expect.objectContaining({ id: album.id }) }),
+      );
+
+      const latest = new Map(first.filter((line) => line.ack).map((line) => [line.ack!.split('|', 1)[0], line.ack!]));
+      const second = await sync(latest.values().toArray());
+      expect(await readLines(second)).toEqual([{ type: 'complete', data: {}, ack: expect.any(String) }]);
+    });
+
+    it('refuses a malformed cursor', async () => {
+      const response = await sync(['user|nope|']);
+
+      expect(response.status).toBe(400);
     });
   });
 

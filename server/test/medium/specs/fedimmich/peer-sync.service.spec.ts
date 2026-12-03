@@ -1,0 +1,399 @@
+import { Kysely } from 'kysely';
+import { randomUUID } from 'node:crypto';
+import { PassThrough } from 'node:stream';
+import { AssetType, AssetVisibility } from 'src/enum.js';
+import { PeerSyncLine, SyncRequestSchema, parseAck, toAck } from 'src/fedimmich/peer-sync-payload.js';
+import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
+import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { DB } from 'src/schema/index.js';
+import { BaseService } from 'src/services/base.service.js';
+import { newMediumService } from 'test/medium.factory.js';
+import { getKyselyDB, wait } from 'test/utils.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+
+let defaultDatabase: Kysely<DB>;
+let instances = 0;
+
+beforeAll(async () => {
+  defaultDatabase = await getKyselyDB();
+});
+
+beforeEach(() => {
+  vi.unstubAllEnvs();
+  vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
+});
+
+/** A v7 UUID for a time. */
+const idAt = (time: number) => {
+  const hex = time.toString(16).padStart(12, '0');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-7000-8000-000000000000`;
+};
+
+const STAGES: Record<string, number> = {
+  user: 0,
+  userDelete: 0,
+  asset: 1,
+  assetBackfill: 1,
+  assetUpdate: 1,
+  assetCreate: 1,
+  album: 2,
+  albumDelete: 2,
+  memberBackfill: 3,
+  member: 3,
+  memberDelete: 3,
+  linkBackfill: 4,
+  link: 4,
+  linkDelete: 4,
+  complete: 5,
+};
+
+const ackType = (line: PeerSyncLine) => line.ack?.split('|', 1)[0];
+
+/** The latest ack of each type, as cursors for the next pull. */
+const cursorsOf = (lines: PeerSyncLine[]) => {
+  const latest = new Map<string, string>();
+  for (const line of lines) {
+    if (line.ack) {
+      latest.set(ackType(line)!, line.ack);
+    }
+  }
+  return latest;
+};
+
+const withCursor = (latest: Map<string, string>, ack: string) => {
+  const next = new Map(latest);
+  next.set(ack.split('|', 1)[0], ack);
+  return next;
+};
+
+const ofType = <T extends PeerSyncLine['type']>(lines: PeerSyncLine[], type: T) =>
+  lines.filter((line): line is Extract<PeerSyncLine, { type: T }> => line.type === type);
+
+const assetLines = (lines: PeerSyncLine[], id: string) => ofType(lines, 'asset').filter((line) => line.data.id === id);
+
+const setup = () => {
+  const { ctx } = newMediumService(BaseService, { database: defaultDatabase, real: [], mock: [LoggingRepository] });
+  const db = defaultDatabase;
+  const repository = new PeerSyncRepository(db);
+  const sut = new PeerSyncService(repository, LoggingRepository.create());
+  const n = ++instances;
+  const peer = `p${n}.sync.example`;
+  const other = `c${n}.sync.example`;
+
+  const newShadowUser = async (instance = peer) => {
+    const userId = randomUUID();
+    await new ShadowUserRepository(db).upsert({ instance, userId, handle: `u-${userId}@${instance}`, name: userId });
+    return userId;
+  };
+
+  const newScopeAlbum = async (member?: string) => {
+    const { user: owner } = await ctx.newUser();
+    const { album } = await ctx.newAlbum({ ownerId: owner.id });
+    const peerUser = member ?? (await newShadowUser());
+    await ctx.newAlbumUser({ albumId: album.id, userId: peerUser });
+    return { album, owner, peerUser };
+  };
+
+  const link = async (albumId: string, assetId: string) => {
+    // Two v7 ids from the same millisecond sort at random.
+    await wait(2);
+    await ctx.newAlbumAsset({ albumId, assetId });
+  };
+
+  const pull = async (cursors: Iterable<string> = []) => {
+    await wait(2);
+    const response = new PassThrough();
+    const chunks: Buffer[] = [];
+    response.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    await sut.stream(peer, SyncRequestSchema.parse({ cursors: [...cursors] }).cursors, response);
+    return Buffer.concat(chunks)
+      .toString()
+      .split('\n')
+      .filter((text) => text !== '')
+      .map((text) => JSON.parse(text) as PeerSyncLine);
+  };
+
+  return { ctx, db, sut, peer, other, newShadowUser, newScopeAlbum, link, pull };
+};
+
+describe(PeerSyncService.name, () => {
+  describe('first pull and resume', () => {
+    it('sends the stages in order, a video half before its still, and ends with complete', async () => {
+      const { ctx, newScopeAlbum, link, pull } = setup();
+      const { album, owner } = await newScopeAlbum();
+      const { asset: video } = await ctx.newAsset({
+        ownerId: owner.id,
+        type: AssetType.Video,
+        visibility: AssetVisibility.Hidden,
+      });
+      const { asset: still } = await ctx.newAsset({ ownerId: owner.id, livePhotoVideoId: video.id });
+      const { asset: plain } = await ctx.newAsset({ ownerId: owner.id });
+      await link(album.id, still.id);
+      await link(album.id, plain.id);
+
+      const lines = await pull();
+
+      const stages = lines.map((line) => STAGES[ackType(line) ?? line.type]);
+      expect(stages).toEqual(stages.toSorted((a, b) => a - b));
+      expect(lines.at(-1)).toEqual({ type: 'complete', data: {}, ack: expect.stringMatching(/^complete\|/) });
+      for (const line of lines) {
+        if (line.ack) {
+          expect(() => parseAck(line.ack!)).not.toThrow();
+        }
+      }
+
+      const videoAt = lines.findIndex((line) => line.type === 'asset' && line.data.id === video.id);
+      expect(lines[videoAt].ack).toBeUndefined();
+      expect(lines[videoAt + 1]).toMatchObject({ type: 'asset', data: { id: still.id }, ack: /^assetCreate\|/ });
+
+      const backfill = lines.filter((line) => ackType(line)?.endsWith('Backfill'));
+      expect(backfill.map((line) => line.type)).toEqual(['ack', 'ack', 'ack']);
+      expect(backfill.every((line) => parseAck(line.ack!).extraId === 'complete')).toBe(true);
+
+      expect(ofType(lines, 'album').map((line) => line.data.id)).toEqual([album.id]);
+      expect(ofType(lines, 'link').map((line) => line.data.assetId)).toEqual([still.id, plain.id]);
+      expect(ofType(lines, 'user').map((line) => line.data.id)).toContain(owner.id);
+    });
+
+    it('sends only complete when given the latest acks', async () => {
+      const { ctx, newScopeAlbum, link, pull } = setup();
+      const { album, owner } = await newScopeAlbum();
+      const { asset } = await ctx.newAsset({ ownerId: owner.id });
+      await link(album.id, asset.id);
+
+      const first = await pull();
+      const second = await pull(cursorsOf(first).values());
+
+      expect(second).toEqual([{ type: 'complete', data: {}, ack: expect.any(String) }]);
+    });
+
+    it('sends the lines of a type after the given ack', async () => {
+      const { ctx, newScopeAlbum, link, pull } = setup();
+      const { album, owner } = await newScopeAlbum();
+      const assets = [];
+      for (let i = 0; i < 3; i++) {
+        const { asset } = await ctx.newAsset({ ownerId: owner.id });
+        await link(album.id, asset.id);
+        assets.push(asset.id);
+      }
+
+      const first = await pull();
+      const links = ofType(first, 'link');
+      const second = await pull(withCursor(cursorsOf(first), links[0].ack!).values());
+
+      expect(second.slice(0, -1)).toEqual(links.slice(1));
+      expect(second.at(-1)?.type).toBe('complete');
+    });
+
+    it('sends only users and complete with nothing in scope', async () => {
+      const { pull } = setup();
+
+      const lines = await pull();
+
+      expect(new Set(lines.map((line) => line.type))).toEqual(
+        new Set(
+          lines.some((line) => line.type === 'userDelete') ? ['user', 'userDelete', 'complete'] : ['user', 'complete'],
+        ),
+      );
+      expect(lines.at(-1)?.type).toBe('complete');
+    });
+  });
+
+  describe('backfill and updates', () => {
+    it('sends an album joined after the cursors whole, up to each cursor', async () => {
+      const { ctx, db, newScopeAlbum, link, pull } = setup();
+      const { user: owner } = await ctx.newUser();
+      const { user: member } = await ctx.newUser();
+      const { album } = await ctx.newAlbum({ ownerId: owner.id });
+      await ctx.newAlbumUser({ albumId: album.id, userId: member.id });
+      const assets = [];
+      for (let i = 0; i < 2; i++) {
+        const { asset } = await ctx.newAsset({ ownerId: owner.id });
+        await link(album.id, asset.id);
+        assets.push(asset.id);
+      }
+
+      // Its rows are newer than the joined album's, so the cursors cover those.
+      const first = await newScopeAlbum();
+      const { asset } = await ctx.newAsset({ ownerId: first.owner.id });
+      await link(first.album.id, asset.id);
+
+      const cursors = cursorsOf(await pull());
+      await ctx.newAlbumUser({ albumId: album.id, userId: first.peerUser });
+      const { createId: joinId } = await db
+        .selectFrom('album_user')
+        .select('createId')
+        .where('albumId', '=', album.id)
+        .where('userId', '=', first.peerUser)
+        .executeTakeFirstOrThrow();
+      const lines = await pull(cursors.values());
+
+      const backfill = (type: string) => lines.filter((line) => ackType(line) === type);
+      const assetBackfill = backfill('assetBackfill');
+      expect(assetBackfill.map((line) => (line.type === 'asset' ? line.data.id : line.type))).toEqual([
+        ...assets,
+        'ack',
+      ]);
+      expect(assetBackfill.map((line) => parseAck(line.ack!).updateId)).toEqual([joinId, joinId, joinId]);
+      expect(assetBackfill.at(-1)?.ack).toBe(toAck('assetBackfill', joinId, 'complete'));
+
+      const memberBackfill = backfill('memberBackfill');
+      expect(memberBackfill.map((line) => (line.type === 'member' ? line.data.userId : line.type)).toSorted()).toEqual(
+        [owner.id, member.id, 'ack'].toSorted(),
+      );
+      expect(memberBackfill.at(-1)?.ack).toBe(toAck('memberBackfill', joinId, 'complete'));
+      const joined = ofType(lines, 'member').filter((line) => line.data.userId === first.peerUser);
+      expect(joined.map((line) => ackType(line))).toEqual(['member']);
+
+      const linkBackfill = backfill('linkBackfill');
+      expect(linkBackfill.map((line) => (line.type === 'link' ? line.data.assetId : line.type))).toEqual([
+        ...assets,
+        'ack',
+      ]);
+
+      expect(ofType(lines, 'album').map((line) => line.data.id)).toEqual([album.id]);
+    });
+
+    it('resumes an album backfill after a row, and skips a finished one', async () => {
+      const { ctx, newScopeAlbum, link, pull } = setup();
+      const { user: owner } = await ctx.newUser();
+      const { album } = await ctx.newAlbum({ ownerId: owner.id });
+      const assets = [];
+      for (let i = 0; i < 3; i++) {
+        const { asset } = await ctx.newAsset({ ownerId: owner.id });
+        await link(album.id, asset.id);
+        assets.push(asset.id);
+      }
+      const first = await newScopeAlbum();
+      const { asset } = await ctx.newAsset({ ownerId: first.owner.id });
+      await link(first.album.id, asset.id);
+
+      const cursors = cursorsOf(await pull());
+      await ctx.newAlbumUser({ albumId: album.id, userId: first.peerUser });
+      const lines = await pull(cursors.values());
+      const rows = ofType(lines, 'asset').filter((line) => ackType(line) === 'assetBackfill');
+      expect(rows.map((line) => line.data.id)).toEqual(assets);
+
+      const resumed = await pull(withCursor(cursors, rows[0].ack!).values());
+      expect(ofType(resumed, 'asset').map((line) => line.data.id)).toEqual(assets.slice(1));
+
+      const { updateId: joinId } = parseAck(rows[0].ack!);
+      const skipped = await pull(withCursor(cursors, toAck('assetBackfill', joinId, 'complete')).values());
+      expect(ofType(skipped, 'asset')).toEqual([]);
+    });
+
+    it('sends an update only for an asset linked by the assetCreate cursor, after the update ack line', async () => {
+      const { ctx, newScopeAlbum, link, pull } = setup();
+      const { album, owner } = await newScopeAlbum();
+      const { asset: old } = await ctx.newAsset({ ownerId: owner.id });
+      await link(album.id, old.id);
+      const cursors = cursorsOf(await pull());
+
+      const { asset: fresh } = await ctx.newAsset({ ownerId: owner.id });
+      await link(album.id, fresh.id);
+      await wait(2);
+      await ctx.newExif({ assetId: old.id, make: 'Canon' });
+      await ctx.newExif({ assetId: fresh.id, make: 'Nikon' });
+      const lines = await pull(cursors.values());
+
+      const oldLines = assetLines(lines, old.id);
+      const freshLines = assetLines(lines, fresh.id);
+      expect(oldLines.map((line) => ackType(line))).toEqual(['assetUpdate']);
+      expect(oldLines[0].data.exif?.make).toBe('Canon');
+      expect(freshLines.map((line) => ackType(line))).toEqual(['assetCreate']);
+      expect(freshLines[0].data.exif?.make).toBe('Nikon');
+
+      const complete = parseAck(lines.at(-1)!.ack!);
+      const ackAt = lines.findIndex((line) => line.type === 'ack' && ackType(line) === 'assetUpdate');
+      expect(lines[ackAt].ack).toBe(toAck('assetUpdate', complete.updateId));
+      expect(ackAt).toBeGreaterThan(lines.indexOf(oldLines[0]));
+      expect(ackAt).toBeLessThan(lines.indexOf(freshLines[0]));
+    });
+  });
+
+  describe('scope, deletes and reset', () => {
+    it('sends a third instance’s user once, before their first line, and none for the caller’s users', async () => {
+      const { ctx, other, newShadowUser, newScopeAlbum, link, pull } = setup();
+      const { album, owner, peerUser } = await newScopeAlbum();
+      const { asset } = await ctx.newAsset({ ownerId: owner.id });
+      await link(album.id, asset.id);
+      const coMember = await newShadowUser(other);
+      // Moves the user cursor past the co-member's row.
+      await ctx.newUser();
+      const first = await pull();
+      expect(ofType(first, 'user').map((line) => line.data.id)).not.toContain(coMember);
+
+      const { asset: foreign } = await ctx.newAsset({ ownerId: coMember });
+      await link(album.id, foreign.id);
+      await ctx.newAlbumUser({ albumId: album.id, userId: coMember });
+      const lines = await pull(cursorsOf(first).values());
+
+      const userAt = lines.findIndex((line) => line.type === 'user' && line.data.id === coMember);
+      expect(lines[userAt]).toEqual({
+        type: 'user',
+        data: { id: coMember, instance: other, name: coMember, deletedAt: null },
+      });
+      expect(ofType(lines, 'user').filter((line) => line.data.id === coMember)).toHaveLength(1);
+      const assetAt = lines.findIndex((line) => line.type === 'asset' && line.data.id === foreign.id);
+      const memberAt = lines.findIndex((line) => line.type === 'member' && line.data.userId === coMember);
+      expect(userAt).toBeLessThan(assetAt);
+      expect(assetAt).toBeLessThan(memberAt);
+
+      for (const pulled of [first, lines]) {
+        expect(ofType(pulled, 'user').map((line) => line.data.id)).not.toContain(peerUser);
+      }
+    });
+
+    it('sends removed members, removed links and left albums as deletes', async () => {
+      const { ctx, db, newScopeAlbum, link, pull } = setup();
+      const { album, owner, peerUser } = await newScopeAlbum();
+      const { user: member } = await ctx.newUser();
+      await ctx.newAlbumUser({ albumId: album.id, userId: member.id });
+      const { asset } = await ctx.newAsset({ ownerId: owner.id });
+      await link(album.id, asset.id);
+      const { album: left } = await newScopeAlbum(peerUser);
+      const cursors = cursorsOf(await pull());
+
+      await db.deleteFrom('album_user').where('albumId', '=', album.id).where('userId', '=', member.id).execute();
+      await db.deleteFrom('album_asset').where('albumId', '=', album.id).where('assetId', '=', asset.id).execute();
+      await db.deleteFrom('album_user').where('albumId', '=', left.id).where('userId', '=', peerUser).execute();
+      const lines = await pull(cursors.values());
+
+      expect(ofType(lines, 'memberDelete').map((line) => line.data)).toEqual([
+        { albumId: album.id, userId: member.id },
+      ]);
+      expect(ofType(lines, 'linkDelete').map((line) => line.data)).toEqual([{ albumId: album.id, assetId: asset.id }]);
+      expect(ofType(lines, 'albumDelete').map((line) => line.data)).toEqual([{ albumId: left.id }]);
+    });
+
+    it('resets a pull whose complete cursor is older than 30 days', async () => {
+      const { pull } = setup();
+
+      await expect(pull([toAck('complete', idAt(Date.now() - 31 * DAY))])).resolves.toEqual([
+        { type: 'reset', data: {} },
+      ]);
+      const recent = await pull([toAck('complete', idAt(Date.now() - 29 * DAY))]);
+      expect(recent.at(-1)?.type).toBe('complete');
+      expect(ofType(recent, 'reset')).toEqual([]);
+    });
+
+    it('skips an asset whose original has no extension', async () => {
+      const { ctx, newScopeAlbum, link, pull } = setup();
+      const { album, owner } = await newScopeAlbum();
+      const { asset: unnamed } = await ctx.newAsset({ ownerId: owner.id, originalPath: '/data/upload/unnamed' });
+      const { asset: named } = await ctx.newAsset({ ownerId: owner.id });
+      await link(album.id, unnamed.id);
+      await link(album.id, named.id);
+
+      const lines = await pull();
+
+      expect(assetLines(lines, unnamed.id)).toEqual([]);
+      expect(assetLines(lines, named.id)).toHaveLength(1);
+    });
+  });
+});
