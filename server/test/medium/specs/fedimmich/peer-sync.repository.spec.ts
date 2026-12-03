@@ -379,6 +379,22 @@ describe(PeerSyncRepository.name, () => {
       await expect(collect(sut.asset.getUpdates(peer, { nowId: now }, linkUpTo))).resolves.toEqual([]);
       await expect(collect(sut.asset.getUpdates(peer, { nowId: now }, now))).resolves.toHaveLength(1);
     });
+
+    it('holds back an asset until every part is older than nowId', async () => {
+      const { ctx, sut, db, peer, nowId, newScopeAlbum } = setup();
+      const { album, owner } = await newScopeAlbum();
+      const { asset } = await ctx.newAsset({ ownerId: owner.id });
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
+      const after = await nowId();
+      await db.updateTable('asset').set({ width: 5 }).where('id', '=', asset.id).execute();
+      const mid = await nowId();
+      await ctx.newExif({ assetId: asset.id, make: 'Nikon' });
+      const now = await nowId();
+
+      await expect(collect(sut.asset.getUpdates(peer, { nowId: mid, after }, mid))).resolves.toEqual([]);
+      const rows = await collect(sut.asset.getUpdates(peer, { nowId: now, after }, now));
+      expect(rows.map((row) => row.id)).toEqual([asset.id]);
+    });
   });
 
   describe('deletes', () => {

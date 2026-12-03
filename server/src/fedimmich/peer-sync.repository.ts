@@ -1,19 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { Expression, Kysely, SelectQueryBuilder, sql } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import { AlbumUserRole } from 'src/enum.js';
-import { assetFields, changeId, withLivePhotoVideo } from 'src/fedimmich/peer-sync-asset.js';
+import { PeerAssetSync } from 'src/fedimmich/peer-sync-asset.js';
+import { FedimmichDB, PeerSyncBackfill, PeerSyncBase, PeerSyncRange, Tables } from 'src/fedimmich/peer-sync-base.js';
 import { DB } from 'src/schema/index.js';
-
-type Tables = {
-  fedimmich_shadow_user: { userId: string; instance: string; handle: string };
-};
-
-export type FedimmichDB = DB & Tables;
-
-export type PeerSyncRange = { nowId: string; after?: string };
-
-export type PeerSyncBackfill = { nowId: string; albumId: string; upTo: string; after?: string };
 
 @Injectable()
 export class PeerSyncRepository {
@@ -44,57 +34,6 @@ export class PeerSyncRepository {
   }
 }
 
-class PeerSyncBase {
-  constructor(protected db: Kysely<FedimmichDB>) {}
-
-  protected inRange<QB extends SelectQueryBuilder<any, any, any>>(
-    qb: QB,
-    column: Expression<string>,
-    { nowId, after }: PeerSyncRange,
-  ): QB {
-    return qb
-      .where(column, '<', nowId)
-      .$if(!!after, (qb) => qb.where(column, '>', after!))
-      .orderBy(column, 'asc') as QB;
-  }
-
-  protected inBackfill<QB extends SelectQueryBuilder<any, any, any>>(
-    qb: QB,
-    column: Expression<string>,
-    { upTo, ...range }: PeerSyncBackfill,
-  ): QB {
-    return this.inRange(qb.where(column, '<=', upTo) as QB, column, range);
-  }
-
-  protected peerUsers(peer: string) {
-    return this.db
-      .selectFrom('fedimmich_shadow_user')
-      .select('fedimmich_shadow_user.userId')
-      .where('fedimmich_shadow_user.instance', '=', peer);
-  }
-
-  /** Memberships of the peer's users, before `nowId`, in albums whose owner is local. */
-  protected peerMembers(peer: string, nowId: string) {
-    return this.db
-      .selectFrom('album_user as member')
-      .where('member.userId', 'in', this.peerUsers(peer))
-      .where('member.createId', '<', nowId)
-      .where((eb) =>
-        eb.exists(
-          eb
-            .selectFrom('album_user as owner')
-            .whereRef('owner.albumId', '=', 'member.albumId')
-            .where('owner.role', '=', AlbumUserRole.Owner)
-            .where('owner.userId', 'not in', eb.selectFrom('fedimmich_shadow_user').select('userId')),
-        ),
-      );
-  }
-
-  protected scope(peer: string, nowId: string) {
-    return this.peerMembers(peer, nowId).select('member.albumId');
-  }
-}
-
 class PeerUserSync extends PeerSyncBase {
   getDeletes(range: PeerSyncRange) {
     return this.inRange(this.db.selectFrom('user_audit'), sql.ref('user_audit.id'), range)
@@ -104,7 +43,6 @@ class PeerUserSync extends PeerSyncBase {
 
   /** Local users, and shadow users of other instances who appear in a scope album. */
   getUpserts(peer: string, range: PeerSyncRange) {
-    const scope = this.scope(peer, range.nowId);
     return this.inRange(this.db.selectFrom('user'), sql.ref('user.updateId'), range)
       .leftJoin('fedimmich_shadow_user', 'fedimmich_shadow_user.userId', 'user.id')
       .select([
@@ -121,76 +59,27 @@ class PeerUserSync extends PeerSyncBase {
           eb('fedimmich_shadow_user.userId', 'is', null),
           eb.and([
             eb('fedimmich_shadow_user.instance', '<>', peer),
-            eb.or([
-              eb(
-                'user.id',
-                'in',
-                eb.selectFrom('album_user').select('album_user.userId').where('album_user.albumId', 'in', scope),
-              ),
-              eb(
-                'user.id',
-                'in',
-                eb
-                  .selectFrom('album_asset')
-                  .innerJoin('asset', 'asset.id', 'album_asset.assetId')
-                  .select('asset.ownerId')
-                  .where('album_asset.albumId', 'in', scope),
-              ),
-            ]),
+            eb('user.id', 'in', this.appearing(peer, range.nowId)),
           ]),
         ]),
       )
       .stream();
   }
-}
 
-class PeerAssetSync extends PeerSyncBase {
-  getBackfill(backfill: PeerSyncBackfill) {
-    const query = this.db
-      .selectFrom('album_asset')
-      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
-      .select(assetFields)
-      .select('album_asset.updateId')
-      .where('album_asset.albumId', '=', backfill.albumId);
-    return this.inBackfill(withLivePhotoVideo(query), sql.ref('album_asset.updateId'), backfill).stream();
-  }
-
-  /** Assets whose `changeId` is in range and their video halves, by a scope album link no newer than `linkUpTo`. */
-  getUpdates(peer: string, range: PeerSyncRange, linkUpTo: string) {
-    const scope = this.scope(peer, range.nowId);
-    return this.inRange(this.db.selectFrom('asset'), changeId, range)
-      .select(assetFields)
-      .select(changeId.as('changeId'))
-      .where((eb) =>
-        eb.exists(
-          eb
-            .selectFrom('album_asset')
-            .where('album_asset.updateId', '<=', linkUpTo)
-            .where('album_asset.albumId', 'in', scope)
-            .where((eb) =>
-              eb.or([
-                eb('album_asset.assetId', '=', eb.ref('asset.id')),
-                eb.exists(
-                  eb
-                    .selectFrom('asset as still')
-                    .whereRef('still.id', '=', 'album_asset.assetId')
-                    .whereRef('still.livePhotoVideoId', '=', 'asset.id'),
-                ),
-              ]),
-            ),
-        ),
-      )
-      .stream();
-  }
-
-  getCreates(peer: string, range: PeerSyncRange) {
-    const query = this.db
-      .selectFrom('album_asset')
-      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
-      .select(assetFields)
-      .select(['album_asset.albumId', 'album_asset.updateId'])
-      .where('album_asset.albumId', 'in', this.scope(peer, range.nowId));
-    return this.inRange(withLivePhotoVideo(query), sql.ref('album_asset.updateId'), range).stream();
+  /** Members of scope albums and owners of their assets. */
+  private appearing(peer: string, nowId: string) {
+    const scope = this.scope(peer, nowId);
+    return this.db
+      .selectFrom('album_user')
+      .select('album_user.userId')
+      .where('album_user.albumId', 'in', scope)
+      .union(
+        this.db
+          .selectFrom('album_asset')
+          .innerJoin('asset', 'asset.id', 'album_asset.assetId')
+          .select('asset.ownerId as userId')
+          .where('album_asset.albumId', 'in', scope),
+      );
   }
 }
 
