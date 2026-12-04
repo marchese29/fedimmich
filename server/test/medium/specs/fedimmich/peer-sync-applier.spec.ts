@@ -3,9 +3,11 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import {
+  BATCH_SIZE,
+  InvalidLineError,
   LineHandler,
   LineHandlers,
-  LineRefusedError,
+  MAX_UNACKED,
   PeerSyncApplier,
   UnackedLinesError,
 } from 'src/fedimmich/peer-sync-applier.js';
@@ -56,7 +58,6 @@ const streamOf = (lines: unknown[]): AsyncIterable<unknown> => Readable.from(lin
 
 const setup = (overrides: LineHandlers = {}) => {
   const peer = `p${++instances}.applier.example`;
-  const logger = { setContext: vi.fn(), warn: vi.fn() };
   const cursors = new PeerCursorRepository(db);
   const applied: string[] = [];
 
@@ -70,10 +71,7 @@ const setup = (overrides: LineHandlers = {}) => {
     },
   };
 
-  const sut = new PeerSyncApplier(db, cursors, logger as unknown as LoggingRepository, {
-    link: recordLink,
-    ...overrides,
-  });
+  const sut = new PeerSyncApplier(db, cursors, { link: recordLink, ...overrides });
 
   const rows = async () => {
     const { rows } = await sql<{
@@ -84,28 +82,27 @@ const setup = (overrides: LineHandlers = {}) => {
 
   const apply = (lines: unknown[]) => sut.apply(peer, streamOf(lines));
 
-  const warnings = () => logger.warn.mock.calls.map(([message]) => message as string);
-
-  return { peer, sut, cursors, applied, insert, rows, apply, warnings };
+  return { peer, sut, cursors, applied, insert, rows, apply };
 };
 
 describe(PeerSyncApplier.name, () => {
   it('moves the cursors with each batch', async () => {
     const { peer, cursors, rows, apply } = setup();
     const user = { type: 'ack', data: {}, ack: toAck('user', idAt(1)) };
+    const last = BATCH_SIZE + 20;
 
-    await expect(apply([user, ...links(1, 120)])).resolves.toBe(false);
+    await expect(apply([user, ...links(1, last)])).resolves.toBe(false);
 
-    expect(await rows()).toHaveLength(120);
-    expect(await cursors.get(peer)).toEqual([toAck('link', idAt(120)), toAck('user', idAt(1))]);
+    expect(await rows()).toHaveLength(last);
+    expect(await cursors.get(peer)).toEqual([toAck('link', idAt(last)), toAck('user', idAt(1))]);
   });
 
   it('commits a batch before reading the next', async () => {
     const { peer, cursors, sut } = setup();
     const seen: string[][] = [];
     async function* watched() {
-      for (const line of links(1, 60)) {
-        if (line.data.assetId === assetId(55)) {
+      for (const line of links(1, BATCH_SIZE + 10)) {
+        if (line.data.assetId === assetId(BATCH_SIZE + 5)) {
           seen.push(await cursors.get(peer));
         }
         yield line;
@@ -114,71 +111,38 @@ describe(PeerSyncApplier.name, () => {
 
     await sut.apply(peer, watched());
 
-    expect(seen).toEqual([[toAck('link', idAt(50))]]);
+    expect(seen).toEqual([[toAck('link', idAt(BATCH_SIZE))]]);
   });
 
-  it('skips a line that fails its schema and moves its cursor', async () => {
-    const { peer, cursors, rows, apply, warnings } = setup();
-    const bad = { ...link(2), data: { albumId: ALBUM, assetId: 'nope' } };
+  it.each([
+    { name: 'a bad envelope', line: 'not a line' },
+    { name: 'a bad ack', line: { ...link(2), ack: 'link|nope|' } },
+    { name: 'an unknown type', line: { type: 'hologram', data: {}, ack: toAck('link', idAt(2)) } },
+    { name: 'data that fails its schema', line: { ...link(2), data: { albumId: ALBUM, assetId: 'nope' } } },
+  ])('fails the batch on $name', async ({ line }) => {
+    const { peer, cursors, rows, apply } = setup();
 
-    await apply([link(1), bad, link(3)]);
+    await expect(apply([link(1), line, link(3)])).rejects.toThrow(InvalidLineError);
 
-    expect(await rows()).toEqual([assetId(1), assetId(3)]);
-    expect(await cursors.get(peer)).toEqual([toAck('link', idAt(3))]);
-    expect(warnings()).toEqual([expect.stringContaining(`link line from ${peer}`)]);
-  });
-
-  it('skips a line the handler refuses', async () => {
-    const recordLink: LineHandler<LinkData> = {
-      apply: async (trx, _peer, { assetId: id }) => {
-        await insert(trx, id);
-        if (id === assetId(2)) {
-          throw new LineRefusedError('not the owner');
-        }
-      },
-    };
-    const { peer, cursors, rows, apply, warnings, insert } = setup({ link: recordLink });
-
-    await apply(links(1, 3));
-
-    expect(await rows()).toEqual([assetId(1), assetId(3)]);
-    expect(await cursors.get(peer)).toEqual([toAck('link', idAt(3))]);
-    expect(warnings()).toEqual([expect.stringContaining('not the owner')]);
-  });
-
-  it('rolls back only the line that breaks a constraint', async () => {
-    const recordLink: LineHandler<LinkData> = {
-      apply: async (trx, _peer, { assetId: id }) => {
-        await insert(trx, id);
-        if (id === assetId(2)) {
-          await insert(trx, id);
-        }
-      },
-    };
-    const { peer, cursors, rows, apply, warnings, insert } = setup({ link: recordLink });
-
-    await apply(links(1, 3));
-
-    expect(await rows()).toEqual([assetId(1), assetId(3)]);
-    expect(await cursors.get(peer)).toEqual([toAck('link', idAt(3))]);
-    expect(warnings()).toHaveLength(1);
+    expect(await rows()).toEqual([]);
+    expect(await cursors.get(peer)).toEqual([]);
   });
 
   it('keeps earlier batches when a later one fails', async () => {
     const recordLink: LineHandler<LinkData> = {
       apply: async (trx, _peer, { assetId: id }) => {
         await insert(trx, id);
-        if (id === assetId(70)) {
+        if (id === assetId(BATCH_SIZE + 10)) {
           throw new Error('disk full');
         }
       },
     };
     const { peer, cursors, rows, apply, insert } = setup({ link: recordLink });
 
-    await expect(apply(links(1, 120))).rejects.toThrow('disk full');
+    await expect(apply(links(1, BATCH_SIZE + 20))).rejects.toThrow('disk full');
 
-    expect(await rows()).toEqual(links(1, 50).map((line) => line.data.assetId));
-    expect(await cursors.get(peer)).toEqual([toAck('link', idAt(50))]);
+    expect(await rows()).toEqual(links(1, BATCH_SIZE).map((line) => line.data.assetId));
+    expect(await cursors.get(peer)).toEqual([toAck('link', idAt(BATCH_SIZE))]);
   });
 
   it('applies an unacked line with its acked line, and drops it at the end of the stream', async () => {
@@ -190,35 +154,11 @@ describe(PeerSyncApplier.name, () => {
     expect(await cursors.get(peer)).toEqual([toAck('link', idAt(2))]);
   });
 
-  it('skips a line with a bad envelope and moves no cursor', async () => {
-    const { peer, cursors, rows, apply, warnings } = setup();
-
-    await apply([link(1), 'not a line', { ...link(2), ack: 'link|nope|' }, link(3, false)]);
-
-    expect(await rows()).toEqual([assetId(1)]);
-    expect(await cursors.get(peer)).toEqual([toAck('link', idAt(1))]);
-
-    await apply([link(4), 'not a line', link(5)]);
-
-    expect(await rows()).toEqual([assetId(1), assetId(4), assetId(5)]);
-    expect(await cursors.get(peer)).toEqual([toAck('link', idAt(5))]);
-    expect(warnings()).toHaveLength(1);
-  });
-
-  it('skips an unknown line type and moves its cursor', async () => {
-    const { peer, cursors, apply, warnings } = setup();
-
-    await apply([{ type: 'hologram', data: {}, ack: toAck('link', idAt(1)) }]);
-
-    expect(await cursors.get(peer)).toEqual([toAck('link', idAt(1))]);
-    expect(warnings()).toEqual([expect.stringContaining('unknown line type')]);
-  });
-
   it('fails the pull after too many unacked lines', async () => {
     const { peer, cursors, rows, apply } = setup();
-    const unacked = Array.from({ length: 1000 }, (_, i) => link(i + 2, false));
+    const unacked = Array.from({ length: MAX_UNACKED }, (_, i) => link(i + 2, false));
 
-    await expect(apply([link(1), ...unacked, link(2000)])).rejects.toThrow(UnackedLinesError);
+    await expect(apply([link(1), ...unacked, link(MAX_UNACKED + 2)])).rejects.toThrow(UnackedLinesError);
 
     expect(await rows()).toEqual([]);
     expect(await cursors.get(peer)).toEqual([]);
@@ -237,9 +177,7 @@ describe(PeerSyncApplier.name, () => {
   it('reports complete', async () => {
     const { apply } = setup();
 
-    await expect(apply([link(1), { type: 'complete', data: {}, ack: toAck('complete', idAt(2)) }])).resolves.toBe(
-      true,
-    );
+    await expect(apply([link(1), { type: 'complete', data: {}, ack: toAck('complete', idAt(2)) }])).resolves.toBe(true);
   });
 
   it('clears only this instance on reset', async () => {
@@ -269,7 +207,7 @@ describe(PeerSyncApplier.name, () => {
       link: record,
       linkDelete: record,
     };
-    const { peer, cursors, apply, warnings } = setup(handlers);
+    const { peer, cursors, apply } = setup(handlers);
     const service = new PeerSyncService(new PeerSyncRepository(db), LoggingRepository.create());
 
     const { user: owner } = await ctx.newUser();
@@ -298,10 +236,11 @@ describe(PeerSyncApplier.name, () => {
     };
 
     const first = await pull();
-    expect(first.map((line) => line.type)).toEqual(expect.arrayContaining(['user', 'asset', 'album', 'member', 'link']));
+    expect(first.map((line) => line.type)).toEqual(
+      expect.arrayContaining(['user', 'asset', 'album', 'member', 'link']),
+    );
     await expect(apply(first)).resolves.toBe(true);
 
-    expect(warnings()).toEqual([]);
     expect(await pull()).toEqual([{ type: 'complete', data: {}, ack: expect.any(String) }]);
   });
 });

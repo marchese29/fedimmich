@@ -8,15 +8,16 @@ Done. Epic 4, task 4. `PeerSyncApplier` consumes a pulled stream in
 batches and saves cursors in `fedimmich_peer_cursor`. It handles no line
 type itself: handlers plug in per type. Nothing calls it outside tests.
 
-- **Batch rule.** A batch ends at the first acked line at or after 50
+- **Batch rule.** A batch ends at the first acked line at or after 1000
   lines, and is applied in one transaction once buffered. Unacked lines
   at the end of a stream are dropped; the next pull sends them again.
   1000 unacked lines in a row fail the pull.
-- **Skip rule.** Only a line's own failure is skipped: its schema, a
-  `LineRefusedError` from its handler, or a Postgres error of class 22
-  or 23. Each line runs in a savepoint, so a skip rolls back that line
-  alone, and its ack still moves the cursor. Anything else, including a
-  line type with no handler, fails the batch; earlier batches stay.
+- **No skipping.** Any error fails the pull: a line that fails its
+  schema, an unknown line type, a line type with no handler, or an
+  error from a handler. Earlier batches stay. This replaces the roadmap's
+  "a line that fails is skipped": per-line skips needed a savepoint per
+  line, and the cases worth skipping are better caught by handlers
+  checking before they write.
 - **`reset` clears the instance's cursors**, so the next pull is a full
   pull. Known gap: rows the peer deleted more than 30 days ago stay here
   until a sweep is designed.
