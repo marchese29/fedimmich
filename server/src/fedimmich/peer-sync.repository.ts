@@ -131,7 +131,14 @@ class PeerAlbumSync extends PeerSyncBase {
 class PeerMemberSync extends PeerSyncBase {
   getDeletes(peer: string, range: PeerSyncRange) {
     return this.inRange(this.db.selectFrom('album_user_audit'), sql.ref('album_user_audit.id'), range)
-      .select(['album_user_audit.id', 'album_user_audit.albumId', 'album_user_audit.userId'])
+      .leftJoin('fedimmich_shadow_user', 'fedimmich_shadow_user.userId', 'album_user_audit.userId')
+      .select([
+        'album_user_audit.id',
+        'album_user_audit.albumId',
+        'album_user_audit.userId',
+        'fedimmich_shadow_user.instance',
+        'fedimmich_shadow_user.remoteId',
+      ])
       .where('album_user_audit.albumId', 'in', this.scope(peer, range.nowId))
       .stream();
   }

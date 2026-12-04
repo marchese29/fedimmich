@@ -21,6 +21,8 @@ const HERE = 'a.example';
 const asset = (overrides: Partial<AssetRow> = {}): AssetRow => ({
   id: ID,
   ownerId: OTHER,
+  ownerInstance: null,
+  ownerRemoteId: null,
   type: AssetType.Image,
   originalPath: '/data/upload/photo.JPG',
   originalFileName: 'photo.JPG',
@@ -130,6 +132,14 @@ describe('file names', () => {
 });
 
 describe(mapAsset.name, () => {
+  it('names the owner by their own instance and their ID there', () => {
+    expect(mapAsset(asset(), HERE)).toMatchObject({ ownerId: OTHER, ownerInstance: HERE });
+    expect(mapAsset(asset({ ownerInstance: 'c.example', ownerRemoteId: ID }), HERE)).toMatchObject({
+      ownerId: ID,
+      ownerInstance: 'c.example',
+    });
+  });
+
   it('maps local paths to remote URIs', () => {
     const line = mapAsset(
       asset({

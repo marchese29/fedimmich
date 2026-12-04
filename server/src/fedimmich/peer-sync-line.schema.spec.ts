@@ -39,6 +39,8 @@ const exif: ExifLine = {
 const row: AssetRow = {
   id: ID,
   ownerId: OTHER,
+  ownerInstance: null,
+  ownerRemoteId: null,
   type: AssetType.Image,
   originalPath: '/data/upload/photo.JPG',
   originalFileName: 'photo.JPG',
@@ -97,7 +99,7 @@ describe('line data schemas', () => {
     expect(LINE_DATA_SCHEMAS.asset.parse(asset)).toEqual(asset);
     expect(LINE_DATA_SCHEMAS.user.parse(user)).toEqual(user);
     expect(LINE_DATA_SCHEMAS.album.parse(album)).toEqual(album);
-    expect(LINE_DATA_SCHEMAS.member.parse({ albumId: ID, userId: OTHER, role: 'editor' })).toBeTruthy();
+    expect(LINE_DATA_SCHEMAS.member.parse({ albumId: ID, userId: OTHER, instance: HERE, role: 'editor' })).toBeTruthy();
     expect(LINE_DATA_SCHEMAS.complete.parse({})).toEqual({});
   });
 
@@ -127,7 +129,13 @@ describe('line data schemas', () => {
   });
 
   it('refuses an unknown member role', () => {
-    expect(LINE_DATA_SCHEMAS.member.safeParse({ albumId: ID, userId: OTHER, role: 'admin' }).success).toBe(false);
+    expect(
+      LINE_DATA_SCHEMAS.member.safeParse({ albumId: ID, userId: OTHER, instance: HERE, role: 'admin' }).success,
+    ).toBe(false);
+  });
+
+  it('refuses a member without an instance', () => {
+    expect(LINE_DATA_SCHEMAS.member.safeParse({ albumId: ID, userId: OTHER, role: 'editor' }).success).toBe(false);
   });
 
   it('refuses data on a control line', () => {
