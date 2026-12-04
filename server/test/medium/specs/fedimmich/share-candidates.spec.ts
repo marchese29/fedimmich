@@ -13,7 +13,7 @@ import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
-import { getKyselyDB } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser } from 'test/utils.js';
 
 let defaultDatabase: Kysely<DB>;
 
@@ -46,16 +46,7 @@ const setup = (database = defaultDatabase) => {
   return { sut, ctx };
 };
 
-const newShadowUser = async (instance: string) => {
-  const userId = randomUUID();
-  await new ShadowUserRepository(defaultDatabase).upsert({
-    instance,
-    userId,
-    handle: `user-${userId}@${instance}`,
-    name: userId,
-  });
-  return userId;
-};
+const newShadowUser = (instance: string) => insertShadowUser(defaultDatabase, { instance, name: randomUUID() });
 
 describe(ShareCandidatesService.name, () => {
   it('lists local users and direct shadow users, not indirect ones', async () => {

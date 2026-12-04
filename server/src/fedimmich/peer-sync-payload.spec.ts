@@ -51,6 +51,7 @@ const user = (overrides: Partial<UserRow> = {}): UserRow => ({
   profileChangedAt: new Date('2026-02-01T00:00:00.000Z'),
   deletedAt: null,
   instance: null,
+  remoteId: null,
   ...overrides,
 });
 
@@ -210,12 +211,12 @@ describe(mapUser.name, () => {
     expect(mapUser(user({ profileImagePath: '' }), HERE).avatar).toBeUndefined();
   });
 
-  it('sends no avatar for a co-member', () => {
+  it('sends a co-member under their remote ID, with no avatar', () => {
     const line = mapUser(
-      user({ instance: 'c.example', profileImagePath: `fedimmich://c.example/user/${ID}/1.png` }),
+      user({ instance: 'c.example', remoteId: OTHER, profileImagePath: `fedimmich://c.example/user/${OTHER}/1.png` }),
       HERE,
     );
-    expect(line.instance).toBe('c.example');
+    expect(line).toMatchObject({ id: OTHER, instance: 'c.example' });
     expect(line.avatar).toBeUndefined();
   });
 });

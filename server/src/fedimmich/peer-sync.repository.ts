@@ -53,6 +53,7 @@ class PeerUserSync extends PeerSyncBase {
         'user.deletedAt',
         'user.updateId',
         'fedimmich_shadow_user.instance',
+        'fedimmich_shadow_user.remoteId',
       ])
       .where((eb) =>
         eb.or([
@@ -156,6 +157,7 @@ class PeerMemberSync extends PeerSyncBase {
         'album_user.role',
         'album_user.updateId',
         'fedimmich_shadow_user.instance',
+        'fedimmich_shadow_user.remoteId',
         'user.name',
       ]);
   }

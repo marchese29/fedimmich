@@ -1,5 +1,5 @@
 import { Kysely, sql } from 'kysely';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import {
@@ -14,12 +14,11 @@ import {
 import { PeerSyncLine, SyncRequestSchema, toAck } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
-import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, wait } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, wait } from 'test/utils.js';
 
 type LinkData = { albumId: string; assetId: string };
 
@@ -212,8 +211,7 @@ describe(PeerSyncApplier.name, () => {
 
     const { user: owner } = await ctx.newUser();
     const { album } = await ctx.newAlbum({ ownerId: owner.id });
-    const peerUser = randomUUID();
-    await new ShadowUserRepository(db).upsert({ instance: peer, userId: peerUser, handle: `u@${peer}`, name: 'u' });
+    const peerUser = await insertShadowUser(db, { instance: peer, name: 'u' });
     await ctx.newAlbumUser({ albumId: album.id, userId: peerUser });
     const { asset } = await ctx.newAsset({ ownerId: owner.id, checksum: randomBytes(20) });
     await wait(2);

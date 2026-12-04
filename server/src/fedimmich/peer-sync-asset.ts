@@ -86,6 +86,11 @@ export const assetFields = (eb: AssetBuilder) =>
       .select('fedimmich_shadow_user.instance')
       .whereRef('fedimmich_shadow_user.userId', '=', 'asset.ownerId')
       .as('ownerInstance'),
+    eb
+      .selectFrom('fedimmich_shadow_user')
+      .select('fedimmich_shadow_user.remoteId')
+      .whereRef('fedimmich_shadow_user.userId', '=', 'asset.ownerId')
+      .as('ownerRemoteId'),
     eb.selectFrom('user').select('user.name').whereRef('user.id', '=', 'asset.ownerId').as('ownerName'),
   ] as const;
 

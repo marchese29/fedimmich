@@ -1,12 +1,10 @@
 import { Kysely } from 'kysely';
-import { randomUUID } from 'node:crypto';
-import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser } from 'test/utils.js';
 
 let defaultDatabase: Kysely<DB>;
 
@@ -24,13 +22,7 @@ const setup = async () => {
   const before = await users.getCount();
   const { user: local } = await ctx.newUser();
 
-  const shadowId = randomUUID();
-  await new ShadowUserRepository(defaultDatabase).upsert({
-    instance: 'b.example',
-    userId: shadowId,
-    handle: `bob-${shadowId}@b.example`,
-    name: 'Bob',
-  });
+  const shadowId = await insertShadowUser(defaultDatabase, { instance: 'b.example', name: 'Bob' });
 
   return { users, before, local, shadowId };
 };

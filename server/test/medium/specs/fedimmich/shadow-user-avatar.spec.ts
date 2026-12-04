@@ -11,7 +11,6 @@ import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
 import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-content-cache-index.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
-import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
@@ -19,7 +18,7 @@ import { DB } from 'src/schema/index.js';
 import { UserService } from 'src/services/user.service.js';
 import { sendFile } from 'src/utils/file.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { automock, getKyselyDB } from 'test/utils.js';
+import { automock, getKyselyDB, insertShadowUser } from 'test/utils.js';
 
 const ID = '0a1b2c3d-4e5f-6789-abcd-ef0123456789';
 const FIRST = new Date('2026-01-02T03:04:05.000Z');
@@ -30,7 +29,6 @@ describe('shadow user avatars', () => {
   let root: string;
   let server: Server;
   let sut: UserService;
-  let shadowUsers: ShadowUserRepository;
 
   const cacheRows = async () => {
     const { rows } = await sql<{ n: string }>`SELECT count(*) AS n FROM fedimmich_remote_content_cache`.execute(db);
@@ -70,7 +68,6 @@ describe('shadow user avatars', () => {
       real: [ClusterGroupRepository, UserRepository],
       mock: [LoggingRepository],
     }));
-    shadowUsers = new ShadowUserRepository(db);
 
     const logger = automock(LoggingRepository, { strict: false });
     const fetcher = new DirectoryFetcher(join(root, 'peer'));
@@ -86,7 +83,7 @@ describe('shadow user avatars', () => {
     );
     const app = express();
     app.get('/avatar', (req, res, next) => {
-      void sendFile(res, next, () => sut.getProfileImage(ID), logger, resolver);
+      void sendFile(res, next, () => sut.getProfileImage(userId), logger, resolver);
     });
     app.use((error: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
       res.status(error instanceof NotFoundException ? 404 : 500).end();
@@ -103,8 +100,11 @@ describe('shadow user avatars', () => {
     await db.destroy();
   });
 
-  const create = (avatar?: { changedAt: Date; extension: string }) =>
-    shadowUsers.upsert({ instance: 'b.example', userId: ID, handle: 'bob@b.example', name: 'Bob', avatar });
+  let userId: string;
+
+  const create = async (avatar?: { changedAt: Date; extension: string }) => {
+    userId = await insertShadowUser(db, { instance: 'b.example', remoteId: ID, name: 'Bob', avatar });
+  };
 
   it("serves the fake peer's bytes with the avatar's type", async () => {
     await create({ changedAt: FIRST, extension: 'webp' });
@@ -131,6 +131,6 @@ describe('shadow user avatars', () => {
   it('has no avatar to serve when none was given', async () => {
     await create();
 
-    await expect(sut.getProfileImage(ID)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(sut.getProfileImage(userId)).rejects.toBeInstanceOf(NotFoundException);
   });
 });
