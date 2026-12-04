@@ -433,10 +433,11 @@ deletes.
 The pulling side has three parts, kept apart:
 
 - **Consuming the stream.** Lines are applied in batches. A batch and
-  the cursors it reaches are committed together. A line that cannot be
-  applied is skipped and logged, and the cursor still moves past it, so
-  one bad line never stops the stream. This part knows nothing about
-  albums.
+  the cursors it reaches are committed together. Any error, including a
+  line that fails its schema, fails the pull: earlier batches stay, and
+  the next pull resumes from the last cursor, as Immich's own sync does.
+  Expected cases are not errors (see below). This part knows nothing
+  about albums.
 - **Handling a line.** Each line type maps to Immich rows. An unchanged
   row is not rewritten.
 - **Authority.** Whether the peer may make this write.
@@ -477,8 +478,11 @@ Per line:
 | `asset` | The owner is a shadow user. The ID is free, or has the same owner. A change comes from the owner's instance, or from the home of an album holding the asset or the still it is the video half of, or no album holds either |
 | `link`, `linkDelete` | The album's home is P |
 
-A line that names a user or asset this instance does not hold is
-skipped, as is one Postgres refuses, such as a duplicate checksum.
+A line that fails these checks, or names a user or asset this instance
+does not hold, writes nothing and is logged; its cursor still moves.
+Handlers check before writing rather than catch errors, so a duplicate
+checksum is found by a lookup before Postgres would refuse it. Two
+pulls from one peer must never overlap, so the lookup has no race.
 
 ### Writes
 

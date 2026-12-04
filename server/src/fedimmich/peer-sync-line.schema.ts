@@ -64,7 +64,10 @@ const EditSchema = z.discriminatedUnion('action', [
     AssetEditAction.Crop,
     z.object({ x: z.int().min(0), y: z.int().min(0), width: z.int().min(1), height: z.int().min(1) }),
   ),
-  edit(AssetEditAction.Rotate, z.object({ angle: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]) })),
+  edit(
+    AssetEditAction.Rotate,
+    z.object({ angle: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]) }),
+  ),
   edit(AssetEditAction.Mirror, z.object({ axis: z.enum(MirrorAxis) })),
 ]);
 
@@ -138,7 +141,7 @@ export const LINE_DATA_SCHEMAS: { [T in LineType]: z.ZodType<LineData[T]> } = {
   complete: empty,
 };
 
-/** The parts of a line read before its type is known, so a line with bad data can still move its cursor. */
+/** The parts of a line read before its type is known. */
 export const LineEnvelopeSchema = z.object({ type: z.string(), data: z.unknown(), ack: AckSchema.optional() });
 
 export const isLineType = (type: string): type is LineType => Object.hasOwn(LINE_DATA_SCHEMAS, type);
