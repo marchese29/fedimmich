@@ -1,0 +1,153 @@
+import { describe, expect, it } from 'vitest';
+import { AssetEditAction } from 'src/dtos/editing.dto.js';
+import { AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import { LINE_DATA_SCHEMAS, LineEnvelopeSchema } from 'src/fedimmich/peer-sync-line.schema.js';
+import { AssetRow, ExifLine, mapAlbum, mapAsset, mapUser, toAck } from 'src/fedimmich/peer-sync-payload.js';
+
+const ID = '0a1b2c3d-4e5f-6789-abcd-ef0123456789';
+const OTHER = '11111111-2222-7333-8444-555555555555';
+const HERE = 'a.example';
+const CHECKSUM = Buffer.alloc(20, 1).toString('base64');
+
+const exif: ExifLine = {
+  description: '',
+  exifImageWidth: 10,
+  exifImageHeight: 20,
+  fileSizeInByte: 1234,
+  orientation: '1',
+  dateTimeOriginal: '2026-01-01T00:00:00.000Z',
+  modifyDate: null,
+  timeZone: 'UTC',
+  latitude: 1.5,
+  longitude: 2.5,
+  projectionType: null,
+  city: 'Paris',
+  state: null,
+  country: 'France',
+  make: 'Canon',
+  model: null,
+  lensModel: null,
+  fNumber: 2.8,
+  focalLength: 50,
+  iso: 100,
+  exposureTime: '1/100',
+  profileDescription: null,
+  rating: 5,
+  fps: null,
+};
+
+const row: AssetRow = {
+  id: ID,
+  ownerId: OTHER,
+  type: AssetType.Image,
+  originalPath: '/data/upload/photo.JPG',
+  originalFileName: 'photo.JPG',
+  checksum: CHECKSUM,
+  checksumAlgorithm: ChecksumAlgorithm.sha1File,
+  thumbhash: null,
+  fileCreatedAt: new Date('2026-01-01T00:00:00.000Z'),
+  fileModifiedAt: new Date('2026-01-02T00:00:00.000Z'),
+  localDateTime: new Date('2026-01-01T00:00:00.000Z'),
+  createdAt: new Date('2026-01-03T00:00:00.000Z'),
+  duration: null,
+  width: 10,
+  height: 20,
+  visibility: AssetVisibility.Timeline,
+  deletedAt: null,
+  livePhotoVideoId: null,
+  isEdited: true,
+  files: [
+    { type: AssetFileType.Preview, isEdited: false, isProgressive: false, isTransparent: false, path: '/p/a.jpeg' },
+  ],
+  exif,
+  edits: [
+    { id: OTHER, sequence: 0, action: AssetEditAction.Crop, parameters: { x: 0, y: 0, width: 5, height: 5 } },
+    { id: ID, sequence: 1, action: AssetEditAction.Rotate, parameters: { angle: 90 } },
+  ],
+};
+
+const asset = mapAsset(row, HERE)!;
+
+const user = mapUser(
+  {
+    id: ID,
+    name: 'Ada',
+    profileImagePath: '/data/profile/ada.png',
+    profileChangedAt: new Date('2026-02-01T00:00:00.000Z'),
+    deletedAt: null,
+    instance: null,
+  },
+  HERE,
+);
+
+const album = mapAlbum({
+  id: ID,
+  albumName: 'Trip',
+  description: null,
+  createdAt: new Date('2026-01-01T00:00:00.000Z'),
+  updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+  albumThumbnailAssetId: null,
+  isActivityEnabled: true,
+  order: AssetOrder.Desc,
+});
+
+describe('line data schemas', () => {
+  it('accepts mapped lines', () => {
+    expect(LINE_DATA_SCHEMAS.asset.parse(asset)).toEqual(asset);
+    expect(LINE_DATA_SCHEMAS.user.parse(user)).toEqual(user);
+    expect(LINE_DATA_SCHEMAS.album.parse(album)).toEqual(album);
+    expect(LINE_DATA_SCHEMAS.member.parse({ albumId: ID, userId: OTHER, role: 'editor' })).toBeTruthy();
+    expect(LINE_DATA_SCHEMAS.complete.parse({})).toEqual({});
+  });
+
+  it.each([
+    ['an id that is not a UUID', { id: 'nope' }],
+    ['a local original path', { originalPath: '/data/upload/photo.jpg' }],
+    ['an avatar URI as the original path', { originalPath: `fedimmich://${HERE}/user/${ID}/1.png` }],
+    ['a bad file path', { files: [{ ...asset.files[0], path: 'fedimmich://a.example/x/y.jpg' }] }],
+    ['a checksum of the wrong size', { checksum: Buffer.alloc(32).toString('base64') }],
+    ['a checksum that is not base64', { checksum: '!'.repeat(28) }],
+    ['a long file name', { originalFileName: 'a'.repeat(256) }],
+    ['a long city', { exif: { ...exif, city: 'a'.repeat(256) } }],
+    ['long text', { exif: { ...exif, description: 'a'.repeat(10_001) } }],
+    ['a date that is not ISO', { createdAt: 'yesterday' }],
+    ['an unknown asset type', { type: 'HOLOGRAM' }],
+    ['an archived asset', { visibility: AssetVisibility.Archive }],
+    ['too many files', { files: Array.from({ length: 11 }, () => asset.files[0]) }],
+    ['too many edits', { edits: Array.from({ length: 5 }, () => asset.edits[1]) }],
+    ['an edit with bad parameters', { edits: [{ ...asset.edits[1], parameters: { angle: 45 } }] }],
+    ['an unknown edit action', { edits: [{ ...asset.edits[1], action: 'blur' }] }],
+  ])('refuses an asset with %s', (_, overrides) => {
+    expect(LINE_DATA_SCHEMAS.asset.safeParse({ ...asset, ...overrides }).success).toBe(false);
+  });
+
+  it('refuses a user from an invalid instance', () => {
+    expect(LINE_DATA_SCHEMAS.user.safeParse({ ...user, instance: 'not a host' }).success).toBe(false);
+  });
+
+  it('refuses an unknown member role', () => {
+    expect(LINE_DATA_SCHEMAS.member.safeParse({ albumId: ID, userId: OTHER, role: 'admin' }).success).toBe(false);
+  });
+
+  it('refuses data on a control line', () => {
+    expect(LINE_DATA_SCHEMAS.ack.safeParse({ extra: 1 }).success).toBe(false);
+  });
+});
+
+describe('line envelope', () => {
+  it('reads the ack', () => {
+    expect(LineEnvelopeSchema.parse({ type: 'user', data: {}, ack: toAck('user', ID) })).toEqual({
+      type: 'user',
+      data: {},
+      ack: { type: 'user', updateId: ID, extraId: '' },
+    });
+  });
+
+  it.each([
+    ['a line that is not an object', 'user'],
+    ['a malformed ack', { type: 'user', data: {}, ack: 'user|nope|' }],
+    ['a missing type', { data: {} }],
+  ])('refuses %s', (_, line) => {
+    expect(LineEnvelopeSchema.safeParse(line).success).toBe(false);
+  });
+});
