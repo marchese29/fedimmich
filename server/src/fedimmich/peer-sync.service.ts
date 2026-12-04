@@ -21,7 +21,16 @@ import { mapJsonLine } from 'src/utils/sync.js';
 // Immich prunes audit rows after 31 days.
 export const RESET_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 
-type Owned = { ownerId: string; ownerInstance: string | null; ownerName: string | null };
+type Owned = { ownerId: string; ownerInstance: string | null; ownerRemoteId: string | null; ownerName: string | null };
+
+type CoMember = { id: string; instance: string | null; remoteId: string | null; name: string | null };
+
+const owner = (row: Owned): CoMember => ({
+  id: row.ownerId,
+  instance: row.ownerInstance,
+  remoteId: row.ownerRemoteId,
+  name: row.ownerName,
+});
 
 type AssetSource = AssetRow & Owned & { livePhotoVideo?: (AssetRow & Owned) | null };
 
@@ -144,9 +153,16 @@ export class PeerSyncService {
       await this.write(s, { type: 'memberDelete', data: { albumId, userId }, ack: toAck('memberDelete', id) });
     }
 
-    type MemberRow = { albumId: string; userId: string; role: string; instance: string | null; name: string };
-    const writeMember = async ({ albumId, userId, role, instance, name }: MemberRow, ack: string) => {
-      await this.writeCoMember(s, userId, instance, name);
+    type MemberRow = {
+      albumId: string;
+      userId: string;
+      role: string;
+      instance: string | null;
+      remoteId: string | null;
+      name: string;
+    };
+    const writeMember = async ({ albumId, userId, role, instance, remoteId, name }: MemberRow, ack: string) => {
+      await this.writeCoMember(s, { id: userId, instance, remoteId, name });
       await this.write(s, { type: 'member', data: { albumId, userId, role }, ack });
     };
 
@@ -221,11 +237,11 @@ export class PeerSyncService {
       this.logger.debug(`Skipping asset ${row.id}: its original cannot be named`);
       return;
     }
-    await this.writeCoMember(s, row.ownerId, row.ownerInstance, row.ownerName);
+    await this.writeCoMember(s, owner(row));
 
     const video = row.livePhotoVideo;
     if (video) {
-      await this.writeCoMember(s, video.ownerId, video.ownerInstance, video.ownerName);
+      await this.writeCoMember(s, owner(video));
       const videoLine = mapAsset(video, s.thisInstance);
       if (videoLine) {
         await this.write(s, { type: 'asset', data: videoLine });
@@ -236,12 +252,12 @@ export class PeerSyncService {
   }
 
   /** A third instance's user, whose `user` row may predate the cursor. */
-  private async writeCoMember(s: Stream, id: string, instance: string | null, name: string | null) {
-    if (instance === null || instance === s.peer || s.users.has(id)) {
+  private async writeCoMember(s: Stream, { id, instance, remoteId, name }: CoMember) {
+    if (instance === null || remoteId === null || instance === s.peer || s.users.has(id)) {
       return;
     }
     s.users.add(id);
-    await this.write(s, { type: 'user', data: { id, instance, name: name ?? '', deletedAt: null } });
+    await this.write(s, { type: 'user', data: { id: remoteId, instance, name: name ?? '', deletedAt: null } });
   }
 
   private range(s: Stream, type: CursorType) {

@@ -128,8 +128,9 @@ Carol (instance C) is a member.
 ### Shadow user accounts
 
 A shadow user is listed in a federation table (user ID, instance,
-handle);
-Immich's `user` table is unchanged.
+remote ID, handle). The user ID is a local one, generated here; the
+remote ID is the person's ID on their own instance. Immich's `user`
+table is unchanged.
 
 **Email** is a display field, since a shadow user never logs in or
 receives mail. It is the person's name as a slug, at their instance's
@@ -157,10 +158,10 @@ skipped outright.
 
 **Handles** are `user-id@host` with no port (RFC 7565). The instance
 name may carry a port (`b.example:2283`); the handle's host is the
-instance's host. The receiving instance builds the handle from the user
-ID and the instance, so the peer sync stream does not send one. The user
-ID is the person's ID on their own instance, the name is as the
-directory gives it, and the other `user` columns take their defaults. A
+instance's host. The receiving instance builds the handle from the
+remote ID and the instance, so the peer sync stream does not send one.
+The name is as the directory gives it, and the other `user` columns take
+their defaults. A
 changed name updates the name, email and avatar in one upsert. A user the
 directory sends as soft-deleted has its `deletedAt` mirrored on the
 shadow user.
@@ -203,8 +204,8 @@ For each remote album a local user belongs to, the local instance holds:
   ownership is an `album_user` row, one per album (verified,
   `schema/tables/album-user.table.ts`).
 - Asset rows with remote URIs, each owned by its contributor's shadow user.
-- A federation-table row recording the album's home instance: the peer
-  that first sent the album. The album line arrives before its members,
+- A federation-table row recording the album's home instance, the peer
+  that first sent the album, and the album's ID there. The album line arrives before its members,
   so the home cannot be read from the `owner` row.
 
 ### Indirect shadow users
@@ -241,8 +242,20 @@ admin does not trust.
 
 ### Rules
 
-- **IDs are reused.** Album and asset UUIDs are the same on every instance.
-  Sync is idempotent, and one asset arriving through two albums is one row.
+- **Remote rows get local IDs.** A federation table holds each remote
+  row's ID on its own instance beside the local ID, and peers only ever
+  see the remote one. A peer cannot name a local row, so no ID can
+  collide. Rows are found by:
+
+  | Row | Found by |
+  |---|---|
+  | Shadow user | Instance and remote ID |
+  | Shadow album | Home and remote ID |
+  | Remote asset | Owner's instance and remote ID |
+
+  Sync is idempotent, and one asset arriving through two albums is one
+  row. Asset file rows and edit records hang off their asset and are
+  replaced with it, so they need no remote ID.
 - **A peer writes only its own rows.** Its own users and their assets,
   and, as an album's home instance, that album's rows and the indirect
   shadow users and asset rows it vouches for. A local user's row is
@@ -251,12 +264,6 @@ admin does not trust.
   share one album row. The album is removed when its last local member is.
 - **Shadow albums are read replicas.** Every change is sent to the home
   instance first and applied locally only after it is accepted.
-- **A user ID overlap is refused.** A user ID that already belongs to a
-  local user, or to a shadow user of another instance, is never
-  overwritten. Random UUIDs do not overlap by accident; the real cases
-  are an instance cloned from another's database and an instance that
-  changed its hostname. Both are unsupported for now. A peer claiming a
-  local user's ID is refused for the same reason.
 - **Duplicate checksums are skipped.** Immich allows one owner two assets
   with the same checksum only when they are in external libraries
   (verified, unique indexes on `asset`). Remote rows have no library, so
@@ -268,7 +275,8 @@ admin does not trust.
 A remote asset's `originalPath`, and its thumbnail and preview paths, hold a
 URI such as `fedimmich://peer/asset-id/original.jpg`. The file extension is
 kept at the end. A shadow user's avatar uses a second form,
-`fedimmich://peer/user/user-id/changed-at.jpg`.
+`fedimmich://peer/user/user-id/changed-at.jpg`. Both carry the ID on the
+peer, not the local one.
 
 ### Resolver
 
@@ -429,7 +437,8 @@ Immich's existing stream is not reused directly because (all verified):
 The peer stream carries: albums, membership, co-member users with their
 instances, assets (including live-photo video halves), file rows,
 edit records, video stream analysis, EXIF, album-to-asset links, and
-deletes.
+deletes. A row that came from another instance is sent with its remote
+ID and that instance, never its local ID.
 
 ### Applying a pulled stream
 
@@ -441,8 +450,9 @@ The pulling side has three parts, kept apart:
   the next pull resumes from the last cursor, as Immich's own sync does.
   Expected cases are not errors (see below). This part knows nothing
   about albums.
-- **Handling a line.** Each line type maps to Immich rows. An unchanged
-  row is not rewritten.
+- **Handling a line.** Each line type maps to Immich rows. Lines name
+  rows by their remote IDs, which the handler turns into local ones
+  through the federation tables. An unchanged row is not rewritten.
 - **Authority.** Whether the peer may make this write.
 
 **Authority is about instances, never users.** No user acts on this
@@ -473,12 +483,12 @@ Per line:
 
 | Line | Written when |
 |---|---|
-| `user` of P | The ID is free, or is a shadow user of P |
-| `user` of another instance | Sent as a co-member. Not a user of this instance. The ID is free, or is a shadow user of that instance. A row whose instance is on the trusted-instance list is left as it is: that instance's own directory fills it |
+| `user` of P | Always |
+| `user` of another instance | Sent as a co-member. Not a user of this instance. A row whose instance is on the trusted-instance list is left as it is: that instance's own directory fills it |
 | `userDelete` | The user is a shadow user of P |
-| `album`, `albumDelete` | The ID is free, or the album's home is P |
+| `album`, `albumDelete` | The album is new, or its home is P |
 | `member`, `memberDelete` | The album's home is P |
-| `asset` | The owner is a shadow user. The ID is free, or has the same owner. A change comes from the owner's instance, or from the home of an album holding the asset or the still it is the video half of, or no album holds either |
+| `asset` | The owner is a shadow user. A change comes from the owner's instance, or from the home of an album holding the asset or the still it is the video half of, or no album holds either |
 | `link`, `linkDelete` | The album's home is P |
 
 A line that fails these checks, or names a user or asset this instance

@@ -3,7 +3,7 @@ import { AlbumUserRole } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
 
 export type Tables = {
-  fedimmich_shadow_user: { userId: string; instance: string; handle: string };
+  fedimmich_shadow_user: { userId: string; instance: string; remoteId: string; handle: string };
 };
 
 export type FedimmichDB = DB & Tables;

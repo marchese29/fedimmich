@@ -5,12 +5,11 @@ import { AssetType, AssetVisibility } from 'src/enum.js';
 import { PeerSyncLine, SyncRequestSchema, parseAck, toAck } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
-import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, wait } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, wait } from 'test/utils.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -83,11 +82,7 @@ const setup = () => {
   const peer = `p${n}.sync.example`;
   const other = `c${n}.sync.example`;
 
-  const newShadowUser = async (instance = peer) => {
-    const userId = randomUUID();
-    await new ShadowUserRepository(db).upsert({ instance, userId, name: userId });
-    return userId;
-  };
+  const newShadowUser = (instance = peer) => insertShadowUser(db, { instance, name: randomUUID() });
 
   const newScopeAlbum = async (member?: string) => {
     const { user: owner } = await ctx.newUser();
@@ -118,7 +113,7 @@ const setup = () => {
       .map((text) => JSON.parse(text) as PeerSyncLine);
   };
 
-  return { ctx, db, sut, peer, other, newShadowUser, newScopeAlbum, link, pull };
+  return { ctx, db, sut, peer, other, newScopeAlbum, link, pull };
 };
 
 describe(PeerSyncService.name, () => {
@@ -318,27 +313,28 @@ describe(PeerSyncService.name, () => {
 
   describe('scope, deletes and reset', () => {
     it('sends a third instance’s user once, before their first line, and none for the caller’s users', async () => {
-      const { ctx, other, newShadowUser, newScopeAlbum, link, pull } = setup();
+      const { ctx, db, other, newScopeAlbum, link, pull } = setup();
       const { album, owner, peerUser } = await newScopeAlbum();
       const { asset } = await ctx.newAsset({ ownerId: owner.id });
       await link(album.id, asset.id);
-      const coMember = await newShadowUser(other);
+      const remoteId = randomUUID();
+      const coMember = await insertShadowUser(db, { instance: other, remoteId, name: 'Carol' });
       // Moves the user cursor past the co-member's row.
       await ctx.newUser();
       const first = await pull();
-      expect(ofType(first, 'user').map((line) => line.data.id)).not.toContain(coMember);
+      expect(ofType(first, 'user').map((line) => line.data.id)).not.toContain(remoteId);
 
       const { asset: foreign } = await ctx.newAsset({ ownerId: coMember });
       await link(album.id, foreign.id);
       await ctx.newAlbumUser({ albumId: album.id, userId: coMember });
       const lines = await pull(cursorsOf(first).values());
 
-      const userAt = lines.findIndex((line) => line.type === 'user' && line.data.id === coMember);
+      const userAt = lines.findIndex((line) => line.type === 'user' && line.data.id === remoteId);
       expect(lines[userAt]).toEqual({
         type: 'user',
-        data: { id: coMember, instance: other, name: coMember, deletedAt: null },
+        data: { id: remoteId, instance: other, name: 'Carol', deletedAt: null },
       });
-      expect(ofType(lines, 'user').filter((line) => line.data.id === coMember)).toHaveLength(1);
+      expect(ofType(lines, 'user').filter((line) => line.data.id === remoteId)).toHaveLength(1);
       const assetAt = lines.findIndex((line) => line.type === 'asset' && line.data.id === foreign.id);
       const memberAt = lines.findIndex((line) => line.type === 'member' && line.data.userId === coMember);
       expect(userAt).toBeLessThan(assetAt);

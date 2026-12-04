@@ -15,7 +15,7 @@ import { PersonService } from 'src/services/person.service.js';
 import { UserAdminService } from 'src/services/user-admin.service.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
-import { getKyselyDB } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser } from 'test/utils.js';
 
 let database: Kysely<DB>;
 
@@ -23,11 +23,7 @@ beforeAll(async () => {
   database = await getKyselyDB();
 });
 
-const newShadowUser = async () => {
-  const userId = randomUUID();
-  await new ShadowUserRepository(database).upsert({ instance: 'b.example', userId, name: userId });
-  return userId;
-};
+const newShadowUser = () => insertShadowUser(database, { instance: 'b.example', name: randomUUID() });
 
 describe('shadow user guards', () => {
   it('refuses sharing a person with a shadow user', async () => {
