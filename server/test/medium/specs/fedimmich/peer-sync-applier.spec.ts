@@ -213,7 +213,7 @@ describe(PeerSyncApplier.name, () => {
     const { user: owner } = await ctx.newUser();
     const { album } = await ctx.newAlbum({ ownerId: owner.id });
     const peerUser = randomUUID();
-    await new ShadowUserRepository(db).upsert({ instance: peer, userId: peerUser, handle: `u@${peer}`, name: 'u' });
+    await new ShadowUserRepository(db).upsert({ instance: peer, userId: peerUser, name: 'u' });
     await ctx.newAlbumUser({ albumId: album.id, userId: peerUser });
     const { asset } = await ctx.newAsset({ ownerId: owner.id, checksum: randomBytes(20) });
     await wait(2);

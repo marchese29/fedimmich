@@ -118,12 +118,7 @@ describe('federation loopback', () => {
       const { user: owner } = await ctx.newUser();
       const { album } = await ctx.newAlbum({ ownerId: owner.id });
       const member = randomUUID();
-      await new ShadowUserRepository(db).upsert({
-        instance: name,
-        userId: member,
-        handle: `u-${member}@127.0.0.1`,
-        name: member,
-      });
+      await new ShadowUserRepository(db).upsert({ instance: name, userId: member, name: member });
       await ctx.newAlbumUser({ albumId: album.id, userId: member });
       const { asset } = await ctx.newAsset({ ownerId: owner.id });
       await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });

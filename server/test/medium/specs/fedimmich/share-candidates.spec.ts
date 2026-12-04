@@ -48,12 +48,7 @@ const setup = (database = defaultDatabase) => {
 
 const newShadowUser = async (instance: string) => {
   const userId = randomUUID();
-  await new ShadowUserRepository(defaultDatabase).upsert({
-    instance,
-    userId,
-    handle: `user-${userId}@${instance}`,
-    name: userId,
-  });
+  await new ShadowUserRepository(defaultDatabase).upsert({ instance, userId, name: userId });
   return userId;
 };
 
