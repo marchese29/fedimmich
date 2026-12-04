@@ -1,7 +1,7 @@
 import z from 'zod';
 import { AssetEditAction, MirrorAxis } from 'src/dtos/editing.dto.js';
 import { AlbumUserRole, AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
-import { AckSchema, AssetLine, ExifLine, MemberLine, PeerSyncLine, UserLine } from 'src/fedimmich/peer-sync-payload.js';
+import { AckSchema, AssetLine, ExifLine, PeerSyncLine, UserLine } from 'src/fedimmich/peer-sync-payload.js';
 import { isValidPeer, parseRemoteUri } from 'src/fedimmich/uri.js';
 
 // Postgres refuses an index entry over about 2700 bytes.
@@ -74,7 +74,6 @@ const EditSchema = z.discriminatedUnion('action', [
 const AssetSchema = z.object({
   id: uuid,
   ownerId: uuid,
-  ownerInstance: peer,
   type: z.enum(AssetType),
   originalPath: remoteAssetUri,
   originalFileName: indexed,
@@ -119,7 +118,7 @@ const AlbumSchema = z.object({
   order: z.enum(AssetOrder),
 });
 
-const albumMember = z.object({ albumId: uuid, userId: uuid, instance: peer }) satisfies z.ZodType<MemberLine>;
+const albumMember = z.object({ albumId: uuid, userId: uuid });
 const albumAsset = z.object({ albumId: uuid, assetId: uuid });
 const empty = z.record(z.string(), z.never());
 

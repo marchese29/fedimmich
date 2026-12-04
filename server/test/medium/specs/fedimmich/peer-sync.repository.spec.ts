@@ -419,33 +419,24 @@ describe(PeerSyncRepository.name, () => {
     });
 
     it('returns removed members, links and users', async () => {
-      const { ctx, sut, peer, other, nowId, newScopeAlbum, removeMember, removeLink } = setup();
+      const { ctx, sut, peer, nowId, newScopeAlbum, removeMember, removeLink } = setup();
       const { album, owner } = await newScopeAlbum();
       const { user } = await ctx.newUser();
       await ctx.newAlbumUser({ albumId: album.id, userId: user.id });
-      const remoteId = randomUUID();
-      const coMember = await insertShadowUser(defaultDatabase, { instance: other, remoteId, name: 'Carol' });
-      await ctx.newAlbumUser({ albumId: album.id, userId: coMember });
       const { asset } = await ctx.newAsset({ ownerId: owner.id });
       await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
       const { user: doomed } = await ctx.newUser();
       const after = await nowId();
 
       await removeMember(album.id, user.id);
-      await removeMember(album.id, coMember);
       await removeLink(album.id, asset.id);
       await ctx.database.deleteFrom('user').where('id', '=', doomed.id).execute();
       const now = await nowId();
       const range = { nowId: now, after };
 
-      const memberDeletes = await collect(sut.member.getDeletes(peer, range));
-      expect(memberDeletes).toHaveLength(2);
-      expect(memberDeletes).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ albumId: album.id, userId: user.id, instance: null, remoteId: null }),
-          expect.objectContaining({ albumId: album.id, userId: coMember, instance: other, remoteId }),
-        ]),
-      );
+      await expect(collect(sut.member.getDeletes(peer, range))).resolves.toEqual([
+        expect.objectContaining({ albumId: album.id, userId: user.id }),
+      ]);
       await expect(collect(sut.link.getDeletes(peer, range))).resolves.toEqual([
         expect.objectContaining({ albumId: album.id, assetId: asset.id }),
       ]);

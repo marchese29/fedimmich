@@ -5,7 +5,6 @@ import { PeerSyncBackfill } from 'src/fedimmich/peer-sync-base.js';
 import {
   AssetRow,
   CursorType,
-  MemberLine,
   PeerCursors,
   PeerSyncLine,
   ackTime,
@@ -22,24 +21,15 @@ import { mapJsonLine } from 'src/utils/sync.js';
 // Immich prunes audit rows after 31 days.
 export const RESET_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 
-type Owned = { ownerName: string | null };
+type Owned = { ownerId: string; ownerInstance: string | null; ownerRemoteId: string | null; ownerName: string | null };
 
 type CoMember = { id: string; instance: string | null; remoteId: string | null; name: string | null };
 
-const owner = (row: AssetRow & Owned): CoMember => ({
+const owner = (row: Owned): CoMember => ({
   id: row.ownerId,
   instance: row.ownerInstance,
   remoteId: row.ownerRemoteId,
   name: row.ownerName,
-});
-
-type MemberSource = { albumId: string; userId: string; instance: string | null; remoteId: string | null };
-
-/** A shadow user is named by their own instance and their ID there. */
-const toMember = (s: { thisInstance: string }, row: MemberSource): MemberLine => ({
-  albumId: row.albumId,
-  userId: row.remoteId ?? row.userId,
-  instance: row.instance ?? s.thisInstance,
 });
 
 type AssetSource = AssetRow & Owned & { livePhotoVideo?: (AssetRow & Owned) | null };
@@ -159,8 +149,8 @@ export class PeerSyncService {
 
   private async syncMembers(s: Stream) {
     const { member } = this.repository;
-    for await (const row of member.getDeletes(s.peer, this.range(s, 'memberDelete'))) {
-      await this.write(s, { type: 'memberDelete', data: toMember(s, row), ack: toAck('memberDelete', row.id) });
+    for await (const { id, albumId, userId } of member.getDeletes(s.peer, this.range(s, 'memberDelete'))) {
+      await this.write(s, { type: 'memberDelete', data: { albumId, userId }, ack: toAck('memberDelete', id) });
     }
 
     type MemberRow = {
@@ -171,9 +161,9 @@ export class PeerSyncService {
       remoteId: string | null;
       name: string;
     };
-    const writeMember = async (row: MemberRow, ack: string) => {
-      await this.writeCoMember(s, { id: row.userId, instance: row.instance, remoteId: row.remoteId, name: row.name });
-      await this.write(s, { type: 'member', data: { ...toMember(s, row), role: row.role }, ack });
+    const writeMember = async ({ albumId, userId, role, instance, remoteId, name }: MemberRow, ack: string) => {
+      await this.writeCoMember(s, { id: userId, instance, remoteId, name });
+      await this.write(s, { type: 'member', data: { albumId, userId, role }, ack });
     };
 
     await this.backfill(

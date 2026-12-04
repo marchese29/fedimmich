@@ -5,7 +5,6 @@ import { AssetType, AssetVisibility } from 'src/enum.js';
 import { PeerSyncLine, SyncRequestSchema, parseAck, toAck } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
-import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -84,7 +83,6 @@ const setup = () => {
   const other = `c${n}.sync.example`;
 
   const newShadowUser = (instance = peer) => insertShadowUser(db, { instance, name: randomUUID() });
-  const remoteIdOf = async (userId: string) => (await new ShadowUserRepository(db).get(userId))!.remoteId;
 
   const newScopeAlbum = async (member?: string) => {
     const { user: owner } = await ctx.newUser();
@@ -115,7 +113,7 @@ const setup = () => {
       .map((text) => JSON.parse(text) as PeerSyncLine);
   };
 
-  return { ctx, db, sut, peer, other, newScopeAlbum, remoteIdOf, link, pull };
+  return { ctx, db, sut, peer, other, newScopeAlbum, link, pull };
 };
 
 describe(PeerSyncService.name, () => {
@@ -203,7 +201,7 @@ describe(PeerSyncService.name, () => {
 
   describe('backfill and updates', () => {
     it('sends an album joined after the cursors whole, up to each cursor', async () => {
-      const { ctx, db, peer, newScopeAlbum, remoteIdOf, link, pull } = setup();
+      const { ctx, db, newScopeAlbum, link, pull } = setup();
       const { user: owner } = await ctx.newUser();
       const { user: member } = await ctx.newUser();
       const { album } = await ctx.newAlbum({ ownerId: owner.id });
@@ -244,10 +242,8 @@ describe(PeerSyncService.name, () => {
         [owner.id, member.id, 'ack'].toSorted(),
       );
       expect(memberBackfill.at(-1)?.ack).toBe(toAck('memberBackfill', joinId, 'complete'));
-      const peerRemoteId = await remoteIdOf(first.peerUser);
-      const joined = ofType(lines, 'member').filter((line) => line.data.userId === peerRemoteId);
+      const joined = ofType(lines, 'member').filter((line) => line.data.userId === first.peerUser);
       expect(joined.map((line) => ackType(line))).toEqual(['member']);
-      expect(joined[0].data).toMatchObject({ albumId: album.id, instance: peer });
 
       const linkBackfill = backfill('linkBackfill');
       expect(linkBackfill.map((line) => (line.type === 'link' ? line.data.assetId : line.type))).toEqual([
@@ -317,7 +313,7 @@ describe(PeerSyncService.name, () => {
 
   describe('scope, deletes and reset', () => {
     it('sends a third instance’s user once, before their first line, and none for the caller’s users', async () => {
-      const { ctx, db, other, newScopeAlbum, remoteIdOf, link, pull } = setup();
+      const { ctx, db, other, newScopeAlbum, link, pull } = setup();
       const { album, owner, peerUser } = await newScopeAlbum();
       const { asset } = await ctx.newAsset({ ownerId: owner.id });
       await link(album.id, asset.id);
@@ -340,42 +336,32 @@ describe(PeerSyncService.name, () => {
       });
       expect(ofType(lines, 'user').filter((line) => line.data.id === remoteId)).toHaveLength(1);
       const assetAt = lines.findIndex((line) => line.type === 'asset' && line.data.id === foreign.id);
-      const memberAt = lines.findIndex((line) => line.type === 'member' && line.data.userId === remoteId);
+      const memberAt = lines.findIndex((line) => line.type === 'member' && line.data.userId === coMember);
       expect(userAt).toBeLessThan(assetAt);
       expect(assetAt).toBeLessThan(memberAt);
-      expect(lines[assetAt].data).toMatchObject({ ownerId: remoteId, ownerInstance: other });
-      expect(lines[memberAt].data).toMatchObject({ albumId: album.id, instance: other });
-      expect(JSON.stringify(lines)).not.toContain(coMember);
 
-      const peerRemoteId = await remoteIdOf(peerUser);
       for (const pulled of [first, lines]) {
-        expect(ofType(pulled, 'user').map((line) => line.data.id)).not.toContain(peerRemoteId);
+        expect(ofType(pulled, 'user').map((line) => line.data.id)).not.toContain(peerUser);
       }
     });
 
     it('sends removed members, removed links and left albums as deletes', async () => {
-      const { ctx, db, other, newScopeAlbum, link, pull } = setup();
+      const { ctx, db, newScopeAlbum, link, pull } = setup();
       const { album, owner, peerUser } = await newScopeAlbum();
       const { user: member } = await ctx.newUser();
       await ctx.newAlbumUser({ albumId: album.id, userId: member.id });
-      const remoteId = randomUUID();
-      const coMember = await insertShadowUser(db, { instance: other, remoteId, name: 'Carol' });
-      await ctx.newAlbumUser({ albumId: album.id, userId: coMember });
       const { asset } = await ctx.newAsset({ ownerId: owner.id });
       await link(album.id, asset.id);
       const { album: left } = await newScopeAlbum(peerUser);
       const cursors = cursorsOf(await pull());
 
       await db.deleteFrom('album_user').where('albumId', '=', album.id).where('userId', '=', member.id).execute();
-      await wait(2);
-      await db.deleteFrom('album_user').where('albumId', '=', album.id).where('userId', '=', coMember).execute();
       await db.deleteFrom('album_asset').where('albumId', '=', album.id).where('assetId', '=', asset.id).execute();
       await db.deleteFrom('album_user').where('albumId', '=', left.id).where('userId', '=', peerUser).execute();
       const lines = await pull(cursors.values());
 
       expect(ofType(lines, 'memberDelete').map((line) => line.data)).toEqual([
-        { albumId: album.id, userId: member.id, instance: 'a.example' },
-        { albumId: album.id, userId: remoteId, instance: other },
+        { albumId: album.id, userId: member.id },
       ]);
       expect(ofType(lines, 'linkDelete').map((line) => line.data)).toEqual([{ albumId: album.id, assetId: asset.id }]);
       expect(ofType(lines, 'albumDelete').map((line) => line.data)).toEqual([{ albumId: left.id }]);
