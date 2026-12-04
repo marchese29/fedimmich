@@ -55,7 +55,7 @@ export const parseAck = (text: string): PeerAck => {
 
 export type PeerCursors = Partial<Record<CursorType, PeerAck>>;
 
-const AckSchema = z.string().transform((text, ctx) => {
+export const AckSchema = z.string().transform((text, ctx) => {
   try {
     return parseAck(text);
   } catch (error) {
