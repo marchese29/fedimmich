@@ -109,9 +109,7 @@ export type AssetEditLine = { id: string; sequence: number; action: AssetEditAct
 
 export type AssetLine = {
   id: string;
-  /** The owner's ID on `ownerInstance`, their own instance. */
   ownerId: string;
-  ownerInstance: string;
   type: AssetType;
   originalPath: string;
   originalFileName: string;
@@ -153,9 +151,6 @@ export type AlbumLine = {
   order: AssetOrder;
 };
 
-/** `userId` is the member's ID on `instance`, their own instance. */
-export type MemberLine = { albumId: string; userId: string; instance: string };
-
 type Line<T extends string, D> = { type: T; data: D; ack?: string };
 
 export type PeerSyncLine =
@@ -164,8 +159,8 @@ export type PeerSyncLine =
   | Line<'asset', AssetLine>
   | Line<'album', AlbumLine>
   | Line<'albumDelete', { albumId: string }>
-  | Line<'member', MemberLine & { role: string }>
-  | Line<'memberDelete', MemberLine>
+  | Line<'member', { albumId: string; userId: string; role: string }>
+  | Line<'memberDelete', { albumId: string; userId: string }>
   | Line<'link', { albumId: string; assetId: string }>
   | Line<'linkDelete', { albumId: string; assetId: string }>
   | Line<'ack', Record<string, never>>
@@ -234,8 +229,6 @@ export const mapUser = (row: UserRow, thisInstance: string): UserLine => {
 export type AssetRow = {
   id: string;
   ownerId: string;
-  ownerInstance: string | null;
-  ownerRemoteId: string | null;
   type: AssetType;
   originalPath: string;
   originalFileName: string;
@@ -280,8 +273,7 @@ export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undef
 
   return {
     id: row.id,
-    ownerId: row.ownerRemoteId ?? row.ownerId,
-    ownerInstance: row.ownerInstance ?? thisInstance,
+    ownerId: row.ownerId,
     type: row.type,
     originalPath,
     originalFileName: row.originalFileName,
