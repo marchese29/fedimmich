@@ -5,7 +5,6 @@ import { json } from 'body-parser';
 import { Kysely, sql } from 'kysely';
 import { ClsService } from 'nestjs-cls';
 import { ZodValidationPipe } from 'nestjs-zod';
-import { randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 import { excludePaths } from 'src/constants.js';
 import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
@@ -18,7 +17,6 @@ import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
-import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
@@ -26,7 +24,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { AuthService } from 'src/services/auth.service.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser } from 'test/utils.js';
 
 const readLines = async (response: Response) => {
   const text = await response.text();
@@ -117,8 +115,7 @@ describe('federation loopback', () => {
       const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
       const { user: owner } = await ctx.newUser();
       const { album } = await ctx.newAlbum({ ownerId: owner.id });
-      const member = randomUUID();
-      await new ShadowUserRepository(db).upsert({ instance: name, userId: member, name: member });
+      const member = await insertShadowUser(db, { instance: name, name: 'Member' });
       await ctx.newAlbumUser({ albumId: album.id, userId: member });
       const { asset } = await ctx.newAsset({ ownerId: owner.id });
       await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });

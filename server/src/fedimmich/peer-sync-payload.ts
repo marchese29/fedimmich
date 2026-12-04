@@ -208,11 +208,13 @@ export type UserRow = {
   profileChangedAt: DateLike;
   deletedAt: DateLike | null;
   instance: string | null;
+  remoteId: string | null;
 };
 
+/** A shadow user is sent under its ID on its own instance. */
 export const mapUser = (row: UserRow, thisInstance: string): UserLine => {
   const line: UserLine = {
-    id: row.id,
+    id: row.remoteId ?? row.id,
     instance: row.instance ?? thisInstance,
     name: row.name,
     deletedAt: isoOrNull(row.deletedAt),

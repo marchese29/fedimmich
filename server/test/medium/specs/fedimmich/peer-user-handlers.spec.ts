@@ -12,7 +12,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser } from 'test/utils.js';
 
 const THIS = 'a.example';
 const PEER = 'b.example';
@@ -31,11 +31,19 @@ beforeEach(() => {
   vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${PEER},${TRUSTED}`);
 });
 
+/** The `user` row of the shadow user of `instance` with this remote ID. */
+const getShadow = (instance: string, remoteId: string) =>
+  db
+    .withTables<{ fedimmich_shadow_user: { userId: string; instance: string; remoteId: string } }>()
+    .selectFrom('user')
+    .innerJoin('fedimmich_shadow_user as shadow', 'shadow.userId', 'user.id')
+    .selectAll('user')
+    .where('shadow.instance', '=', instance)
+    .where('shadow.remoteId', '=', remoteId)
+    .executeTakeFirst();
+
 const setup = () => {
-  const shadowUsers = new ShadowUserRepository(db);
-  const logger = LoggingRepository.create();
-  const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
-  const sut = new PeerUserHandlers(shadowUsers, logger);
+  const sut = new PeerUserHandlers(new ShadowUserRepository(db));
 
   const user = (line: Partial<UserLine> = {}) =>
     db
@@ -46,7 +54,7 @@ const setup = () => {
   const userDelete = (userId: string) => db.transaction().execute((trx) => sut.userDelete.apply(trx, PEER, { userId }));
   const getUser = (id: string) => db.selectFrom('user').selectAll().where('id', '=', id).executeTakeFirst();
 
-  return { shadowUsers, warn, user, userDelete, getUser };
+  return { user, userDelete, getUser };
 };
 
 const AVATAR = { changedAt: '2026-01-02T03:04:05.000Z', extension: 'jpg' };
@@ -54,24 +62,22 @@ const AVATAR = { changedAt: '2026-01-02T03:04:05.000Z', extension: 'jpg' };
 describe(PeerUserHandlers.name, () => {
   describe('user', () => {
     it("ignores this instance's user", async () => {
-      const { user, getUser, warn } = setup();
+      const { user } = setup();
       const id = randomUUID();
 
       await user({ id, instance: THIS });
 
-      expect(await getUser(id)).toBeUndefined();
-      expect(warn).not.toHaveBeenCalled();
+      expect(await getShadow(THIS, id)).toBeUndefined();
     });
 
     it("writes the peer's user with avatar and deletedAt", async () => {
-      const { user, getUser, shadowUsers } = setup();
+      const { user } = setup();
       const id = randomUUID();
       const deletedAt = '2026-02-03T04:05:06.000Z';
 
       await user({ id, avatar: AVATAR, deletedAt });
 
-      expect(await shadowUsers.get(id)).toMatchObject({ instance: PEER });
-      expect(await getUser(id)).toMatchObject({
+      expect(await getShadow(PEER, id)).toMatchObject({
         name: 'Bob',
         profileImagePath: `fedimmich://${PEER}/user/${id}/${Date.parse(AVATAR.changedAt)}.jpg`,
         deletedAt: new Date(deletedAt),
@@ -79,13 +85,13 @@ describe(PeerUserHandlers.name, () => {
     });
 
     it("leaves a trusted instance's existing user to its own directory", async () => {
-      const { user, getUser, shadowUsers } = setup();
+      const { user } = setup();
       const id = randomUUID();
-      await shadowUsers.upsert({ instance: TRUSTED, userId: id, name: 'Carol' });
+      await insertShadowUser(db, { instance: TRUSTED, remoteId: id, name: 'Carol' });
 
       await user({ id, instance: TRUSTED, name: 'Changed' });
 
-      expect(await getUser(id)).toMatchObject({ name: 'Carol' });
+      expect(await getShadow(TRUSTED, id)).toMatchObject({ name: 'Carol' });
     });
 
     it.each([
@@ -93,60 +99,59 @@ describe(PeerUserHandlers.name, () => {
       ['an untrusted instance with no row yet', UNTRUSTED, false],
       ['an untrusted instance with a row', UNTRUSTED, true],
     ])("writes another instance's user without an avatar: %s", async (_, instance, existing) => {
-      const { user, getUser, shadowUsers } = setup();
+      const { user } = setup();
       const id = randomUUID();
       if (existing) {
-        await shadowUsers.upsert({ instance, userId: id, name: 'Old' });
+        await insertShadowUser(db, { instance, remoteId: id, name: 'Old' });
       }
 
       await user({ id, instance, name: 'Dave', avatar: AVATAR });
 
-      expect(await shadowUsers.get(id)).toMatchObject({ instance });
-      expect(await getUser(id)).toMatchObject({ name: 'Dave', profileImagePath: '' });
+      expect(await getShadow(instance, id)).toMatchObject({ name: 'Dave', profileImagePath: '' });
     });
 
-    it('refuses and logs an ID held by a local user or another instance', async () => {
-      const { user, getUser, shadowUsers, warn } = setup();
+    it("leaves a local user and another instance's user with the same ID alone", async () => {
+      const { user, getUser } = setup();
       const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
       const { user: local } = await ctx.newUser();
       const other = randomUUID();
-      await shadowUsers.upsert({ instance: UNTRUSTED, userId: other, name: 'Dave' });
+      await insertShadowUser(db, { instance: UNTRUSTED, remoteId: other, name: 'Dave' });
 
       await user({ id: local.id, name: 'Mallory' });
       await user({ id: other, name: 'Mallory' });
 
       expect(await getUser(local.id)).toMatchObject({ name: local.name });
-      expect(await getUser(other)).toMatchObject({ name: 'Dave' });
-      expect(await shadowUsers.get(local.id)).toBeUndefined();
-      expect(warn).toHaveBeenCalledTimes(2);
+      expect(await getShadow(UNTRUSTED, other)).toMatchObject({ name: 'Dave' });
+      expect(await getShadow(PEER, local.id)).toMatchObject({ name: 'Mallory' });
+      expect(await getShadow(PEER, other)).toMatchObject({ name: 'Mallory' });
     });
   });
 
   describe('userDelete', () => {
     it("deletes the peer's shadow user", async () => {
-      const { userDelete, getUser, shadowUsers } = setup();
+      const { userDelete } = setup();
       const id = randomUUID();
-      await shadowUsers.upsert({ instance: PEER, userId: id, name: 'Bob' });
+      await insertShadowUser(db, { instance: PEER, remoteId: id, name: 'Bob' });
 
       await userDelete(id);
 
-      expect(await getUser(id)).toBeUndefined();
+      expect(await getShadow(PEER, id)).toBeUndefined();
     });
 
     it("leaves another instance's user, a local user and an unknown ID", async () => {
-      const { userDelete, getUser, shadowUsers, warn } = setup();
+      const { userDelete, getUser } = setup();
       const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
       const { user: local } = await ctx.newUser();
       const other = randomUUID();
-      await shadowUsers.upsert({ instance: TRUSTED, userId: other, name: 'Carol' });
+      const otherId = await insertShadowUser(db, { instance: TRUSTED, remoteId: other, name: 'Carol' });
 
       await userDelete(local.id);
       await userDelete(other);
+      await userDelete(otherId);
       await userDelete(randomUUID());
 
       expect(await getUser(local.id)).toBeDefined();
-      expect(await getUser(other)).toBeDefined();
-      expect(warn).not.toHaveBeenCalled();
+      expect(await getUser(otherId)).toBeDefined();
     });
   });
 
@@ -182,15 +187,12 @@ describe(PeerUserHandlers.name, () => {
     await sender.destroy();
 
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', THIS);
-    const handlers = new PeerUserHandlers(new ShadowUserRepository(db), LoggingRepository.create());
+    const handlers = new PeerUserHandlers(new ShadowUserRepository(db));
     const applier = new PeerSyncApplier(db, new PeerCursorRepository(db), handlers);
     await expect(applier.apply(PEER, Readable.from(lines))).resolves.toBe(true);
 
-    const { shadowUsers, getUser } = setup();
-    expect(await shadowUsers.get(plain.id)).toMatchObject({ instance: PEER });
-    expect(await getUser(plain.id)).toMatchObject({ name: plain.name, profileImagePath: '' });
-    expect(await shadowUsers.get(pictured.id)).toMatchObject({ instance: PEER });
-    expect(await getUser(pictured.id)).toMatchObject({
+    expect(await getShadow(PEER, plain.id)).toMatchObject({ name: plain.name, profileImagePath: '' });
+    expect(await getShadow(PEER, pictured.id)).toMatchObject({
       name: pictured.name,
       profileImagePath: `fedimmich://${PEER}/user/${pictured.id}/${changedAt.getTime()}.png`,
       profileChangedAt: changedAt,

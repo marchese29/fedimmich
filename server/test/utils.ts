@@ -10,11 +10,12 @@ import multer, { memoryStorage } from 'multer';
 import { ClsService } from 'nestjs-cls';
 import { ZodSerializerInterceptor, ZodValidationPipe } from 'nestjs-zod';
 import { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { Duplex, Readable, Writable } from 'node:stream';
 import { PNG } from 'pngjs';
 import { Mock, Mocked, assert, vitest } from 'vitest';
 import { UploadFieldName } from 'src/dtos/asset-media.dto.js';
-import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { ShadowUserInput, ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AssetUploadInterceptor } from 'src/middleware/asset-upload.interceptor.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { FileUploadInterceptor } from 'src/middleware/file-upload.interceptor.js';
@@ -515,6 +516,13 @@ export const getKyselyDB = async (suffix?: string): Promise<Kysely<DB>> => {
 
   return new Kysely<DB>(getKyselyConfig({ connectionType: 'url', url: withDatabase(testUrl, dbName) }));
 };
+
+/** Creates a shadow user in a transaction of its own, with a random remote ID unless one is given. */
+export const insertShadowUser = (
+  db: Kysely<DB>,
+  input: Omit<ShadowUserInput, 'remoteId'> & { remoteId?: string },
+): Promise<string> =>
+  db.transaction().execute((trx) => new ShadowUserRepository(db).upsert(trx, { remoteId: randomUUID(), ...input }));
 
 export const newRandomImage = () => {
   const { value } = pngFactory.next();

@@ -76,6 +76,7 @@ const user = mapUser(
     profileChangedAt: new Date('2026-02-01T00:00:00.000Z'),
     deletedAt: null,
     instance: null,
+    remoteId: null,
   },
   HERE,
 );

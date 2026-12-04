@@ -8,7 +8,7 @@ import { DB } from 'src/schema/index.js';
 const TABLE = 'fedimmich_shadow_user';
 
 type Tables = {
-  [TABLE]: { userId: string; instance: string; handle: string };
+  [TABLE]: { userId: string; instance: string; remoteId: string; handle: string };
 };
 
 type FedimmichDB = Kysely<DB & Tables>;
@@ -20,19 +20,18 @@ const MAX_SLUG_LENGTH = 64;
 /** First key of a two-key advisory lock, so it cannot meet Immich's one-key `DatabaseLock` values. */
 export const SHADOW_USER_LOCK = 73_431_002;
 
-export type ShadowUser = { userId: string; instance: string; handle: string };
+/** `userId` is the local `user.id`; `remoteId` is the user's ID on `instance`. */
+export type ShadowUser = { userId: string; instance: string; remoteId: string; handle: string };
 
 export type ShadowUserInput = {
   instance: string;
-  userId: string;
+  remoteId: string;
   name: string;
   avatar?: { changedAt: Date; extension: string };
   deletedAt?: Date | null;
 };
 
 export class InvalidShadowUserError extends Error {}
-
-export class ShadowUserConflictError extends Error {}
 
 /** Lower case, each run of characters other than ASCII letters and digits as one hyphen, trimmed, cut to 64. */
 export const slugify = (name: string): string =>
@@ -51,9 +50,18 @@ export class ShadowUserRepository {
     this.db = db.withTables<Tables>();
   }
 
-  get(userId: string, trx?: Kysely<DB>): Promise<ShadowUser | undefined> {
-    const db = trx ? trx.withTables<Tables>() : this.db;
-    return db.selectFrom(TABLE).selectAll().where('userId', '=', userId).executeTakeFirst();
+  get(userId: string): Promise<ShadowUser | undefined> {
+    return this.db.selectFrom(TABLE).selectAll().where('userId', '=', userId).executeTakeFirst();
+  }
+
+  find(trx: Kysely<DB>, instance: string, remoteId: string): Promise<ShadowUser | undefined> {
+    return trx
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .selectAll()
+      .where('instance', '=', instance)
+      .where('remoteId', '=', remoteId)
+      .executeTakeFirst();
   }
 
   async isShadow(userId: string): Promise<boolean> {
@@ -82,66 +90,72 @@ export class ShadowUserRepository {
       .execute();
   }
 
-  /** Runs in `trx` when given, else in a transaction of its own. */
-  async upsert(input: ShadowUserInput, trx?: Kysely<DB>): Promise<void> {
+  /** Creates or updates the shadow user, and returns its local user ID. */
+  async upsert(trx: Kysely<DB>, input: ShadowUserInput): Promise<string> {
+    if (!trx.isTransaction) {
+      throw new Error('A shadow user is written inside a transaction');
+    }
     validate(input);
-    await (trx
-      ? this.write(trx.withTables<Tables>(), input)
-      : this.db.transaction().execute((t) => this.write(t, input)));
+    return this.write(trx.withTables<Tables>(), input);
   }
 
-  /** Deletes the user when it is a shadow user of `instance`. */
-  async delete(userId: string, instance: string, trx: Kysely<DB>): Promise<boolean> {
+  /** Deletes the shadow user of `instance` with this remote ID, if there is one. */
+  async delete(trx: Kysely<DB>, instance: string, remoteId: string): Promise<boolean> {
     const result = await trx
       .withTables<Tables>()
       .deleteFrom('user')
-      .where('id', '=', userId)
-      .where(({ exists, selectFrom }) =>
-        exists(selectFrom(TABLE).select('userId').where('userId', '=', userId).where('instance', '=', instance)),
+      .where(({ eb, selectFrom }) =>
+        eb(
+          'id',
+          '=',
+          selectFrom(TABLE).select('userId').where('instance', '=', instance).where('remoteId', '=', remoteId),
+        ),
       )
       .executeTakeFirst();
     return result.numDeletedRows > 0n;
   }
 
-  private async write(trx: FedimmichDB, input: ShadowUserInput) {
-    const { instance, userId, name } = input;
-    const handle = `${userId}@${peerHost(instance)}`;
+  private async write(trx: FedimmichDB, input: ShadowUserInput): Promise<string> {
+    const { instance, remoteId, name } = input;
+    const handle = `${remoteId}@${peerHost(instance)}`;
 
-    // A row that does not exist yet cannot be locked, so concurrent upserts of one ID queue here instead.
-    await sql`SELECT pg_advisory_xact_lock(${SHADOW_USER_LOCK}, hashtext(${userId}))`.execute(trx);
+    // A row that does not exist yet cannot be locked, so concurrent upserts of one user queue here instead.
+    await sql`SELECT pg_advisory_xact_lock(${SHADOW_USER_LOCK}, hashtext(${`${instance} ${remoteId}`}))`.execute(trx);
 
     const user = await trx
-      .selectFrom('user')
-      .select(['name', 'email', 'profileImagePath', 'profileChangedAt', 'deletedAt'])
-      .where('id', '=', userId)
+      .selectFrom(TABLE)
+      .innerJoin('user', 'user.id', `${TABLE}.userId`)
+      .select([
+        'user.id',
+        'user.name',
+        'user.email',
+        'user.profileImagePath',
+        'user.profileChangedAt',
+        'user.deletedAt',
+      ])
+      .where(`${TABLE}.instance`, '=', instance)
+      .where(`${TABLE}.remoteId`, '=', remoteId)
       .executeTakeFirst();
-    const shadow = await trx.selectFrom(TABLE).select('instance').where('userId', '=', userId).executeTakeFirst();
-
-    if (user && shadow?.instance !== instance) {
-      throw new ShadowUserConflictError(`User ${userId} already exists and is not a user of ${instance}`);
-    }
 
     const fields = {
       name,
-      email: await chooseEmail(trx, input, handle),
+      email: await chooseEmail(trx, input, handle, user?.id),
       deletedAt: input.deletedAt ?? null,
       ...toProfile(input, user?.profileImagePath),
     };
 
     if (user) {
-      if (!isChanged(user, fields)) {
-        return;
+      if (isChanged(user, fields)) {
+        await trx.updateTable('user').set(fields).where('id', '=', user.id).execute();
       }
-      await trx.updateTable('user').set(fields).where('id', '=', userId).execute();
-      return;
+      return user.id;
     }
 
     const group = await trx.insertInto('cluster_group').defaultValues().returning('id').executeTakeFirstOrThrow();
-    await trx
+    const { id } = await trx
       .insertInto('user')
       .values({
         ...fields,
-        id: userId,
         password: null,
         oauthId: null,
         pinCode: null,
@@ -150,8 +164,10 @@ export class ShadowUserRepository {
         shouldChangePassword: false,
         clusterGroupId: group.id,
       })
-      .execute();
-    await trx.insertInto(TABLE).values({ userId, instance, handle }).execute();
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await trx.insertInto(TABLE).values({ userId: id, instance, remoteId, handle }).execute();
+    return id;
   }
 }
 
@@ -163,16 +179,16 @@ const invalid = (what: string): never => {
   throw new InvalidShadowUserError(`Invalid shadow user: bad ${what}`);
 };
 
-const validate = ({ instance, userId }: ShadowUserInput) => {
+const validate = ({ instance, remoteId }: ShadowUserInput) => {
   if (!isValidPeer(instance)) {
     invalid('instance');
   }
-  if (!UUID_RE.test(userId)) {
-    invalid('user id');
+  if (!UUID_RE.test(remoteId)) {
+    invalid('remote id');
   }
 };
 
-const chooseEmail = async (trx: FedimmichDB, { instance, userId, name }: ShadowUserInput, handle: string) => {
+const chooseEmail = async (trx: FedimmichDB, { instance, name }: ShadowUserInput, handle: string, userId?: string) => {
   const slug = slugify(name);
   if (slug) {
     const email = `${slug}@${peerHost(instance)}.invalid`;
@@ -180,7 +196,7 @@ const chooseEmail = async (trx: FedimmichDB, { instance, userId, name }: ShadowU
       .selectFrom('user')
       .select('id')
       .where('email', '=', email)
-      .where('id', '!=', userId)
+      .$if(userId !== undefined, (qb) => qb.where('id', '!=', userId!))
       .executeTakeFirst();
     if (!holder) {
       return email;
@@ -190,7 +206,7 @@ const chooseEmail = async (trx: FedimmichDB, { instance, userId, name }: ShadowU
 };
 
 /** `profileChangedAt` is left out when nothing about the avatar changes. */
-const toProfile = ({ instance, userId, avatar }: ShadowUserInput, currentPath?: string): Profile => {
+const toProfile = ({ instance, remoteId, avatar }: ShadowUserInput, currentPath?: string): Profile => {
   if (!avatar) {
     return currentPath ? { profileImagePath: '', profileChangedAt: new Date() } : { profileImagePath: '' };
   }
@@ -198,7 +214,7 @@ const toProfile = ({ instance, userId, avatar }: ShadowUserInput, currentPath?: 
     profileImagePath: buildRemoteUri({
       kind: 'avatar',
       peer: instance,
-      userId,
+      userId: remoteId,
       file: `${avatar.changedAt.getTime()}.${avatar.extension}`,
     }),
     profileChangedAt: avatar.changedAt,

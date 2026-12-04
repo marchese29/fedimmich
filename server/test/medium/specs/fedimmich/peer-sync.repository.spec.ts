@@ -9,7 +9,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, wait } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, wait } from 'test/utils.js';
 
 const MAX_ID = 'ffffffff-ffff-7fff-bfff-ffffffffffff';
 
@@ -30,11 +30,7 @@ const setup = () => {
   const peer = `p${n}.example`;
   const other = `c${n}.example`;
 
-  const newShadowUser = async (instance = peer) => {
-    const userId = randomUUID();
-    await new ShadowUserRepository(db).upsert({ instance, userId, name: userId });
-    return userId;
-  };
+  const newShadowUser = (instance = peer) => insertShadowUser(db, { instance, name: randomUUID() });
 
   const nowId = async () => {
     await wait(2);
@@ -244,8 +240,9 @@ describe(PeerSyncRepository.name, () => {
       const rows = await collect(sut.user.getUpserts(peer, { nowId: now }));
       const byId = new Map(rows.map((row) => [row.id, row]));
 
-      expect(byId.get(owner.id)?.instance).toBeNull();
-      expect(byId.get(byMembership)?.instance).toBe(other);
+      expect(byId.get(owner.id)).toMatchObject({ instance: null, remoteId: null });
+      const shadow = await new ShadowUserRepository(defaultDatabase).get(byMembership);
+      expect(byId.get(byMembership)).toMatchObject({ instance: other, remoteId: shadow!.remoteId });
       expect(byId.get(byAsset)?.instance).toBe(other);
       expect(byId.has(unrelated)).toBe(false);
       expect(byId.has(peerUser)).toBe(false);
@@ -254,7 +251,7 @@ describe(PeerSyncRepository.name, () => {
 
   describe('assets', () => {
     it('returns files, EXIF, edits, the video half and the owner', async () => {
-      const { ctx, sut, peer, other, newShadowUser, nowId, newScopeAlbum } = setup();
+      const { ctx, sut, peer, other, nowId, newScopeAlbum } = setup();
       const { album, owner } = await newScopeAlbum();
       const { asset: video } = await ctx.newAsset({
         ownerId: owner.id,
@@ -270,7 +267,12 @@ describe(PeerSyncRepository.name, () => {
           { action: AssetEditAction.Crop, parameters: { x: 0, y: 0, width: 10, height: 10 } },
         ],
       });
-      const coMember = await newShadowUser(other);
+      const coMemberRemoteId = randomUUID();
+      const coMember = await insertShadowUser(defaultDatabase, {
+        instance: other,
+        remoteId: coMemberRemoteId,
+        name: 'Carol',
+      });
       const { asset: foreign } = await ctx.newAsset({ ownerId: coMember });
       await ctx.newAlbumAsset({ albumId: album.id, assetId: still.id });
       await ctx.newAlbumAsset({ albumId: album.id, assetId: foreign.id });
@@ -297,6 +299,7 @@ describe(PeerSyncRepository.name, () => {
         expect(foreignRow.exif).toBeNull();
         expect(foreignRow.livePhotoVideo).toBeNull();
         expect(foreignRow.ownerInstance).toBe(other);
+        expect(foreignRow.ownerRemoteId).toBe(coMemberRemoteId);
       }
 
       const line = mapAsset(
