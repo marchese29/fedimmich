@@ -104,7 +104,7 @@ describe('shadow user avatars', () => {
   });
 
   const create = (avatar?: { changedAt: Date; extension: string }) =>
-    shadowUsers.upsert({ instance: 'b.example', userId: ID, handle: 'bob@b.example', name: 'Bob', avatar });
+    shadowUsers.upsert({ instance: 'b.example', userId: ID, name: 'Bob', avatar });
 
   it("serves the fake peer's bytes with the avatar's type", async () => {
     await create({ changedAt: FIRST, extension: 'webp' });

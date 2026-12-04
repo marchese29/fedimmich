@@ -4,14 +4,15 @@ import {
   ShadowUserConflictError,
   ShadowUserRepository,
 } from 'src/fedimmich/shadow-user.repository.js';
+import { DB } from 'src/schema/index.js';
 import { getKyselyConfig } from 'src/utils/database.js';
 import { getKyselyDB } from 'test/utils.js';
 
 const ID = '0a1b2c3d-4e5f-6789-abcd-ef0123456789';
+const OTHER_ID = '0a1b2c3d-4e5f-6789-abcd-ef0123456780';
 const input = (overrides: Partial<Parameters<ShadowUserRepository['upsert']>[0]> = {}) => ({
   instance: 'b.example',
   userId: ID,
-  handle: 'bob@b.example',
   name: 'Bob',
   ...overrides,
 });
@@ -38,20 +39,20 @@ const count = async (db: Kysely<any>, table: string) => {
   return Number(rows[0].n);
 };
 
-const insertLocalUser = async (db: Kysely<any>, id: string) => {
+const insertLocalUser = async (db: Kysely<any>, id: string, email = 'local@example.com') => {
   const group = await db.insertInto('cluster_group').defaultValues().returning('id').executeTakeFirstOrThrow();
-  await db
-    .insertInto('user')
-    .values({ id, email: 'local@example.com', name: 'Local', clusterGroupId: group.id })
-    .execute();
+  await db.insertInto('user').values({ id, email, name: 'Local', clusterGroupId: group.id }).execute();
 };
+
+const getUser = (db: Kysely<any>, id: string) =>
+  db.selectFrom('user').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
 
 afterAll(async () => {
   await Promise.all(opened.map((db) => db.destroy()));
 });
 
 describe(ShadowUserRepository.name, () => {
-  let db: Kysely<any>;
+  let db: Kysely<DB>;
   let sut: ShadowUserRepository;
 
   beforeEach(async () => {
@@ -76,29 +77,97 @@ describe(ShadowUserRepository.name, () => {
         isAdmin: false,
         shouldChangePassword: false,
         profileImagePath: '',
+        deletedAt: null,
       });
-      expect(await sut.get(ID)).toEqual({ userId: ID, instance: 'b.example', handle: 'bob@b.example' });
+      expect(await sut.get(ID)).toEqual({ userId: ID, instance: 'b.example', handle: `${ID}@b.example` });
       expect(await count(db, 'cluster_group')).toBe(groups + 1);
     });
 
-    it('updates name, handle, email and avatar on a second call', async () => {
+    it('updates name, email and avatar on a second call', async () => {
       await sut.upsert(input());
       const users = await count(db, 'user');
       const groups = await count(db, 'cluster_group');
       const changedAt = new Date('2026-01-02T03:04:05.000Z');
 
-      await sut.upsert(input({ handle: 'robert@b.example', name: 'Robert', avatar: { changedAt, extension: 'webp' } }));
+      await sut.upsert(input({ name: 'Robert', avatar: { changedAt, extension: 'webp' } }));
 
-      const user = await db.selectFrom('user').selectAll().where('id', '=', ID).executeTakeFirstOrThrow();
-      expect(user).toMatchObject({
+      expect(await getUser(db, ID)).toMatchObject({
         email: 'robert@b.example.invalid',
         name: 'Robert',
         profileImagePath: `fedimmich://b.example/user/${ID}/${changedAt.getTime()}.webp`,
         profileChangedAt: changedAt,
       });
-      expect(await sut.get(ID)).toMatchObject({ handle: 'robert@b.example' });
       expect(await count(db, 'user')).toBe(users);
       expect(await count(db, 'cluster_group')).toBe(groups);
+    });
+
+    it('uses the handle as the email when the slug address is taken, deleted users included', async () => {
+      await sut.upsert(input({ userId: OTHER_ID, deletedAt: new Date() }));
+
+      await sut.upsert(input());
+
+      expect(await getUser(db, OTHER_ID)).toMatchObject({ email: 'bob@b.example.invalid' });
+      expect(await getUser(db, ID)).toMatchObject({ email: `${ID}@b.example.invalid` });
+    });
+
+    it('uses the handle as the email when the slug is empty', async () => {
+      await sut.upsert(input({ name: '李小龙' }));
+
+      expect(await getUser(db, ID)).toMatchObject({ email: `${ID}@b.example.invalid`, name: '李小龙' });
+    });
+
+    it('keeps its own slug address on a second call', async () => {
+      await sut.upsert(input());
+      await sut.upsert(input());
+
+      expect(await getUser(db, ID)).toMatchObject({ email: 'bob@b.example.invalid' });
+    });
+
+    it('does not rewrite an unchanged row', async () => {
+      const changedAt = new Date('2026-01-02T03:04:05.000Z');
+      for (const avatar of [undefined, { changedAt, extension: 'webp' }]) {
+        await sut.upsert(input({ avatar }));
+        const before = await getUser(db, ID);
+
+        await sut.upsert(input({ avatar }));
+
+        const after = await getUser(db, ID);
+        expect(after.updateId).toBe(before.updateId);
+        expect(after.profileChangedAt).toEqual(before.profileChangedAt);
+      }
+    });
+
+    it('moves profileChangedAt when an avatar is cleared', async () => {
+      const changedAt = new Date('2026-01-02T03:04:05.000Z');
+      await sut.upsert(input({ avatar: { changedAt, extension: 'webp' } }));
+
+      await sut.upsert(input());
+
+      const user = await getUser(db, ID);
+      expect(user.profileImagePath).toBe('');
+      expect(user.profileChangedAt.getTime()).toBeGreaterThan(changedAt.getTime());
+    });
+
+    it('sets and clears deletedAt', async () => {
+      const deletedAt = new Date('2026-01-02T03:04:05.000Z');
+
+      await sut.upsert(input({ deletedAt }));
+      expect(await getUser(db, ID)).toMatchObject({ deletedAt });
+
+      await sut.upsert(input({ deletedAt: null }));
+      expect(await getUser(db, ID)).toMatchObject({ deletedAt: null });
+    });
+
+    it("rolls back with the caller's transaction", async () => {
+      await expect(
+        db.transaction().execute(async (trx) => {
+          await sut.upsert(input(), trx);
+          expect(await sut.get(ID, trx)).toBeDefined();
+          throw new Error('rolled back');
+        }),
+      ).rejects.toThrow('rolled back');
+
+      expect(await sut.get(ID)).toBeUndefined();
     });
 
     it("refuses a local user's ID", async () => {
@@ -111,18 +180,12 @@ describe(ShadowUserRepository.name, () => {
     it("refuses another instance's user ID", async () => {
       await sut.upsert(input());
 
-      await expect(sut.upsert(input({ instance: 'c.example', handle: 'bob@c.example' }))).rejects.toBeInstanceOf(
-        ShadowUserConflictError,
-      );
+      await expect(sut.upsert(input({ instance: 'c.example' }))).rejects.toBeInstanceOf(ShadowUserConflictError);
       expect(await sut.get(ID)).toMatchObject({ instance: 'b.example' });
     });
 
     it.each([
-      ['a handle on another host', { handle: 'bob@c.example' }],
-      ['a handle with a port', { instance: 'b.example:2283', handle: 'bob@b.example:2283' }],
-      ['a handle with no local part', { handle: '@b.example' }],
-      ['a handle with two @', { handle: 'a@bob@b.example' }],
-      ['a bad instance', { instance: 'B.example', handle: 'bob@B.example' }],
+      ['a bad instance', { instance: 'B.example' }],
       ['a bad user ID', { userId: 'not-a-uuid' }],
       ['a bad avatar extension', { avatar: { changedAt: new Date(), extension: '../x' } }],
     ])('refuses %s', async (_, overrides) => {
@@ -130,22 +193,22 @@ describe(ShadowUserRepository.name, () => {
       expect(await count(db, 'fedimmich_shadow_user')).toBe(0);
     });
 
-    it('names the handle error', async () => {
-      await expect(sut.upsert(input({ handle: 'bob@c.example' }))).rejects.toBeInstanceOf(InvalidShadowUserError);
+    it('names the validation error', async () => {
+      await expect(sut.upsert(input({ userId: 'not-a-uuid' }))).rejects.toBeInstanceOf(InvalidShadowUserError);
     });
 
-    it('accepts an instance with a port and a handle without one', async () => {
+    it('builds a handle and email without the port', async () => {
       await sut.upsert(input({ instance: 'b.example:2283' }));
 
-      expect(await sut.get(ID)).toMatchObject({ instance: 'b.example:2283', handle: 'bob@b.example' });
+      expect(await sut.get(ID)).toMatchObject({ instance: 'b.example:2283', handle: `${ID}@b.example` });
+      expect(await getUser(db, ID)).toMatchObject({ email: 'bob@b.example.invalid' });
     });
 
     it('leaves no cluster group behind when the insert fails', async () => {
-      await insertLocalUser(db, '00000000-0000-4000-8000-000000000001');
-      await db.updateTable('user').set({ email: 'bob@b.example.invalid' }).execute();
+      await insertLocalUser(db, '00000000-0000-4000-8000-000000000001', `${ID}@b.example.invalid`);
       const groups = await count(db, 'cluster_group');
 
-      await expect(sut.upsert(input())).rejects.toThrow();
+      await expect(sut.upsert(input({ name: '' }))).rejects.toThrow();
 
       expect(await count(db, 'cluster_group')).toBe(groups);
     });
@@ -185,6 +248,35 @@ describe(ShadowUserRepository.name, () => {
       await insertLocalUser(db, ID);
 
       expect(await sut.isIndirect(ID, [])).toBe(false);
+    });
+  });
+
+  describe('delete', () => {
+    let remove: (userId: string, instance: string) => Promise<boolean>;
+
+    beforeEach(() => {
+      remove = (userId, instance) => db.transaction().execute((trx) => sut.delete(userId, instance, trx));
+    });
+
+    it('deletes a shadow user of the instance', async () => {
+      await sut.upsert(input());
+
+      await expect(remove(ID, 'b.example')).resolves.toBe(true);
+
+      expect(await count(db, 'fedimmich_shadow_user')).toBe(0);
+      expect(await db.selectFrom('user').where('id', '=', ID).executeTakeFirst()).toBeUndefined();
+    });
+
+    it("leaves another instance's shadow user and a local user", async () => {
+      const local = '00000000-0000-4000-8000-000000000003';
+      await insertLocalUser(db, local);
+      await sut.upsert(input());
+
+      await expect(remove(ID, 'c.example')).resolves.toBe(false);
+      await expect(remove(local, 'b.example')).resolves.toBe(false);
+
+      expect(await sut.get(ID)).toBeDefined();
+      expect(await getUser(db, local)).toBeDefined();
     });
   });
 

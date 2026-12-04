@@ -25,12 +25,7 @@ beforeAll(async () => {
 
 const newShadowUser = async () => {
   const userId = randomUUID();
-  await new ShadowUserRepository(database).upsert({
-    instance: 'b.example',
-    userId,
-    handle: `user-${userId}@b.example`,
-    name: userId,
-  });
+  await new ShadowUserRepository(database).upsert({ instance: 'b.example', userId, name: userId });
   return userId;
 };
 

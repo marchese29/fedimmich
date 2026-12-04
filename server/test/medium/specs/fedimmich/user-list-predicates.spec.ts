@@ -25,12 +25,7 @@ const setup = async () => {
   const { user: local } = await ctx.newUser();
 
   const shadowId = randomUUID();
-  await new ShadowUserRepository(defaultDatabase).upsert({
-    instance: 'b.example',
-    userId: shadowId,
-    handle: `bob-${shadowId}@b.example`,
-    name: 'Bob',
-  });
+  await new ShadowUserRepository(defaultDatabase).upsert({ instance: 'b.example', userId: shadowId, name: 'Bob' });
 
   return { users, before, local, shadowId };
 };

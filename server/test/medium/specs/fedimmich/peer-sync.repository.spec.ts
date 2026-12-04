@@ -32,7 +32,7 @@ const setup = () => {
 
   const newShadowUser = async (instance = peer) => {
     const userId = randomUUID();
-    await new ShadowUserRepository(db).upsert({ instance, userId, handle: `u-${userId}@${instance}`, name: userId });
+    await new ShadowUserRepository(db).upsert({ instance, userId, name: userId });
     return userId;
   };
 

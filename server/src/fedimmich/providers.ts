@@ -16,6 +16,7 @@ import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
+import { PeerUserHandlers } from 'src/fedimmich/peer-user-handlers.js';
 import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-content-cache-index.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
@@ -68,6 +69,7 @@ export const fedimmichProviders: Provider[] = [
   PeerCursorRepository,
   PeerSyncRepository,
   PeerSyncService,
+  PeerUserHandlers,
   FederationGuard,
   ShadowUserRepository,
   ShareCandidatesService,

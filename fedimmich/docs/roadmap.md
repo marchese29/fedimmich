@@ -202,19 +202,27 @@ Bob on B, and Bob browses it in the unmodified mobile app.
 
 Notes for when these epics are broken down:
 
-- **Epic 4 clears avatars when an instance leaves the trusted list.**
+- **Epic 4 task 13 handles an instance that leaves the trusted list.**
   Its shadow users that stay, because they are in a shared album, still
   hold an avatar URI. The origin refuses new fetches, but a cached copy
   would keep being served. Empty their `profileImagePath` and evict the
-  cached file.
+  cached file. Also:
+  - Its cursors must be cleared. Otherwise, if it is listed again within
+    30 days, the `user` cursor has already passed those users and their
+    avatars stay blank.
+  - "Holds cursors and is not on the list" marks a departed instance,
+    with no new table. An instance unlisted right after a `reset` holds
+    none and is missed.
+  - The sweep must not run during a pull: an indirect user whose member
+    line is in a later batch would be deleted as unused.
 
 ### Epic 4 tasks
 
-About 15 days. All new files,
+About 16 days. All new files,
 apart from a job name and a schedule for task 8, and task 11, which
 changes Immich code (paths relative to `server/src/`). Order: 1 first.
 Then 2 and 3 (the instance that sends) and 4 to 7 (the instance that
-pulls), in either order. Then 8 to 12.
+pulls), in either order. Then 8 to 13.
 
 | # | Task | Contents | Size |
 |---|---|---|---|
@@ -222,7 +230,7 @@ pulls), in either order. Then 8 to 12.
 | 2 | Queries on the sending side | The caller's scope: albums with a local owner and a member who is a shadow user of the calling instance. Queries for the user directory, albums, members, co-member users, assets with live-photo video halves, links, and deletes from Immich's audit tables. Changes since a cursor, and everything in one album up to a cursor; assets also by new link. The albums the caller's users joined, in join order. Medium tests, including that an album with no member from the caller is never sent. | 2 days |
 | 3 | Sync route | `POST /api/federation/v1/sync`: takes a cursor per line type, answers in JSON lines. An album the caller's users joined since its cursor is sent whole, and a pull that stopped inside one resumes there. A cursor older than the audit tables reach back gets a reset line. Tested with an instance calling itself. | 1½ days |
 | 4 | Applying a stream | A table holding one cursor per instance and line type, through the fork migrator, and its repository. Schemas that validate each inbound line. Applying one batch: its lines in order, then its cursors, in one transaction. A line that fails is skipped and logged, and its cursor still moves. A handler per line type behind one interface, with none written yet. Medium tests against a recording handler. | 1½ days |
-| 5 | Applying users | The new email rule in `ShadowUserRepository.upsert`, with the handle built there. `user` and `userDelete` lines: directory entries become shadow users of the calling instance, and of no other. Co-member entries from an album's home instance may create indirect shadow users. A user ID that is already taken is refused and logged. A user removed from the directory is deleted. Clearing avatars when an instance leaves the list (note above). Medium tests. | 1 day |
+| 5 | Applying users | The new email rule in `ShadowUserRepository.upsert`, with the handle built there. `user` and `userDelete` lines: directory entries become shadow users of the calling instance, and of no other. Co-member entries from an album's home instance may create indirect shadow users. A user ID that is already taken is refused and logged. A user removed from the directory is deleted. Medium tests. | 1 day |
 | 6 | Applying albums and assets | `fedimmich_remote_album` (album ID, home instance) and its repository. `album`, `member`, `asset` and `link` lines, in that order: albums, members, assets with their file rows, EXIF and edit records, and links. No deletes. Medium tests per row of the design's authority table. | 2½ days |
 | 7 | Applying removals | `albumDelete`, `memberDelete` and `linkDelete` lines. A shadow asset is deleted when its last link goes. The album is deleted when its owner or its last local member is removed, and when its owner's user is deleted. Medium tests. | 1 day |
 | 8 | Pull job | A streaming call in the peer client. A job that pulls one instance: read the cursors and apply the stream batch by batch through task 4. One pull per instance at a time. A slow schedule over the trusted-instance list. An admin trigger, for tests. | 1½ days |
@@ -230,6 +238,7 @@ pulls), in either order. Then 8 to 12.
 | 10 | Notifications | Raise `AlbumInvite` when the stream adds a local user to a shadow album, and `AlbumUpdate` for its local members when it adds assets. Not for the assets that arrive with a new album. | ½ day |
 | 11 | Shared-link refusal | `create` in `services/shared-link.service.ts` refuses an album that has a `fedimmich_remote_album` row. | ½ day |
 | 12 | Three-instance spec | Dan shares an album with Bob and Carol. B and C list the album, its members and its assets. B holds Carol as an indirect shadow user. A rename, an added asset and a removed member arrive. | 1 day |
+| 13 | Departed instances | At startup, for each instance that left the trusted list (note above): delete its shadow users that are in no album and own no asset, empty the avatar of the rest and evict the cached files, and clear its cursors. Medium tests. | 1 day |
 
 Notes:
 
@@ -405,6 +414,7 @@ path of every file read.
 | 18 | Epic 4 task 7: applying removals. | None | A removed link, member and album are gone, with the shadow assets no other album holds | 1 day |
 | 19 | Epic 4 tasks 8, 9 and 12: pull job, pokes, three-instance spec. | A job name and a schedule, if the plan picks an Immich job | Dan shares an album on A, and B and C list it, in a spec | 3½ days |
 | 20 | Epic 4 tasks 10 and 11: notifications, shared-link refusal. | One small edit | A test per change | 1 day |
+| 21 | Epic 4 task 13: departed instances. | None | Medium tests show a departed instance's unused shadow users deleted, the rest without avatars, and its cursors cleared | 1 day |
 
 The design's authority rule, under Applying a pulled stream, is the
 thing to review most closely. It decides which rows another instance

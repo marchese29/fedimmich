@@ -136,7 +136,8 @@ receives mail. It is the person's name as a slug, at their instance's
 host, under the reserved `.invalid` top-level domain (RFC 2606): Bob
 Smith on `b.example` is `bob-smith@b.example.invalid`. The slug is the
 name in lower case, with each run of characters other than ASCII letters
-and digits turned into one hyphen. When that address is taken, or the
+and digits turned into one hyphen, hyphens trimmed from both ends, and
+cut to 64 characters. When that address is taken, or the
 slug is empty, the email is the handle under `.invalid` instead, which
 is always free. Never the person's real address, because the local
 instance would otherwise:
@@ -160,7 +161,9 @@ instance's host. The receiving instance builds the handle from the user
 ID and the instance, so the peer sync stream does not send one. The user
 ID is the person's ID on their own instance, the name is as the
 directory gives it, and the other `user` columns take their defaults. A
-changed name updates the name, email and avatar in one upsert.
+changed name updates the name, email and avatar in one upsert. A user the
+directory sends as soft-deleted has its `deletedAt` mirrored on the
+shadow user.
 
 **Login is blocked** at every entry point (verified):
 
