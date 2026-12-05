@@ -47,7 +47,7 @@ const ALBUM = '00000000-0000-4000-8000-ffffffffffff';
 
 const link = (n: number, acked = true) => ({
   type: 'link',
-  data: { albumId: ALBUM, assetId: assetId(n) },
+  data: { albumId: ALBUM, assetId: assetId(n), assetInstance: 'a.example' },
   ...(acked && { ack: toAck('link', idAt(n)) }),
 });
 

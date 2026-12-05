@@ -17,3 +17,29 @@ row keyed by home and the album's ID there.
   ownership transfer.
 - **`updatedAt` alone does not rewrite an album**, since a home bumps it
   whenever a member is added.
+
+## Part 2: applying assets and links (2026-12-04)
+
+Done; cycle complete. `PeerAssetHandlers` applies `asset` and `link`
+lines. A medium test streams a peer's shared album with a photo and a
+live photo, applies it here, and Immich's album and timeline services
+return it. Applying it again moves no `updateId`.
+
+- **Asset, link and thumbnail IDs name their instance**, as members
+  do: `ownerInstance` on `asset`, `assetInstance` on `link`,
+  `thumbnailAssetInstance` on `album`. A remote asset is keyed by its
+  owner's instance and its ID there (`fedimmich_remote_asset`).
+- **Edits are replaced whole, under local IDs**, when any differs.
+  Immich's edit triggers keep `isEdited`, so the line's value is not
+  written.
+- **Repeated files or edit sequences fail the line's schema**, since
+  Postgres would refuse them and fail the batch.
+- **Thumbnail gap**: Immich clears a thumbnail that is not in the album
+  whenever the album is read, so a read between an `album` line and
+  its `link` lines drops a mirrored thumbnail until the next change.
+- **Immich's timeline only shows assets with an EXIF row.** A home that
+  sends `exif: null` for an asset leaves it out of this instance's
+  timeline.
+- **For cycle 18**: delete lines still carry bare IDs, and need the
+  instance field too. An audit row can name a shadow user or remote
+  asset that is already gone.

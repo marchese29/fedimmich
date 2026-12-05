@@ -1,0 +1,386 @@
+import { Kysely } from 'kysely';
+import { randomUUID } from 'node:crypto';
+import { AssetEditAction } from 'src/dtos/editing.dto.js';
+import { AssetFileType, AssetOrder, AssetStatus, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
+import { AssetLine, LinkLine } from 'src/fedimmich/peer-sync-payload.js';
+import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
+import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { DB } from 'src/schema/index.js';
+import { BaseService } from 'src/services/base.service.js';
+import { newMediumService } from 'test/medium.factory.js';
+import { getKyselyDB, insertShadowUser } from 'test/utils.js';
+
+const THIS = 'a.example';
+const PEER = 'b.example';
+const OTHER = 'c.example';
+const THIRD = 'd.example';
+
+let db: Kysely<DB>;
+
+beforeAll(async () => {
+  db = await getKyselyDB();
+});
+
+beforeEach(() => {
+  vi.unstubAllEnvs();
+  vi.stubEnv('FEDIMMICH_INSTANCE_NAME', THIS);
+  vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${PEER},${OTHER},${THIRD}`);
+});
+
+const checksum = () => Buffer.from(randomUUID()).subarray(0, 20).toString('base64');
+
+/** A line for an asset of `ownerInstance`, with paths at that instance. */
+const assetLine = (ownerInstance: string, ownerId: string, overrides: Partial<AssetLine> = {}): AssetLine => {
+  const id = overrides.id ?? randomUUID();
+  const at = (file: string) => `fedimmich://${ownerInstance}/${id}/${file}`;
+  return {
+    id,
+    ownerId,
+    ownerInstance,
+    type: AssetType.Image,
+    originalPath: at('original.jpg'),
+    originalFileName: 'beach.jpg',
+    checksum: checksum(),
+    checksumAlgorithm: ChecksumAlgorithm.sha1File,
+    thumbhash: Buffer.from('thumbhash').toString('base64'),
+    fileCreatedAt: '2026-01-01T00:00:00.000Z',
+    fileModifiedAt: '2026-01-02T00:00:00.000Z',
+    localDateTime: '2026-01-01T00:00:00.000Z',
+    createdAt: '2026-01-03T00:00:00.000Z',
+    duration: null,
+    width: 10,
+    height: 20,
+    visibility: AssetVisibility.Timeline,
+    deletedAt: null,
+    livePhotoVideoId: null,
+    isEdited: true,
+    files: [
+      {
+        type: AssetFileType.Preview,
+        isEdited: false,
+        isProgressive: false,
+        isTransparent: false,
+        path: at('preview.jpg'),
+      },
+    ],
+    exif: {
+      description: 'Beach',
+      exifImageWidth: 10,
+      exifImageHeight: 20,
+      fileSizeInByte: 1234,
+      orientation: '1',
+      dateTimeOriginal: '2026-01-01T00:00:00.000Z',
+      modifyDate: null,
+      timeZone: 'UTC',
+      latitude: 1.5,
+      longitude: 2.5,
+      projectionType: null,
+      city: 'Paris',
+      state: null,
+      country: 'France',
+      make: 'Canon',
+      model: null,
+      lensModel: null,
+      fNumber: 2.8,
+      focalLength: 50,
+      iso: 100,
+      exposureTime: '1/100',
+      profileDescription: null,
+      rating: 5,
+      fps: null,
+    },
+    edits: [{ id: randomUUID(), sequence: 0, action: AssetEditAction.Rotate, parameters: { angle: 90 } }],
+    ...overrides,
+  };
+};
+
+const setup = () => {
+  const remoteAlbums = new RemoteAlbumRepository();
+  const remoteAssets = new RemoteAssetRepository();
+  const sut = new PeerAssetHandlers(
+    remoteAlbums,
+    remoteAssets,
+    new ShadowUserRepository(db),
+    LoggingRepository.create(),
+  );
+  const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
+
+  const asset = (line: AssetLine, peer = PEER) => db.transaction().execute((trx) => sut.asset.apply(trx, peer, line));
+  const link = (line: LinkLine, peer = PEER) => db.transaction().execute((trx) => sut.link.apply(trx, peer, line));
+  const find = (line: AssetLine) => remoteAssets.find(db, line.ownerInstance, line.id);
+  const getAsset = async (line: AssetLine) =>
+    db
+      .selectFrom('asset')
+      .selectAll()
+      .where('id', '=', (await find(line))!)
+      .executeTakeFirstOrThrow();
+
+  /** A shadow user of `instance`, with its local and remote IDs. */
+  const newOwner = async (instance: string) => {
+    const remoteId = randomUUID();
+    const userId = await insertShadowUser(db, { instance, remoteId, name: 'Carol' });
+    return { userId, remoteId };
+  };
+
+  /** A held album whose home is `home`, and its ID there. */
+  const newAlbum = async (home = PEER) => {
+    const remoteId = randomUUID();
+    const albumId = await db.transaction().execute((trx) =>
+      remoteAlbums.upsert(trx, home, {
+        remoteId,
+        albumName: 'Trip',
+        description: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        albumThumbnailAssetId: null,
+        isActivityEnabled: true,
+        order: AssetOrder.Desc,
+      }),
+    );
+    return { albumId, remoteId };
+  };
+
+  /** An asset of a shadow user of `instance`, applied from that instance. */
+  const newAsset = async (instance: string, overrides: Partial<AssetLine> = {}) => {
+    const owner = await newOwner(instance);
+    const line = assetLine(instance, owner.remoteId, overrides);
+    await asset(line, instance);
+    return { line, owner, assetId: (await find(line))! };
+  };
+
+  const getLinks = (albumId: string) =>
+    db.selectFrom('album_asset').select('assetId').where('albumId', '=', albumId).execute();
+
+  return { ctx, sut, asset, link, find, getAsset, newOwner, newAlbum, newAsset, getLinks };
+};
+
+describe(PeerAssetHandlers.name, () => {
+  describe('asset', () => {
+    it("creates an asset of the peer's user, with its EXIF, files and edits", async () => {
+      const { asset, getAsset, newOwner } = setup();
+      const owner = await newOwner(PEER);
+      const line = assetLine(PEER, owner.remoteId, { deletedAt: '2026-02-01T00:00:00.000Z' });
+
+      await asset(line);
+
+      const row = await getAsset(line);
+      expect(row).toMatchObject({
+        ownerId: owner.userId,
+        originalPath: line.originalPath,
+        checksum: Buffer.from(line.checksum, 'base64'),
+        thumbhash: Buffer.from(line.thumbhash!, 'base64'),
+        deletedAt: new Date(line.deletedAt!),
+        status: AssetStatus.Trashed,
+        isEdited: true,
+      });
+      expect(
+        await db.selectFrom('asset_exif').select(['city', 'dateTimeOriginal']).where('assetId', '=', row.id).execute(),
+      ).toEqual([{ city: 'Paris', dateTimeOriginal: new Date('2026-01-01T00:00:00.000Z') }]);
+      expect(await db.selectFrom('asset_file').select('path').where('assetId', '=', row.id).execute()).toEqual([
+        { path: line.files[0].path },
+      ]);
+      const edits = await db
+        .selectFrom('asset_edit')
+        .select(['id', 'parameters'])
+        .where('assetId', '=', row.id)
+        .execute();
+      expect(edits).toEqual([{ id: expect.any(String), parameters: { angle: 90 } }]);
+      expect(edits[0].id).not.toBe(line.edits[0].id);
+    });
+
+    it("never writes a local user's asset", async () => {
+      const { ctx, asset } = setup();
+      const { user } = await ctx.newUser();
+      const { asset: local } = await ctx.newAsset({ ownerId: user.id });
+
+      await asset(assetLine(THIS, user.id, { id: local.id, originalFileName: 'changed.jpg' }));
+
+      expect(
+        await db.selectFrom('asset').select('originalFileName').where('id', '=', local.id).executeTakeFirst(),
+      ).toEqual({
+        originalFileName: local.originalFileName,
+      });
+    });
+
+    it('skips an asset whose owner is not held', async () => {
+      const { asset, find } = setup();
+      const line = assetLine(PEER, randomUUID());
+
+      await asset(line);
+
+      await expect(find(line)).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ['an original', (line: AssetLine) => ({ originalPath: `fedimmich://${OTHER}/${line.id}/original.jpg` })],
+      [
+        'a file',
+        (line: AssetLine) => ({ files: [{ ...line.files[0], path: `fedimmich://${OTHER}/${line.id}/preview.jpg` }] }),
+      ],
+      ['an original of another asset', () => ({ originalPath: `fedimmich://${PEER}/${randomUUID()}/original.jpg` })],
+    ])('skips an asset with %s at another place', async (_, change) => {
+      const { asset, find, newOwner } = setup();
+      const owner = await newOwner(PEER);
+      const line = assetLine(PEER, owner.remoteId);
+
+      await asset({ ...line, ...change(line) });
+
+      await expect(find(line)).resolves.toBeUndefined();
+    });
+
+    it("applies a change from the owner's instance, while another home's album holds it", async () => {
+      const { asset, getAsset, newAsset, newAlbum } = setup();
+      const { line, assetId } = await newAsset(OTHER);
+      const { albumId } = await newAlbum(PEER);
+      await db.transaction().execute((trx) => new RemoteAssetRepository().link(trx, albumId, assetId));
+
+      await asset({ ...line, originalFileName: 'renamed.jpg' }, OTHER);
+
+      expect(await getAsset(line)).toMatchObject({ originalFileName: 'renamed.jpg' });
+    });
+
+    it('applies a change from the home of an album holding it', async () => {
+      const { asset, getAsset, newAsset, newAlbum } = setup();
+      const { line, assetId } = await newAsset(OTHER);
+      const { albumId } = await newAlbum(PEER);
+      await db.transaction().execute((trx) => new RemoteAssetRepository().link(trx, albumId, assetId));
+
+      await asset({ ...line, originalFileName: 'renamed.jpg' }, PEER);
+
+      expect(await getAsset(line)).toMatchObject({ originalFileName: 'renamed.jpg' });
+    });
+
+    it('skips a change from an instance that neither owns it nor holds it in an album', async () => {
+      const { asset, getAsset, newAsset, newAlbum } = setup();
+      const { line, assetId } = await newAsset(OTHER);
+      const { albumId } = await newAlbum(THIRD);
+      await db.transaction().execute((trx) => new RemoteAssetRepository().link(trx, albumId, assetId));
+
+      await asset({ ...line, originalFileName: 'renamed.jpg' }, PEER);
+
+      expect(await getAsset(line)).toMatchObject({ originalFileName: 'beach.jpg' });
+    });
+
+    it('applies a change from any peer when no album holds it', async () => {
+      const { asset, getAsset, newAsset } = setup();
+      const { line } = await newAsset(OTHER);
+
+      await asset({ ...line, originalFileName: 'renamed.jpg' }, PEER);
+
+      expect(await getAsset(line)).toMatchObject({ originalFileName: 'renamed.jpg' });
+    });
+
+    it('skips a second asset of the owner with the same checksum', async () => {
+      const { asset, find, newAsset } = setup();
+      const { line: first } = await newAsset(PEER);
+      const second = assetLine(PEER, first.ownerId, { checksum: first.checksum });
+
+      await asset(second);
+
+      await expect(find(second)).resolves.toBeUndefined();
+    });
+
+    it('links a still to its video half, or to none when the video is not held', async () => {
+      const { asset, getAsset, newAsset } = setup();
+      const { line: video, assetId: videoId } = await newAsset(PEER, {
+        type: AssetType.Video,
+        visibility: AssetVisibility.Hidden,
+      });
+      const still = assetLine(PEER, video.ownerId, { livePhotoVideoId: video.id });
+      const orphan = assetLine(PEER, video.ownerId, { livePhotoVideoId: randomUUID() });
+
+      await asset(still);
+      await asset(orphan);
+
+      expect(await getAsset(still)).toMatchObject({ livePhotoVideoId: videoId });
+      expect(await getAsset(orphan)).toMatchObject({ livePhotoVideoId: null });
+    });
+
+    it("applies a change to a video half from the home of its still's album", async () => {
+      const { asset, find, getAsset, newAsset, newAlbum } = setup();
+      const { line: video, assetId: videoId } = await newAsset(OTHER, {
+        type: AssetType.Video,
+        visibility: AssetVisibility.Hidden,
+      });
+      const still = assetLine(OTHER, video.ownerId, { livePhotoVideoId: video.id });
+      await asset(still, OTHER);
+      const stillId = (await find(still))!;
+      const { albumId } = await newAlbum(PEER);
+      await db.transaction().execute((trx) => new RemoteAssetRepository().link(trx, albumId, stillId));
+
+      await asset({ ...video, duration: 3 }, PEER);
+      await asset({ ...video, duration: 4 }, THIRD);
+
+      expect(await getAsset(video)).toMatchObject({ id: videoId, duration: 3 });
+    });
+
+    it('keeps every updateId when the line is unchanged', async () => {
+      const { asset, newAsset } = setup();
+      const { line, assetId } = await newAsset(PEER);
+      const updateIds = async () => [
+        await db.selectFrom('asset').select('updateId').where('id', '=', assetId).execute(),
+        await db.selectFrom('asset_exif').select('updateId').where('assetId', '=', assetId).execute(),
+        await db.selectFrom('asset_file').select('updateId').where('assetId', '=', assetId).execute(),
+        await db.selectFrom('asset_edit').select('updateId').where('assetId', '=', assetId).execute(),
+      ];
+      const before = await updateIds();
+
+      await asset(line);
+
+      expect(await updateIds()).toEqual(before);
+    });
+  });
+
+  describe('link', () => {
+    it('links a remote asset and a local asset', async () => {
+      const { ctx, link, newAlbum, newAsset, getLinks } = setup();
+      const { albumId, remoteId } = await newAlbum();
+      const { line, assetId } = await newAsset(OTHER);
+      const { user } = await ctx.newUser();
+      const { asset: local } = await ctx.newAsset({ ownerId: user.id });
+
+      await link({ albumId: remoteId, assetId: line.id, assetInstance: OTHER });
+      await link({ albumId: remoteId, assetId: local.id, assetInstance: THIS });
+      await link({ albumId: remoteId, assetId: local.id, assetInstance: THIS });
+
+      const links = await getLinks(albumId);
+      expect(links.map(({ assetId }) => assetId).toSorted()).toEqual([assetId, local.id].toSorted());
+    });
+
+    it.each([
+      ['a remote asset not held', OTHER],
+      ['a local asset not held', THIS],
+    ])('skips %s', async (_, instance) => {
+      const { link, newAlbum, getLinks } = setup();
+      const { albumId, remoteId } = await newAlbum();
+
+      await link({ albumId: remoteId, assetId: randomUUID(), assetInstance: instance });
+
+      expect(await getLinks(albumId)).toEqual([]);
+    });
+
+    it('skips a remote asset named as a local one', async () => {
+      const { link, newAlbum, newAsset, getLinks } = setup();
+      const { albumId, remoteId } = await newAlbum();
+      const { assetId } = await newAsset(OTHER);
+
+      await link({ albumId: remoteId, assetId, assetInstance: THIS });
+
+      expect(await getLinks(albumId)).toEqual([]);
+    });
+
+    it('skips an album not held, and an album of another home', async () => {
+      const { link, newAlbum, newAsset, getLinks } = setup();
+      const { line } = await newAsset(OTHER);
+      const { albumId, remoteId } = await newAlbum(THIRD);
+
+      await link({ albumId: randomUUID(), assetId: line.id, assetInstance: OTHER });
+      await link({ albumId: remoteId, assetId: line.id, assetInstance: OTHER }, PEER);
+
+      expect(await getLinks(albumId)).toEqual([]);
+    });
+  });
+});

@@ -107,9 +107,11 @@ export type AssetFileLine = {
 
 export type AssetEditLine = { id: string; sequence: number; action: AssetEditAction; parameters: unknown };
 
+/** `id`, `ownerId` and `livePhotoVideoId` are IDs on `ownerInstance`. */
 export type AssetLine = {
   id: string;
   ownerId: string;
+  ownerInstance: string;
   type: AssetType;
   originalPath: string;
   originalFileName: string;
@@ -140,6 +142,7 @@ export type UserLine = {
   avatar?: { changedAt: string; extension: string };
 };
 
+/** `thumbnailAssetId` is the asset's ID on `thumbnailAssetInstance`; both are null together. */
 export type AlbumLine = {
   id: string;
   name: string;
@@ -147,12 +150,16 @@ export type AlbumLine = {
   createdAt: string;
   updatedAt: string;
   thumbnailAssetId: string | null;
+  thumbnailAssetInstance: string | null;
   isActivityEnabled: boolean;
   order: AssetOrder;
 };
 
 /** `userId` is the user's ID on `instance`. */
 export type MemberLine = { albumId: string; userId: string; instance: string; role: AlbumUserRole };
+
+/** `assetId` is the asset's ID on `assetInstance`. */
+export type LinkLine = { albumId: string; assetId: string; assetInstance: string };
 
 type Line<T extends string, D> = { type: T; data: D; ack?: string };
 
@@ -164,7 +171,7 @@ export type PeerSyncLine =
   | Line<'albumDelete', { albumId: string }>
   | Line<'member', MemberLine>
   | Line<'memberDelete', { albumId: string; userId: string }>
-  | Line<'link', { albumId: string; assetId: string }>
+  | Line<'link', LinkLine>
   | Line<'linkDelete', { albumId: string; assetId: string }>
   | Line<'ack', Record<string, never>>
   | Line<'reset', Record<string, never>>
@@ -252,8 +259,14 @@ export type AssetRow = {
   files: AssetFileLine[];
   exif: (Omit<ExifLine, DateExifKey> & { [K in DateExifKey]: DateLike | null }) | null;
   edits: AssetEditLine[];
+  /** Set for an asset whose owner is a user of another instance. */
+  remoteId: string | null;
+  ownerRemoteId: string | null;
+  ownerInstance: string | null;
+  livePhotoVideoRemoteId: string | null;
 };
 
+/** A remote asset is sent under its IDs on its owner's instance, and its paths as they are. */
 export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undefined => {
   const originalPath = toRemotePath(thisInstance, row.id, row.originalPath, originalFileName(row.originalPath));
   if (originalPath === undefined) {
@@ -275,8 +288,9 @@ export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undef
   }
 
   return {
-    id: row.id,
-    ownerId: row.ownerId,
+    id: row.remoteId ?? row.id,
+    ownerId: row.ownerRemoteId ?? row.ownerId,
+    ownerInstance: row.ownerInstance ?? thisInstance,
     type: row.type,
     originalPath,
     originalFileName: row.originalFileName,
@@ -292,7 +306,7 @@ export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undef
     height: row.height,
     visibility: row.visibility === AssetVisibility.Hidden ? AssetVisibility.Hidden : AssetVisibility.Timeline,
     deletedAt: isoOrNull(row.deletedAt),
-    livePhotoVideoId: row.livePhotoVideoId,
+    livePhotoVideoId: row.livePhotoVideoRemoteId ?? row.livePhotoVideoId,
     isEdited: row.isEdited,
     files,
     exif: row.exif && {
@@ -313,15 +327,22 @@ export type AlbumRow = {
   albumThumbnailAssetId: string | null;
   isActivityEnabled: boolean;
   order: AssetOrder;
+  /** Set when the thumbnail is a remote asset. */
+  thumbnailRemoteId: string | null;
+  thumbnailInstance: string | null;
 };
 
-export const mapAlbum = (row: AlbumRow): AlbumLine => ({
-  id: row.id,
-  name: row.albumName,
-  description: row.description,
-  createdAt: iso(row.createdAt),
-  updatedAt: iso(row.updatedAt),
-  thumbnailAssetId: row.albumThumbnailAssetId,
-  isActivityEnabled: row.isActivityEnabled,
-  order: row.order,
-});
+export const mapAlbum = (row: AlbumRow, thisInstance: string): AlbumLine => {
+  const thumbnail = row.albumThumbnailAssetId;
+  return {
+    id: row.id,
+    name: row.albumName,
+    description: row.description,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+    thumbnailAssetId: thumbnail && (row.thumbnailRemoteId ?? thumbnail),
+    thumbnailAssetInstance: thumbnail && (row.thumbnailInstance ?? thisInstance),
+    isActivityEnabled: row.isActivityEnabled,
+    order: row.order,
+  };
+};

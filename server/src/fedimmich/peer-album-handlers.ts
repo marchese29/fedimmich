@@ -2,9 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { AlbumUserRole } from 'src/enum.js';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { findHeldAsset } from 'src/fedimmich/peer-asset-handlers.js';
 import { LineHandler } from 'src/fedimmich/peer-sync-applier.js';
 import { AlbumLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
+import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -14,6 +16,7 @@ import { DB } from 'src/schema/index.js';
 export class PeerAlbumHandlers {
   constructor(
     private remoteAlbums: RemoteAlbumRepository,
+    private remoteAssets: RemoteAssetRepository,
     private shadowUsers: ShadowUserRepository,
     private logger: LoggingRepository,
   ) {
@@ -23,13 +26,17 @@ export class PeerAlbumHandlers {
   // Found by the peer as home, so a peer cannot name another home's album.
   album: LineHandler<AlbumLine> = {
     apply: async (trx, peer, line) => {
+      const { thumbnailAssetId: thumbnail, thumbnailAssetInstance: instance } = line;
+      const albumThumbnailAssetId =
+        thumbnail && instance ? await findHeldAsset(this.remoteAssets, trx, instance, thumbnail) : undefined;
+
       await this.remoteAlbums.upsert(trx, peer, {
         remoteId: line.id,
         albumName: line.name,
         description: line.description,
         createdAt: new Date(line.createdAt),
         updatedAt: new Date(line.updatedAt),
-        albumThumbnailAssetId: null,
+        albumThumbnailAssetId: albumThumbnailAssetId ?? null,
         isActivityEnabled: line.isActivityEnabled,
         order: line.order,
       });

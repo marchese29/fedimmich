@@ -112,6 +112,7 @@ class PeerAlbumSync extends PeerSyncBase {
 
   getUpserts(peer: string, range: PeerSyncRange) {
     return this.inRange(this.db.selectFrom('album'), sql.ref('album.updateId'), range)
+      .leftJoin('fedimmich_remote_asset', 'fedimmich_remote_asset.assetId', 'album.albumThumbnailAssetId')
       .select([
         'album.id',
         'album.albumName',
@@ -122,6 +123,8 @@ class PeerAlbumSync extends PeerSyncBase {
         'album.isActivityEnabled',
         'album.order',
         'album.updateId',
+        'fedimmich_remote_asset.remoteId as thumbnailRemoteId',
+        'fedimmich_remote_asset.instance as thumbnailInstance',
       ])
       .where('album.id', 'in', this.scope(peer, range.nowId))
       .stream();
@@ -184,6 +187,13 @@ class PeerLinkSync extends PeerSyncBase {
   private links() {
     return this.db
       .selectFrom('album_asset')
-      .select(['album_asset.albumId', 'album_asset.assetId', 'album_asset.updateId']);
+      .leftJoin('fedimmich_remote_asset', 'fedimmich_remote_asset.assetId', 'album_asset.assetId')
+      .select([
+        'album_asset.albumId',
+        'album_asset.assetId',
+        'album_asset.updateId',
+        'fedimmich_remote_asset.remoteId',
+        'fedimmich_remote_asset.instance',
+      ]);
   }
 }

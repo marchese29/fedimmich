@@ -64,6 +64,10 @@ const row: AssetRow = {
     { id: OTHER, sequence: 0, action: AssetEditAction.Crop, parameters: { x: 0, y: 0, width: 5, height: 5 } },
     { id: ID, sequence: 1, action: AssetEditAction.Rotate, parameters: { angle: 90 } },
   ],
+  remoteId: null,
+  ownerRemoteId: null,
+  ownerInstance: null,
+  livePhotoVideoRemoteId: null,
 };
 
 const asset = mapAsset(row, HERE)!;
@@ -81,18 +85,25 @@ const user = mapUser(
   HERE,
 );
 
-const album = mapAlbum({
-  id: ID,
-  albumName: 'Trip',
-  description: null,
-  createdAt: new Date('2026-01-01T00:00:00.000Z'),
-  updatedAt: new Date('2026-01-02T00:00:00.000Z'),
-  albumThumbnailAssetId: null,
-  isActivityEnabled: true,
-  order: AssetOrder.Desc,
-});
+const album = mapAlbum(
+  {
+    id: ID,
+    albumName: 'Trip',
+    description: null,
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+    albumThumbnailAssetId: OTHER,
+    isActivityEnabled: true,
+    order: AssetOrder.Desc,
+    thumbnailRemoteId: null,
+    thumbnailInstance: null,
+  },
+  HERE,
+);
 
 const member = { albumId: ID, userId: OTHER, instance: HERE, role: 'editor' };
+
+const link = { albumId: ID, assetId: OTHER, assetInstance: HERE };
 
 describe('line data schemas', () => {
   it('accepts mapped lines', () => {
@@ -100,11 +111,21 @@ describe('line data schemas', () => {
     expect(LINE_DATA_SCHEMAS.user.parse(user)).toEqual(user);
     expect(LINE_DATA_SCHEMAS.album.parse(album)).toEqual(album);
     expect(LINE_DATA_SCHEMAS.member.parse(member)).toEqual(member);
+    expect(LINE_DATA_SCHEMAS.link.parse(link)).toEqual(link);
     expect(LINE_DATA_SCHEMAS.complete.parse({})).toEqual({});
+  });
+
+  it('accepts an album with no thumbnail', () => {
+    const value = { ...album, thumbnailAssetId: null, thumbnailAssetInstance: null };
+    expect(LINE_DATA_SCHEMAS.album.parse(value)).toEqual(value);
   });
 
   it.each([
     ['an id that is not a UUID', { id: 'nope' }],
+    ['no owner instance', { ownerInstance: undefined }],
+    ['an invalid owner instance', { ownerInstance: 'not a host' }],
+    ['a repeated file', { files: [asset.files[0], { ...asset.files[0], isProgressive: true }] }],
+    ['a repeated edit sequence', { edits: [asset.edits[0], { ...asset.edits[1], sequence: 0 }] }],
     ['a local original path', { originalPath: '/data/upload/photo.jpg' }],
     ['an avatar URI as the original path', { originalPath: `fedimmich://${HERE}/user/${ID}/1.png` }],
     ['a bad file path', { files: [{ ...asset.files[0], path: 'fedimmich://a.example/x/y.jpg' }] }],
@@ -134,6 +155,21 @@ describe('line data schemas', () => {
     ['an invalid instance', { instance: 'not a host' }],
   ])('refuses a member with %s', (_, overrides) => {
     expect(LINE_DATA_SCHEMAS.member.safeParse({ ...member, ...overrides }).success).toBe(false);
+  });
+
+  it.each([
+    ['a thumbnail with no instance', { thumbnailAssetInstance: null }],
+    ['an instance with no thumbnail', { thumbnailAssetId: null }],
+    ['an invalid thumbnail instance', { thumbnailAssetInstance: 'not a host' }],
+  ])('refuses an album with %s', (_, overrides) => {
+    expect(LINE_DATA_SCHEMAS.album.safeParse({ ...album, ...overrides }).success).toBe(false);
+  });
+
+  it.each([
+    ['no asset instance', { assetInstance: undefined }],
+    ['an invalid asset instance', { assetInstance: 'not a host' }],
+  ])('refuses a link with %s', (_, overrides) => {
+    expect(LINE_DATA_SCHEMAS.link.safeParse({ ...link, ...overrides }).success).toBe(false);
   });
 
   it('refuses data on a control line', () => {
