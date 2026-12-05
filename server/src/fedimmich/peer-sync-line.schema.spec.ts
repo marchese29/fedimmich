@@ -92,12 +92,14 @@ const album = mapAlbum({
   order: AssetOrder.Desc,
 });
 
+const member = { albumId: ID, userId: OTHER, instance: HERE, role: 'editor' };
+
 describe('line data schemas', () => {
   it('accepts mapped lines', () => {
     expect(LINE_DATA_SCHEMAS.asset.parse(asset)).toEqual(asset);
     expect(LINE_DATA_SCHEMAS.user.parse(user)).toEqual(user);
     expect(LINE_DATA_SCHEMAS.album.parse(album)).toEqual(album);
-    expect(LINE_DATA_SCHEMAS.member.parse({ albumId: ID, userId: OTHER, role: 'editor' })).toBeTruthy();
+    expect(LINE_DATA_SCHEMAS.member.parse(member)).toEqual(member);
     expect(LINE_DATA_SCHEMAS.complete.parse({})).toEqual({});
   });
 
@@ -126,8 +128,12 @@ describe('line data schemas', () => {
     expect(LINE_DATA_SCHEMAS.user.safeParse({ ...user, instance: 'not a host' }).success).toBe(false);
   });
 
-  it('refuses an unknown member role', () => {
-    expect(LINE_DATA_SCHEMAS.member.safeParse({ albumId: ID, userId: OTHER, role: 'admin' }).success).toBe(false);
+  it.each([
+    ['an unknown role', { role: 'admin' }],
+    ['no instance', { instance: undefined }],
+    ['an invalid instance', { instance: 'not a host' }],
+  ])('refuses a member with %s', (_, overrides) => {
+    expect(LINE_DATA_SCHEMAS.member.safeParse({ ...member, ...overrides }).success).toBe(false);
   });
 
   it('refuses data on a control line', () => {

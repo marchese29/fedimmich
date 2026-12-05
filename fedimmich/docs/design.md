@@ -438,7 +438,10 @@ The peer stream carries: albums, membership, co-member users with their
 instances, assets (including live-photo video halves), file rows,
 edit records, video stream analysis, EXIF, album-to-asset links, and
 deletes. A row that came from another instance is sent with its remote
-ID and that instance, never its local ID.
+ID and that instance, never its local ID. Each user or asset ID on a
+line has a sibling field naming its instance, and a local row is named
+by this instance and its own ID. An album ID needs none: only the
+album's home sends it.
 
 ### Applying a pulled stream
 
