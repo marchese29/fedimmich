@@ -127,6 +127,7 @@ const AssetSchema = z.object({
 const AlbumSchema = z
   .object({
     id: uuid,
+    ownerId: uuid,
     name: text,
     description: text.nullable(),
     createdAt: date,

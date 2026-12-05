@@ -23,15 +23,31 @@ export class PeerAlbumHandlers {
     this.logger.setContext(PeerAlbumHandlers.name);
   }
 
-  // Found by the peer as home, so a peer cannot name another home's album.
   album: LineHandler<AlbumLine> = {
     apply: async (trx, peer, line) => {
+      const skip = (reason: string) => this.logger.debug(`Skipping ${peer} album ${line.id}: ${reason}`);
+
+      // The owner is the home's user, so a peer cannot give an album to another instance's user.
+      const owner = await this.shadowUsers.find(trx, peer, line.ownerId);
+      if (!owner) {
+        return skip('owner not held');
+      }
+
+      // Found by the peer as home, so a peer cannot name another home's album.
+      const albumId = await this.remoteAlbums.find(trx, peer, line.id);
+
+      // Immich has no ownership transfer, so ownership is never moved.
+      if (albumId && (await this.remoteAlbums.getOwner(trx, albumId)) !== owner.userId) {
+        return skip('album has another owner');
+      }
+
       const { thumbnailAssetId: thumbnail, thumbnailAssetInstance: instance } = line;
       const albumThumbnailAssetId =
         thumbnail && instance ? await findHeldAsset(this.remoteAssets, trx, instance, thumbnail) : undefined;
 
       await this.remoteAlbums.upsert(trx, peer, {
         remoteId: line.id,
+        ownerId: owner.userId,
         albumName: line.name,
         description: line.description,
         createdAt: new Date(line.createdAt),
@@ -60,16 +76,12 @@ export class PeerAlbumHandlers {
         return skip('user not held');
       }
 
-      // Immich has no ownership transfer, so a second owner, or a demoted one, is a wrong claim.
+      // The owner is set by the `album` line, and Immich has no ownership transfer.
       const owner = await this.remoteAlbums.getOwner(trx, albumId);
       if (line.role === AlbumUserRole.Owner) {
-        if (line.instance !== peer) {
-          return skip("owner is not the home's user");
-        }
-        if (owner !== undefined && owner !== userId) {
-          return skip('album has another owner');
-        }
-      } else if (owner === userId) {
+        return owner === userId ? undefined : skip('album has another owner');
+      }
+      if (owner === userId) {
         return skip('owner cannot be demoted');
       }
 
