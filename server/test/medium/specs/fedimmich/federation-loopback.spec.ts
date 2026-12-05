@@ -128,6 +128,12 @@ describe('federation loopback', () => {
       expect(first).toContainEqual(
         expect.objectContaining({ type: 'album', data: expect.objectContaining({ id: album.id }) }),
       );
+      expect(first).toContainEqual(
+        expect.objectContaining({
+          type: 'member',
+          data: expect.objectContaining({ albumId: album.id, instance: name }),
+        }),
+      );
 
       const latest = new Map(first.filter((line) => line.ack).map((line) => [line.ack!.split('|', 1)[0], line.ack!]));
       const second = await sync(latest.values().toArray());

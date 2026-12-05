@@ -1,7 +1,7 @@
 import z from 'zod';
 import { AssetEditAction, MirrorAxis } from 'src/dtos/editing.dto.js';
 import { AlbumUserRole, AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
-import { AckSchema, AssetLine, ExifLine, PeerSyncLine, UserLine } from 'src/fedimmich/peer-sync-payload.js';
+import { AckSchema, AssetLine, ExifLine, MemberLine, PeerSyncLine, UserLine } from 'src/fedimmich/peer-sync-payload.js';
 import { isValidPeer, parseRemoteUri } from 'src/fedimmich/uri.js';
 
 // Postgres refuses an index entry over about 2700 bytes.
@@ -132,7 +132,7 @@ export const LINE_DATA_SCHEMAS: { [T in LineType]: z.ZodType<LineData[T]> } = {
   asset: AssetSchema,
   album: AlbumSchema,
   albumDelete: z.object({ albumId: uuid }),
-  member: albumMember.extend({ role: z.enum(AlbumUserRole) }),
+  member: albumMember.extend({ instance: peer, role: z.enum(AlbumUserRole) }) satisfies z.ZodType<MemberLine>,
   memberDelete: albumMember,
   link: albumAsset,
   linkDelete: albumAsset,

@@ -11,6 +11,7 @@ import { FederationGuard } from 'src/fedimmich/federation.guard.js';
 import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
+import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
@@ -18,6 +19,7 @@ import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { PeerUserHandlers } from 'src/fedimmich/peer-user-handlers.js';
 import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-content-cache-index.js';
+import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
@@ -70,7 +72,9 @@ export const fedimmichProviders: Provider[] = [
   PeerSyncRepository,
   PeerSyncService,
   PeerUserHandlers,
+  PeerAlbumHandlers,
   FederationGuard,
+  RemoteAlbumRepository,
   ShadowUserRepository,
   ShareCandidatesService,
   CacheDirectoryCheck,

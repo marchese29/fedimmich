@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Writable } from 'node:stream';
+import { AlbumUserRole } from 'src/enum.js';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
 import { PeerSyncBackfill } from 'src/fedimmich/peer-sync-base.js';
 import {
@@ -156,14 +157,15 @@ export class PeerSyncService {
     type MemberRow = {
       albumId: string;
       userId: string;
-      role: string;
+      role: AlbumUserRole;
       instance: string | null;
       remoteId: string | null;
       name: string;
     };
     const writeMember = async ({ albumId, userId, role, instance, remoteId, name }: MemberRow, ack: string) => {
       await this.writeCoMember(s, { id: userId, instance, remoteId, name });
-      await this.write(s, { type: 'member', data: { albumId, userId, role }, ack });
+      const data = { albumId, userId: remoteId ?? userId, instance: instance ?? s.thisInstance, role };
+      await this.write(s, { type: 'member', data, ack });
     };
 
     await this.backfill(
