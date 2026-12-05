@@ -269,6 +269,7 @@ describe(RemoteAssetRepository.name, () => {
       const remote = await db.transaction().execute((trx) =>
         new RemoteAlbumRepository().upsert(trx, 'b.example', {
           remoteId: randomUUID(),
+          ownerId: user.id,
           albumName: 'Trip',
           description: null,
           createdAt: new Date(),

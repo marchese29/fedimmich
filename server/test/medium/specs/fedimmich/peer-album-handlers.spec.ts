@@ -29,20 +29,7 @@ beforeEach(() => {
   vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${PEER},${OTHER}`);
 });
 
-const albumLine = (overrides: Partial<AlbumLine> = {}): AlbumLine => ({
-  id: randomUUID(),
-  name: 'Trip',
-  description: null,
-  createdAt: '2026-01-01T00:00:00.000Z',
-  updatedAt: '2026-01-02T00:00:00.000Z',
-  thumbnailAssetId: null,
-  thumbnailAssetInstance: null,
-  isActivityEnabled: true,
-  order: AssetOrder.Desc,
-  ...overrides,
-});
-
-const setup = () => {
+const setup = async () => {
   const remoteAlbums = new RemoteAlbumRepository();
   const sut = new PeerAlbumHandlers(
     remoteAlbums,
@@ -51,6 +38,24 @@ const setup = () => {
     LoggingRepository.create(),
   );
   const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
+
+  // The owner of the peer's albums, as a shadow user of the peer.
+  const ownerRemoteId = randomUUID();
+  const owner = await insertShadowUser(db, { instance: PEER, remoteId: ownerRemoteId, name: 'Bob' });
+
+  const albumLine = (overrides: Partial<AlbumLine> = {}): AlbumLine => ({
+    id: randomUUID(),
+    ownerId: ownerRemoteId,
+    name: 'Trip',
+    description: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-02T00:00:00.000Z',
+    thumbnailAssetId: null,
+    thumbnailAssetInstance: null,
+    isActivityEnabled: true,
+    order: AssetOrder.Desc,
+    ...overrides,
+  });
 
   const album = (line: AlbumLine, peer = PEER) => db.transaction().execute((trx) => sut.album.apply(trx, peer, line));
   const member = (line: MemberLine) => db.transaction().execute((trx) => sut.member.apply(trx, PEER, line));
@@ -69,23 +74,20 @@ const setup = () => {
       .orderBy('createId')
       .execute();
 
-  /** A held album of the peer, owned by a shadow user of the peer. */
+  /** A held album of the peer, owned by the peer's owner. */
   const newAlbum = async () => {
     const line = albumLine();
     await album(line);
-    const ownerRemoteId = randomUUID();
-    const owner = await insertShadowUser(db, { instance: PEER, remoteId: ownerRemoteId, name: 'Bob' });
-    await member({ albumId: line.id, userId: ownerRemoteId, instance: PEER, role: AlbumUserRole.Owner });
-    return { albumId: line.id, owner, ownerRemoteId };
+    return { albumId: line.id };
   };
 
-  return { ctx, album, member, find, getAlbum, getMembers, newAlbum };
+  return { ctx, owner, ownerRemoteId, albumLine, album, member, find, getAlbum, getMembers, newAlbum };
 };
 
 describe(PeerAlbumHandlers.name, () => {
   describe('album', () => {
-    it('creates a new album', async () => {
-      const { album, getAlbum } = setup();
+    it('creates a new album with its owner', async () => {
+      const { owner, albumLine, album, getAlbum, getMembers } = await setup();
       const line = albumLine({ description: 'Summer' });
 
       await album(line);
@@ -97,10 +99,11 @@ describe(PeerAlbumHandlers.name, () => {
         updatedAt: new Date(line.updatedAt),
         albumThumbnailAssetId: null,
       });
+      expect(await getMembers(line.id)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
     });
 
     it('updates a changed album', async () => {
-      const { album, getAlbum } = setup();
+      const { albumLine, album, getAlbum } = await setup();
       const line = albumLine();
       await album(line);
 
@@ -110,7 +113,7 @@ describe(PeerAlbumHandlers.name, () => {
     });
 
     it('keeps the updateId of an unchanged album', async () => {
-      const { album, getAlbum } = setup();
+      const { albumLine, album, getAlbum } = await setup();
       const line = albumLine();
       await album(line);
       const { updateId } = await getAlbum(line.id);
@@ -121,7 +124,8 @@ describe(PeerAlbumHandlers.name, () => {
     });
 
     it('gives the same remote ID from two homes two albums', async () => {
-      const { album, getAlbum } = setup();
+      const { ownerRemoteId, albumLine, album, getAlbum } = await setup();
+      await insertShadowUser(db, { instance: OTHER, remoteId: ownerRemoteId, name: 'Bob' });
       const line = albumLine();
 
       await album(line);
@@ -131,8 +135,40 @@ describe(PeerAlbumHandlers.name, () => {
       expect(await getAlbum(line.id, OTHER)).toMatchObject({ albumName: 'Other' });
     });
 
+    it.each([
+      ['an unknown user', () => Promise.resolve(randomUUID())],
+      [
+        "another instance's user",
+        async () => {
+          const remoteId = randomUUID();
+          await insertShadowUser(db, { instance: OTHER, remoteId, name: 'Carol' });
+          return remoteId;
+        },
+      ],
+    ])('skips an album whose owner is %s', async (_, newOwnerId) => {
+      const { albumLine, album, find } = await setup();
+      const line = albumLine({ ownerId: await newOwnerId() });
+
+      await album(line);
+
+      await expect(find(line.id)).resolves.toBeUndefined();
+    });
+
+    it('skips a line naming another owner for a held album', async () => {
+      const { owner, albumLine, album, getAlbum, getMembers } = await setup();
+      const line = albumLine();
+      await album(line);
+      const remoteId = randomUUID();
+      await insertShadowUser(db, { instance: PEER, remoteId, name: 'Mallory' });
+
+      await album({ ...line, ownerId: remoteId, name: 'Holiday' });
+
+      expect(await getAlbum(line.id)).toMatchObject({ albumName: 'Trip' });
+      expect(await getMembers(line.id)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
+    });
+
     it('sets a local thumbnail', async () => {
-      const { ctx, album, getAlbum } = setup();
+      const { ctx, albumLine, album, getAlbum } = await setup();
       const { user } = await ctx.newUser();
       const { asset } = await ctx.newAsset({ ownerId: user.id });
       const line = albumLine({ thumbnailAssetId: asset.id, thumbnailAssetInstance: THIS });
@@ -143,7 +179,7 @@ describe(PeerAlbumHandlers.name, () => {
     });
 
     it('sets a remote thumbnail', async () => {
-      const { ctx, album, getAlbum } = setup();
+      const { ctx, albumLine, album, getAlbum } = await setup();
       const ownerId = await insertShadowUser(db, { instance: OTHER, name: 'Carol' });
       const { asset } = await ctx.newAsset({
         ownerId,
@@ -161,7 +197,7 @@ describe(PeerAlbumHandlers.name, () => {
       ['an unknown remote asset', OTHER, () => randomUUID()],
       ['an unknown local asset', THIS, () => randomUUID()],
     ])('leaves the thumbnail null for %s', async (_, instance, newAssetId) => {
-      const { album, getAlbum } = setup();
+      const { albumLine, album, getAlbum } = await setup();
       const line = albumLine({ thumbnailAssetId: newAssetId(), thumbnailAssetInstance: instance });
 
       await album(line);
@@ -170,7 +206,7 @@ describe(PeerAlbumHandlers.name, () => {
     });
 
     it('leaves the thumbnail null for a remote asset named as a local one', async () => {
-      const { ctx, album, getAlbum } = setup();
+      const { ctx, albumLine, album, getAlbum } = await setup();
       const ownerId = await insertShadowUser(db, { instance: OTHER, name: 'Carol' });
       const { asset } = await ctx.newAsset({
         ownerId,
@@ -185,16 +221,18 @@ describe(PeerAlbumHandlers.name, () => {
   });
 
   describe('member', () => {
-    it("adds the peer's owner", async () => {
-      const { getMembers, newAlbum } = setup();
+    it('writes nothing for an owner line naming the current owner', async () => {
+      const { ownerRemoteId, member, getMembers, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
+      const before = await getMembers(albumId);
 
-      const { albumId, owner } = await newAlbum();
+      await member({ albumId, userId: ownerRemoteId, instance: PEER, role: AlbumUserRole.Owner });
 
-      expect(await getMembers(albumId)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
+      expect(await getMembers(albumId)).toEqual(before);
     });
 
     it('adds a local user', async () => {
-      const { ctx, member, getMembers, newAlbum } = setup();
+      const { ctx, member, getMembers, newAlbum } = await setup();
       const { albumId } = await newAlbum();
       const { user } = await ctx.newUser();
 
@@ -209,7 +247,7 @@ describe(PeerAlbumHandlers.name, () => {
       ['a shadow user of the peer', PEER],
       ['an indirect shadow user', UNTRUSTED],
     ])('adds %s', async (_, instance) => {
-      const { member, getMembers, newAlbum } = setup();
+      const { member, getMembers, newAlbum } = await setup();
       const { albumId } = await newAlbum();
       const remoteId = randomUUID();
       const userId = await insertShadowUser(db, { instance, remoteId, name: 'Carol' });
@@ -220,7 +258,7 @@ describe(PeerAlbumHandlers.name, () => {
     });
 
     it('skips a member of an album not held', async () => {
-      const { ctx, member } = setup();
+      const { ctx, member } = await setup();
       const { user } = await ctx.newUser();
       const albumId = randomUUID();
 
@@ -238,40 +276,31 @@ describe(PeerAlbumHandlers.name, () => {
         () => insertShadowUser(db, { instance: PEER, remoteId: randomUUID(), name: 'Eve' }),
       ],
     ])('skips %s', async (_, instance, newUserId) => {
-      const { member, getMembers, newAlbum } = setup();
-      const { albumId, owner } = await newAlbum();
+      const { owner, member, getMembers, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
 
       await member({ albumId, userId: await newUserId(), instance, role: AlbumUserRole.Editor });
 
       expect(await getMembers(albumId)).toMatchObject([{ userId: owner }]);
     });
 
-    it('skips an owner from another instance', async () => {
-      const { album, member, getMembers } = setup();
-      const line = albumLine();
-      await album(line);
+    it.each([
+      ['the peer', PEER],
+      ['another instance', OTHER],
+    ])('skips a second owner from %s, and a demoted owner', async (_, instance) => {
+      const { owner, ownerRemoteId, member, getMembers, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
       const remoteId = randomUUID();
-      await insertShadowUser(db, { instance: OTHER, remoteId, name: 'Carol' });
+      await insertShadowUser(db, { instance, remoteId, name: 'Mallory' });
 
-      await member({ albumId: line.id, userId: remoteId, instance: OTHER, role: AlbumUserRole.Owner });
-
-      expect(await getMembers(line.id)).toEqual([]);
-    });
-
-    it('skips a second owner, and a demoted owner', async () => {
-      const { member, getMembers, newAlbum } = setup();
-      const { albumId, owner, ownerRemoteId } = await newAlbum();
-      const remoteId = randomUUID();
-      await insertShadowUser(db, { instance: PEER, remoteId, name: 'Mallory' });
-
-      await member({ albumId, userId: remoteId, instance: PEER, role: AlbumUserRole.Owner });
+      await member({ albumId, userId: remoteId, instance, role: AlbumUserRole.Owner });
       await member({ albumId, userId: ownerRemoteId, instance: PEER, role: AlbumUserRole.Editor });
 
       expect(await getMembers(albumId)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
     });
 
     it("changes a member's role, and keeps the updateId of an unchanged one", async () => {
-      const { ctx, member, getMembers, newAlbum } = setup();
+      const { ctx, member, getMembers, newAlbum } = await setup();
       const { albumId } = await newAlbum();
       const { user } = await ctx.newUser();
       const line = { albumId, userId: user.id, instance: THIS, role: AlbumUserRole.Editor };

@@ -88,6 +88,7 @@ const user = mapUser(
 const album = mapAlbum(
   {
     id: ID,
+    ownerId: OTHER,
     albumName: 'Trip',
     description: null,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -161,6 +162,8 @@ describe('line data schemas', () => {
     ['a thumbnail with no instance', { thumbnailAssetInstance: null }],
     ['an instance with no thumbnail', { thumbnailAssetId: null }],
     ['an invalid thumbnail instance', { thumbnailAssetInstance: 'not a host' }],
+    ['no owner', { ownerId: undefined }],
+    ['an invalid owner', { ownerId: 'ada' }],
   ])('refuses an album with %s', (_, overrides) => {
     expect(LINE_DATA_SCHEMAS.album.safeParse({ ...album, ...overrides }).success).toBe(false);
   });

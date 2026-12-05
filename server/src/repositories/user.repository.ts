@@ -193,6 +193,10 @@ export class UserRepository {
       .executeTakeFirstOrThrow();
   }
 
+  async updateWithDeleted(id: string, dto: Updateable<UserTable>): Promise<void> {
+    await this.db.updateTable('user').set(dto).where('user.id', '=', asUuid(id)).execute();
+  }
+
   async updateAll(dto: Updateable<UserTable>) {
     await this.db.updateTable('user').set(dto).execute();
   }
