@@ -441,7 +441,8 @@ deletes. A row that came from another instance is sent with its remote
 ID and that instance, never its local ID. Each user or asset ID on a
 line has a sibling field naming its instance, and a local row is named
 by this instance and its own ID. An album ID needs none: only the
-album's home sends it.
+album's home sends it. An album's thumbnail is kept when the asset is
+held here, and is otherwise null, so Immich picks one.
 
 ### Applying a pulled stream
 

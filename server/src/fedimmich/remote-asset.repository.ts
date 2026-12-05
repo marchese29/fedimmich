@@ -1,0 +1,141 @@
+import { Injectable } from '@nestjs/common';
+import { Insertable, Kysely } from 'kysely';
+import { createHash } from 'node:crypto';
+import { notRemote } from 'src/fedimmich/not-remote.js';
+import { inTransaction } from 'src/fedimmich/transaction.js';
+import { AlbumRepository } from 'src/repositories/album.repository.js';
+import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { DB } from 'src/schema/index.js';
+
+const TABLE = 'fedimmich_remote_asset';
+const REMOTE_ALBUM = 'fedimmich_remote_album';
+
+type Tables = {
+  [TABLE]: { assetId: string; instance: string; remoteId: string; lineHash: string };
+  [REMOTE_ALBUM]: { albumId: string; home: string; remoteId: string };
+};
+
+/** An asset as its owner's instance sends it, with local IDs filled in. `remoteId` is its ID on `instance`. */
+export type RemoteAssetInput = {
+  instance: string;
+  remoteId: string;
+  row: Insertable<DB['asset']>;
+  exif: Omit<Insertable<DB['asset_exif']>, 'assetId'> | null;
+  files: Omit<Insertable<DB['asset_file']>, 'assetId'>[];
+  edits: Omit<Insertable<DB['asset_edit']>, 'assetId'>[];
+};
+
+const hashOf = (input: RemoteAssetInput) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
+
+/** Assets whose owner is a user of another instance, keyed by that instance and the asset's ID there. */
+@Injectable()
+export class RemoteAssetRepository {
+  async find(trx: Kysely<DB>, instance: string, remoteId: string): Promise<string | undefined> {
+    const row = await trx
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .select('assetId')
+      .where('instance', '=', instance)
+      .where('remoteId', '=', remoteId)
+      .executeTakeFirst();
+    return row?.assetId;
+  }
+
+  /** True when `localId` is an asset whose original is on this instance. */
+  async isLocal(trx: Kysely<DB>, localId: string): Promise<boolean> {
+    const row = await trx
+      .selectFrom('asset')
+      .select('id')
+      .where('id', '=', localId)
+      .where(notRemote('asset.originalPath'))
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
+  /** The home of each album that contains the asset, or the still it is the video half of; null for a local album. */
+  async getAlbumHomes(trx: Kysely<DB>, localId: string): Promise<(string | null)[]> {
+    const rows = await trx
+      .withTables<Tables>()
+      .selectFrom('album_asset')
+      .leftJoin(REMOTE_ALBUM, `${REMOTE_ALBUM}.albumId`, 'album_asset.albumId')
+      .select(`${REMOTE_ALBUM}.home`)
+      .distinct()
+      .where((eb) =>
+        eb.or([
+          eb('album_asset.assetId', '=', localId),
+          eb(
+            'album_asset.assetId',
+            'in',
+            eb.selectFrom('asset').select('asset.id').where('asset.livePhotoVideoId', '=', localId),
+          ),
+        ]),
+      )
+      .execute();
+    return rows.map(({ home }) => home);
+  }
+
+  /** True when another asset of the owner, outside any library, has this checksum. */
+  async hasChecksum(trx: Kysely<DB>, ownerId: string, checksum: Buffer, exceptLocalId?: string): Promise<boolean> {
+    const row = await trx
+      .selectFrom('asset')
+      .select('id')
+      .where('ownerId', '=', ownerId)
+      .where('checksum', '=', checksum)
+      .where('libraryId', 'is', null)
+      .$if(exceptLocalId !== undefined, (qb) => qb.where('id', '!=', exceptLocalId!))
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
+  /** Creates or rewrites the asset with its EXIF, files and edits, and returns its local ID. An input matching the last one applied writes nothing. */
+  async upsert(trx: Kysely<DB>, input: RemoteAssetInput): Promise<string> {
+    const db = inTransaction<Tables>(trx, 'A remote asset');
+    const assets = new AssetRepository(trx);
+    const { instance, remoteId, row, exif, files, edits } = input;
+    const lineHash = hashOf(input);
+
+    const current = await db
+      .selectFrom(TABLE)
+      .select(['assetId', 'lineHash'])
+      .where('instance', '=', instance)
+      .where('remoteId', '=', remoteId)
+      .executeTakeFirst();
+    if (current?.lineHash === lineHash) {
+      return current.assetId;
+    }
+
+    let localId: string;
+    if (current) {
+      localId = current.assetId;
+      await assets.updateAll([localId], row);
+      await db.updateTable(TABLE).set({ lineHash }).where('assetId', '=', localId).execute();
+    } else {
+      ({ id: localId } = await assets.create(row));
+      await db.insertInto(TABLE).values({ assetId: localId, instance, remoteId, lineHash }).execute();
+    }
+
+    if (exif) {
+      await assets.upsertExif({ exif: { assetId: localId, ...exif }, lockedPropertiesBehavior: 'override' });
+    } else {
+      await db.deleteFrom('asset_exif').where('assetId', '=', localId).execute();
+    }
+
+    await db.deleteFrom('asset_file').where('assetId', '=', localId).execute();
+    await assets.upsertFiles(files.map((file) => ({ assetId: localId, ...file })));
+
+    // Immich's own replaceAll opens a transaction, which cannot nest in this one. Its triggers keep `isEdited`.
+    await db.deleteFrom('asset_edit').where('assetId', '=', localId).execute();
+    if (edits.length > 0) {
+      await db
+        .insertInto('asset_edit')
+        .values(edits.map((edit) => ({ assetId: localId, ...edit })))
+        .execute();
+    }
+
+    return localId;
+  }
+
+  async link(trx: Kysely<DB>, albumId: string, localId: string): Promise<void> {
+    await new AlbumRepository(inTransaction(trx, 'A remote link')).addAssetIds(albumId, [localId]);
+  }
+}

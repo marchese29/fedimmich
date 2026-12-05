@@ -1,0 +1,157 @@
+import { Injectable } from '@nestjs/common';
+import { Kysely } from 'kysely';
+import { AssetEditParameters } from 'src/dtos/editing.dto.js';
+import { AssetStatus } from 'src/enum.js';
+import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { LineHandler } from 'src/fedimmich/peer-sync-applier.js';
+import { AssetLine, LinkLine } from 'src/fedimmich/peer-sync-payload.js';
+import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
+import { RemoteAssetInput, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { parseRemoteUri } from 'src/fedimmich/uri.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { DB } from 'src/schema/index.js';
+
+/** The local ID of an asset held here: this instance's own asset, or a remote asset of `instance`. */
+export const findHeldAsset = async (
+  remoteAssets: RemoteAssetRepository,
+  trx: Kysely<DB>,
+  instance: string,
+  id: string,
+): Promise<string | undefined> => {
+  if (instance === parseFedimmichSettings().instanceName) {
+    return (await remoteAssets.isLocal(trx, id)) ? id : undefined;
+  }
+  return remoteAssets.find(trx, instance, id);
+};
+
+/** The first of the line's paths that is not this asset's at its owner's instance, named for a log line. */
+const misplacedPath = (line: AssetLine): string | undefined => {
+  const isAt = (path: string) => {
+    const uri = parseRemoteUri(path);
+    return uri.kind === 'asset' && uri.peer === line.ownerInstance && uri.assetId === line.id;
+  };
+  if (!isAt(line.originalPath)) {
+    return 'original';
+  }
+  const file = line.files.find(({ path }) => !isAt(path));
+  return file && `${file.isEdited ? 'edited ' : ''}${file.type} file`;
+};
+
+const toInput = (line: AssetLine, ownerLocalId: string, videoLocalId: string | null): RemoteAssetInput => {
+  const date = (value: string | null) => (value === null ? null : new Date(value));
+  const deletedAt = date(line.deletedAt);
+  return {
+    instance: line.ownerInstance,
+    remoteId: line.id,
+    row: {
+      ownerId: ownerLocalId,
+      type: line.type,
+      originalPath: line.originalPath,
+      originalFileName: line.originalFileName,
+      checksum: Buffer.from(line.checksum, 'base64'),
+      checksumAlgorithm: line.checksumAlgorithm,
+      thumbhash: line.thumbhash === null ? null : Buffer.from(line.thumbhash, 'base64'),
+      fileCreatedAt: new Date(line.fileCreatedAt),
+      fileModifiedAt: new Date(line.fileModifiedAt),
+      localDateTime: new Date(line.localDateTime),
+      createdAt: new Date(line.createdAt),
+      duration: line.duration,
+      width: line.width,
+      height: line.height,
+      visibility: line.visibility,
+      deletedAt,
+      status: deletedAt ? AssetStatus.Trashed : AssetStatus.Active,
+      livePhotoVideoId: videoLocalId,
+    },
+    exif: line.exif && {
+      ...line.exif,
+      dateTimeOriginal: date(line.exif.dateTimeOriginal),
+      modifyDate: date(line.exif.modifyDate),
+    },
+    files: line.files,
+    edits: line.edits.map(({ sequence, action, parameters }) => ({
+      sequence,
+      action,
+      parameters: parameters as AssetEditParameters,
+    })),
+  };
+};
+
+/** `asset` and `link` lines, under the design's authority rule. A line that fails it is skipped. */
+@Injectable()
+export class PeerAssetHandlers {
+  constructor(
+    private remoteAlbums: RemoteAlbumRepository,
+    private remoteAssets: RemoteAssetRepository,
+    private shadowUsers: ShadowUserRepository,
+    private logger: LoggingRepository,
+  ) {
+    this.logger.setContext(PeerAssetHandlers.name);
+  }
+
+  asset: LineHandler<AssetLine> = {
+    apply: async (trx, peer, line) => {
+      const { ownerInstance } = line;
+      const skip = (reason: string) =>
+        this.logger.debug(`Skipping asset ${line.id}@${ownerInstance} from ${peer}: ${reason}`);
+
+      // This instance's own assets are only ever written here, never by a peer.
+      if (ownerInstance === parseFedimmichSettings().instanceName) {
+        return skip("a local user's asset is never written");
+      }
+
+      // Files are fetched from the owner's instance, so every path must point there.
+      const misplaced = misplacedPath(line);
+      if (misplaced) {
+        return skip(`the ${misplaced} is not this asset's at its owner's instance`);
+      }
+
+      // An asset needs its owner, as a shadow user.
+      const owner = await this.shadowUsers.find(trx, ownerInstance, line.ownerId);
+      if (!owner) {
+        return skip('owner not held');
+      }
+
+      // A change to a held asset comes from its owner's instance, or the home of an album containing it.
+      const localId = await this.remoteAssets.find(trx, ownerInstance, line.id);
+      if (localId && peer !== ownerInstance) {
+        const homes = await this.remoteAssets.getAlbumHomes(trx, localId);
+        if (homes.length > 0 && !homes.includes(peer)) {
+          return skip("neither the owner's instance nor the home of an album containing it");
+        }
+      }
+
+      // Postgres allows one asset per checksum and owner outside a library.
+      const checksum = Buffer.from(line.checksum, 'base64');
+      if (await this.remoteAssets.hasChecksum(trx, owner.userId, checksum, localId)) {
+        return skip('the owner has another asset with this checksum');
+      }
+
+      // The video half is sent just before its still; if it was skipped, the still has none.
+      const videoLocalId =
+        line.livePhotoVideoId && (await this.remoteAssets.find(trx, ownerInstance, line.livePhotoVideoId));
+      await this.remoteAssets.upsert(trx, toInput(line, owner.userId, videoLocalId || null));
+    },
+  };
+
+  link: LineHandler<LinkLine> = {
+    apply: async (trx, peer, line) => {
+      const skip = (reason: string) =>
+        this.logger.debug(
+          `Skipping link of ${line.assetId}@${line.assetInstance} to ${peer} album ${line.albumId}: ${reason}`,
+        );
+
+      // Found by the peer as home, so a peer cannot link into another home's album.
+      const albumId = await this.remoteAlbums.find(trx, peer, line.albumId);
+      if (!albumId) {
+        return skip('album not held');
+      }
+      const localId = await findHeldAsset(this.remoteAssets, trx, line.assetInstance, line.assetId);
+      if (!localId) {
+        return skip('asset not held');
+      }
+      await this.remoteAssets.link(trx, albumId, localId);
+    },
+  };
+}

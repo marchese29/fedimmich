@@ -524,6 +524,21 @@ export const insertShadowUser = (
 ): Promise<string> =>
   db.transaction().execute((trx) => new ShadowUserRepository(db).upsert(trx, { remoteId: randomUUID(), ...input }));
 
+/** Marks an asset as a remote asset of `instance`, and returns its remote ID. */
+export const insertRemoteAssetRow = async (
+  db: Kysely<DB>,
+  assetId: string,
+  instance: string,
+  remoteId = randomUUID(),
+): Promise<string> => {
+  await db
+    .withTables<{ fedimmich_remote_asset: { assetId: string; instance: string; remoteId: string; lineHash: string } }>()
+    .insertInto('fedimmich_remote_asset')
+    .values({ assetId, instance, remoteId, lineHash: '' })
+    .execute();
+  return remoteId;
+};
+
 export const newRandomImage = () => {
   const { value } = pngFactory.next();
   if (!value) {

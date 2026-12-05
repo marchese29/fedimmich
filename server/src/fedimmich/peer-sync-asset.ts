@@ -92,6 +92,16 @@ export const assetFields = (eb: AssetBuilder) =>
       .whereRef('fedimmich_shadow_user.userId', '=', 'asset.ownerId')
       .as('ownerRemoteId'),
     eb.selectFrom('user').select('user.name').whereRef('user.id', '=', 'asset.ownerId').as('ownerName'),
+    eb
+      .selectFrom('fedimmich_remote_asset')
+      .select('fedimmich_remote_asset.remoteId')
+      .whereRef('fedimmich_remote_asset.assetId', '=', 'asset.id')
+      .as('remoteId'),
+    eb
+      .selectFrom('fedimmich_remote_asset')
+      .select('fedimmich_remote_asset.remoteId')
+      .whereRef('fedimmich_remote_asset.assetId', '=', 'asset.livePhotoVideoId')
+      .as('livePhotoVideoRemoteId'),
   ] as const;
 
 export const withLivePhotoVideo = <O>(qb: SelectQueryBuilder<FedimmichDB, 'asset', O>) =>

@@ -411,6 +411,7 @@ path of every file read.
 | 15 | Epic 4 task 4: applying a stream, with no line type handled. | None | Medium tests feed a stream to a recording handler: cursors move with each batch, and a bad line is skipped | 1½ days |
 | 16 | Epic 4 task 5: applying users. | None | A peer's directory becomes shadow users with local IDs, in medium tests | 1½ days |
 | 17 | Epic 4 task 6: applying albums and members, then assets and links. No deletes. | None | Medium tests apply a stream, and Immich's album API returns the shadow album and its assets | 3½ days |
+| 17a | Cleanup: `ShadowUserRepository` and `RemoteAlbumRepository` write `user`, `cluster_group`, `album` and `album_user` rows with hand-written SQL and per-field comparisons. Write through Immich's own repositories, constructed over the caller's transaction, and skip an unchanged line with a stored hash, as `RemoteAssetRepository` does. | None | The existing medium tests pass, with no `updateId` moved by an unchanged line | 1 day |
 | 18 | Epic 4 task 7: applying removals. | None | A removed link, member and album are gone, with the shadow assets no other album holds | 1½ days |
 | 19 | Epic 4 tasks 8, 9 and 12: pull job, pokes, three-instance spec. | A job name and a schedule, if the plan picks an Immich job | Dan shares an album on A, and B and C list it, in a spec | 3½ days |
 | 20 | Epic 4 tasks 10 and 11: notifications, shared-link refusal. | One small edit | A test per change | 1 day |
