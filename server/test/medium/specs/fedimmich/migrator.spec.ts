@@ -24,7 +24,8 @@ describe('fedimmich migrator', () => {
         'fedimmich_instance_key',
         'fedimmich_peer_key',
         'fedimmich_peer_cursor',
-        'fedimmich_remote_album'
+        'fedimmich_remote_album',
+        'fedimmich_remote_asset'
       )`.execute(db);
 
     expect(rows.map((row) => row.table_name).toSorted()).toEqual([
@@ -33,6 +34,7 @@ describe('fedimmich migrator', () => {
       'fedimmich_peer_cursor',
       'fedimmich_peer_key',
       'fedimmich_remote_album',
+      'fedimmich_remote_asset',
       'fedimmich_remote_content_cache',
       'fedimmich_shadow_user',
     ]);

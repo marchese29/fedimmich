@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { AssetFileType, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import { AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import {
+  AlbumRow,
   AssetRow,
   InvalidAckError,
   SyncRequestSchema,
   UserRow,
   ackTime,
+  mapAlbum,
   mapAsset,
   mapUser,
   originalFileName,
@@ -17,6 +19,10 @@ import {
 const ID = '0a1b2c3d-4e5f-6789-abcd-ef0123456789';
 const OTHER = '11111111-2222-7333-8444-555555555555';
 const HERE = 'a.example';
+const VIDEO = '22222222-2222-7333-8444-555555555555';
+const REMOTE = '33333333-2222-7333-8444-555555555555';
+const REMOTE_OWNER = '44444444-2222-7333-8444-555555555555';
+const REMOTE_VIDEO = '55555555-2222-7333-8444-555555555555';
 
 const asset = (overrides: Partial<AssetRow> = {}): AssetRow => ({
   id: ID,
@@ -41,6 +47,24 @@ const asset = (overrides: Partial<AssetRow> = {}): AssetRow => ({
   files: [],
   exif: null,
   edits: [],
+  remoteId: null,
+  ownerRemoteId: null,
+  ownerInstance: null,
+  livePhotoVideoRemoteId: null,
+  ...overrides,
+});
+
+const album = (overrides: Partial<AlbumRow> = {}): AlbumRow => ({
+  id: ID,
+  albumName: 'Trip',
+  description: null,
+  createdAt: new Date('2026-01-01T00:00:00.000Z'),
+  updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+  albumThumbnailAssetId: null,
+  isActivityEnabled: true,
+  order: AssetOrder.Desc,
+  thumbnailRemoteId: null,
+  thumbnailInstance: null,
   ...overrides,
 });
 
@@ -193,6 +217,54 @@ describe(mapAsset.name, () => {
     const line = mapAsset(asset(), HERE);
     expect(line?.fileCreatedAt).toBe('2026-01-01T00:00:00.000Z');
     expect(line?.fileModifiedAt).toBe('2026-01-02T00:00:00.000Z');
+  });
+
+  it('sends a local asset under its own IDs and this instance', () => {
+    expect(mapAsset(asset({ livePhotoVideoId: VIDEO }), HERE)).toMatchObject({
+      id: ID,
+      ownerId: OTHER,
+      ownerInstance: HERE,
+      livePhotoVideoId: VIDEO,
+    });
+  });
+
+  it("sends a remote asset under its IDs on its owner's instance", () => {
+    const line = mapAsset(
+      asset({
+        originalPath: `fedimmich://c.example/${REMOTE}/original.jpg`,
+        livePhotoVideoId: VIDEO,
+        remoteId: REMOTE,
+        ownerRemoteId: REMOTE_OWNER,
+        ownerInstance: 'c.example',
+        livePhotoVideoRemoteId: REMOTE_VIDEO,
+      }),
+      HERE,
+    );
+    expect(line).toMatchObject({
+      id: REMOTE,
+      ownerId: REMOTE_OWNER,
+      ownerInstance: 'c.example',
+      livePhotoVideoId: REMOTE_VIDEO,
+      originalPath: `fedimmich://c.example/${REMOTE}/original.jpg`,
+    });
+  });
+});
+
+describe(mapAlbum.name, () => {
+  it('sends no thumbnail', () => {
+    expect(mapAlbum(album(), HERE)).toMatchObject({ thumbnailAssetId: null, thumbnailAssetInstance: null });
+  });
+
+  it('sends a local thumbnail under this instance', () => {
+    expect(mapAlbum(album({ albumThumbnailAssetId: OTHER }), HERE)).toMatchObject({
+      thumbnailAssetId: OTHER,
+      thumbnailAssetInstance: HERE,
+    });
+  });
+
+  it("sends a remote thumbnail under its ID on its owner's instance", () => {
+    const row = album({ albumThumbnailAssetId: OTHER, thumbnailRemoteId: REMOTE, thumbnailInstance: 'c.example' });
+    expect(mapAlbum(row, HERE)).toMatchObject({ thumbnailAssetId: REMOTE, thumbnailAssetInstance: 'c.example' });
   });
 });
 

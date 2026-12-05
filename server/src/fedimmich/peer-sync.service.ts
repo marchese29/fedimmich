@@ -144,7 +144,7 @@ export class PeerSyncService {
       await this.write(s, { type: 'albumDelete', data: { albumId }, ack: toAck('albumDelete', id) });
     }
     for await (const row of album.getUpserts(s.peer, this.range(s, 'album'))) {
-      await this.write(s, { type: 'album', data: mapAlbum(row), ack: toAck('album', row.updateId) });
+      await this.write(s, { type: 'album', data: mapAlbum(row, s.thisInstance), ack: toAck('album', row.updateId) });
     }
   }
 
@@ -186,8 +186,11 @@ export class PeerSyncService {
       await this.write(s, { type: 'linkDelete', data: { albumId, assetId }, ack: toAck('linkDelete', id) });
     }
 
-    const writeLink = ({ albumId, assetId }: { albumId: string; assetId: string }, ack: string) =>
-      this.write(s, { type: 'link', data: { albumId, assetId }, ack });
+    type LinkRow = { albumId: string; assetId: string; remoteId: string | null; instance: string | null };
+    const writeLink = ({ albumId, assetId, remoteId, instance }: LinkRow, ack: string) => {
+      const data = { albumId, assetId: remoteId ?? assetId, assetInstance: instance ?? s.thisInstance };
+      return this.write(s, { type: 'link', data, ack });
+    };
 
     await this.backfill(
       s,

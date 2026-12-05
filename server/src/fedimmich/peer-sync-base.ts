@@ -4,6 +4,7 @@ import { DB } from 'src/schema/index.js';
 
 export type Tables = {
   fedimmich_shadow_user: { userId: string; instance: string; remoteId: string; handle: string };
+  fedimmich_remote_asset: { assetId: string; instance: string; remoteId: string };
 };
 
 export type FedimmichDB = DB & Tables;

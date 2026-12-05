@@ -1,7 +1,16 @@
 import z from 'zod';
 import { AssetEditAction, MirrorAxis } from 'src/dtos/editing.dto.js';
 import { AlbumUserRole, AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
-import { AckSchema, AssetLine, ExifLine, MemberLine, PeerSyncLine, UserLine } from 'src/fedimmich/peer-sync-payload.js';
+import {
+  AckSchema,
+  AlbumLine,
+  AssetLine,
+  ExifLine,
+  LinkLine,
+  MemberLine,
+  PeerSyncLine,
+  UserLine,
+} from 'src/fedimmich/peer-sync-payload.js';
 import { isValidPeer, parseRemoteUri } from 'src/fedimmich/uri.js';
 
 // Postgres refuses an index entry over about 2700 bytes.
@@ -71,9 +80,13 @@ const EditSchema = z.discriminatedUnion('action', [
   edit(AssetEditAction.Mirror, z.object({ axis: z.enum(MirrorAxis) })),
 ]);
 
+const isUnique = <T>(items: T[], key: (item: T) => unknown) =>
+  new Set(items.map((item) => key(item))).size === items.length;
+
 const AssetSchema = z.object({
   id: uuid,
   ownerId: uuid,
+  ownerInstance: peer,
   type: z.enum(AssetType),
   originalPath: remoteAssetUri,
   originalFileName: indexed,
@@ -101,22 +114,32 @@ const AssetSchema = z.object({
         path: remoteAssetUri,
       }),
     )
-    .max(10),
+    .max(10)
+    .refine((files) => isUnique(files, (file) => `${file.type} ${file.isEdited}`), 'Repeated file'),
   exif: ExifSchema.nullable(),
   // Immich allows each action once, and a mirror once per axis.
-  edits: z.array(EditSchema).max(4),
+  edits: z
+    .array(EditSchema)
+    .max(4)
+    .refine((edits) => isUnique(edits, (edit) => edit.sequence), 'Repeated edit sequence'),
 }) satisfies z.ZodType<AssetLine>;
 
-const AlbumSchema = z.object({
-  id: uuid,
-  name: text,
-  description: text.nullable(),
-  createdAt: date,
-  updatedAt: date,
-  thumbnailAssetId: uuid.nullable(),
-  isActivityEnabled: z.boolean(),
-  order: z.enum(AssetOrder),
-});
+const AlbumSchema = z
+  .object({
+    id: uuid,
+    name: text,
+    description: text.nullable(),
+    createdAt: date,
+    updatedAt: date,
+    thumbnailAssetId: uuid.nullable(),
+    thumbnailAssetInstance: peer.nullable(),
+    isActivityEnabled: z.boolean(),
+    order: z.enum(AssetOrder),
+  })
+  .refine(
+    (album) => (album.thumbnailAssetId === null) === (album.thumbnailAssetInstance === null),
+    'Thumbnail asset and instance are null together',
+  ) satisfies z.ZodType<AlbumLine>;
 
 const albumMember = z.object({ albumId: uuid, userId: uuid });
 const albumAsset = z.object({ albumId: uuid, assetId: uuid });
@@ -134,7 +157,7 @@ export const LINE_DATA_SCHEMAS: { [T in LineType]: z.ZodType<LineData[T]> } = {
   albumDelete: z.object({ albumId: uuid }),
   member: albumMember.extend({ instance: peer, role: z.enum(AlbumUserRole) }) satisfies z.ZodType<MemberLine>,
   memberDelete: albumMember,
-  link: albumAsset,
+  link: albumAsset.extend({ assetInstance: peer }) satisfies z.ZodType<LinkLine>,
   linkDelete: albumAsset,
   ack: empty,
   reset: empty,

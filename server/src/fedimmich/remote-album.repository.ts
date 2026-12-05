@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { AlbumUserRole, AssetOrder } from 'src/enum.js';
+import { isChanged } from 'src/fedimmich/compare.js';
 import { DB } from 'src/schema/index.js';
 
 const TABLE = 'fedimmich_remote_album';
@@ -51,13 +52,6 @@ const findAlbum = (db: Kysely<DB & Tables>, home: string, remoteId: string) =>
     .where(`${TABLE}.home`, '=', home)
     .where(`${TABLE}.remoteId`, '=', remoteId)
     .executeTakeFirst();
-
-const same = (a: unknown, b: unknown) =>
-  a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b;
-
-/** True when any field of `next` differs from `current`. */
-const isChanged = <T extends object>(current: T, next: T) =>
-  (Object.keys(next) as (keyof T)[]).some((key) => !same(current[key], next[key]));
 
 /** Albums whose home is another instance, keyed by home and the album's ID there. */
 @Injectable()

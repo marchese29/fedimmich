@@ -9,7 +9,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser, wait } from 'test/utils.js';
+import { getKyselyDB, insertRemoteAssetRow, insertShadowUser, wait } from 'test/utils.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -378,6 +378,55 @@ describe(PeerSyncService.name, () => {
       const recent = await pull([toAck('complete', idAt(Date.now() - 29 * DAY))]);
       expect(recent.at(-1)?.type).toBe('complete');
       expect(ofType(recent, 'reset')).toEqual([]);
+    });
+
+    it("names a remote asset, its video half, its link and an album thumbnail by the owner's instance", async () => {
+      const { ctx, db, other, newScopeAlbum, link, pull } = setup();
+      const { album, owner } = await newScopeAlbum();
+      const ownerRemoteId = randomUUID();
+      const coMember = await insertShadowUser(db, { instance: other, remoteId: ownerRemoteId, name: 'Carol' });
+      const remote = (id: string) => `fedimmich://${other}/${id}/original.jpg`;
+      const [videoRemoteId, stillRemoteId] = [randomUUID(), randomUUID()];
+      const { asset: video } = await ctx.newAsset({
+        ownerId: coMember,
+        type: AssetType.Video,
+        visibility: AssetVisibility.Hidden,
+        originalPath: remote(videoRemoteId),
+      });
+      const { asset: still } = await ctx.newAsset({
+        ownerId: coMember,
+        livePhotoVideoId: video.id,
+        originalPath: remote(stillRemoteId),
+      });
+      await insertRemoteAssetRow(db, video.id, other, videoRemoteId);
+      await insertRemoteAssetRow(db, still.id, other, stillRemoteId);
+      const { asset: local } = await ctx.newAsset({ ownerId: owner.id });
+      await link(album.id, still.id);
+      await link(album.id, local.id);
+      await db.updateTable('album').set({ albumThumbnailAssetId: still.id }).where('id', '=', album.id).execute();
+
+      const lines = await pull();
+
+      expect(assetLines(lines, stillRemoteId)).toEqual([
+        expect.objectContaining({
+          data: expect.objectContaining({
+            ownerId: ownerRemoteId,
+            ownerInstance: other,
+            livePhotoVideoId: videoRemoteId,
+            originalPath: remote(stillRemoteId),
+          }),
+        }),
+      ]);
+      expect(assetLines(lines, videoRemoteId)).toHaveLength(1);
+      expect(assetLines(lines, local.id)[0].data).toMatchObject({ ownerId: owner.id, ownerInstance: 'a.example' });
+      expect(ofType(lines, 'link').map((line) => line.data)).toEqual([
+        { albumId: album.id, assetId: stillRemoteId, assetInstance: other },
+        { albumId: album.id, assetId: local.id, assetInstance: 'a.example' },
+      ]);
+      expect(ofType(lines, 'album')[0].data).toMatchObject({
+        thumbnailAssetId: stillRemoteId,
+        thumbnailAssetInstance: other,
+      });
     });
 
     it('skips an asset whose original has no extension', async () => {

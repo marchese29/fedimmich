@@ -4,12 +4,13 @@ import { AlbumUserRole, AssetOrder } from 'src/enum.js';
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { AlbumLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
+import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser } from 'test/utils.js';
+import { getKyselyDB, insertRemoteAssetRow, insertShadowUser } from 'test/utils.js';
 
 const THIS = 'a.example';
 const PEER = 'b.example';
@@ -35,6 +36,7 @@ const albumLine = (overrides: Partial<AlbumLine> = {}): AlbumLine => ({
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-02T00:00:00.000Z',
   thumbnailAssetId: null,
+  thumbnailAssetInstance: null,
   isActivityEnabled: true,
   order: AssetOrder.Desc,
   ...overrides,
@@ -42,7 +44,12 @@ const albumLine = (overrides: Partial<AlbumLine> = {}): AlbumLine => ({
 
 const setup = () => {
   const remoteAlbums = new RemoteAlbumRepository();
-  const sut = new PeerAlbumHandlers(remoteAlbums, new ShadowUserRepository(db), LoggingRepository.create());
+  const sut = new PeerAlbumHandlers(
+    remoteAlbums,
+    new RemoteAssetRepository(),
+    new ShadowUserRepository(db),
+    LoggingRepository.create(),
+  );
   const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
 
   const album = (line: AlbumLine, peer = PEER) => db.transaction().execute((trx) => sut.album.apply(trx, peer, line));
@@ -122,6 +129,58 @@ describe(PeerAlbumHandlers.name, () => {
 
       expect(await getAlbum(line.id)).toMatchObject({ albumName: 'Trip' });
       expect(await getAlbum(line.id, OTHER)).toMatchObject({ albumName: 'Other' });
+    });
+
+    it('sets a local thumbnail', async () => {
+      const { ctx, album, getAlbum } = setup();
+      const { user } = await ctx.newUser();
+      const { asset } = await ctx.newAsset({ ownerId: user.id });
+      const line = albumLine({ thumbnailAssetId: asset.id, thumbnailAssetInstance: THIS });
+
+      await album(line);
+
+      expect(await getAlbum(line.id)).toMatchObject({ albumThumbnailAssetId: asset.id });
+    });
+
+    it('sets a remote thumbnail', async () => {
+      const { ctx, album, getAlbum } = setup();
+      const ownerId = await insertShadowUser(db, { instance: OTHER, name: 'Carol' });
+      const { asset } = await ctx.newAsset({
+        ownerId,
+        originalPath: `fedimmich://${OTHER}/${randomUUID()}/original.jpg`,
+      });
+      const remoteId = await insertRemoteAssetRow(db, asset.id, OTHER);
+      const line = albumLine({ thumbnailAssetId: remoteId, thumbnailAssetInstance: OTHER });
+
+      await album(line);
+
+      expect(await getAlbum(line.id)).toMatchObject({ albumThumbnailAssetId: asset.id });
+    });
+
+    it.each([
+      ['an unknown remote asset', OTHER, () => randomUUID()],
+      ['an unknown local asset', THIS, () => randomUUID()],
+    ])('leaves the thumbnail null for %s', async (_, instance, newAssetId) => {
+      const { album, getAlbum } = setup();
+      const line = albumLine({ thumbnailAssetId: newAssetId(), thumbnailAssetInstance: instance });
+
+      await album(line);
+
+      expect(await getAlbum(line.id)).toMatchObject({ albumThumbnailAssetId: null });
+    });
+
+    it('leaves the thumbnail null for a remote asset named as a local one', async () => {
+      const { ctx, album, getAlbum } = setup();
+      const ownerId = await insertShadowUser(db, { instance: OTHER, name: 'Carol' });
+      const { asset } = await ctx.newAsset({
+        ownerId,
+        originalPath: `fedimmich://${OTHER}/${randomUUID()}/original.jpg`,
+      });
+      const line = albumLine({ thumbnailAssetId: asset.id, thumbnailAssetInstance: THIS });
+
+      await album(line);
+
+      expect(await getAlbum(line.id)).toMatchObject({ albumThumbnailAssetId: null });
     });
   });
 
