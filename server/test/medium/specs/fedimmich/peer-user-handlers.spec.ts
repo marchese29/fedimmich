@@ -1,12 +1,14 @@
 import { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
+import { AssetOrder } from 'src/enum.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerSyncApplier } from 'src/fedimmich/peer-sync-applier.js';
 import { SyncRequestSchema, UserLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { PeerUserHandlers } from 'src/fedimmich/peer-user-handlers.js';
+import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -152,6 +154,40 @@ describe(PeerUserHandlers.name, () => {
 
       expect(await getUser(local.id)).toBeDefined();
       expect(await getUser(otherId)).toBeDefined();
+    });
+
+    it("deletes the owner's albums and assets, and keeps another user's asset in them", async () => {
+      const { userDelete } = setup();
+      const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
+      const remoteId = randomUUID();
+      const owner = await insertShadowUser(db, { instance: PEER, remoteId, name: 'Bob' });
+      const remoteAlbums = new RemoteAlbumRepository();
+      const albumRemoteId = randomUUID();
+      const albumId = await db.transaction().execute((trx) =>
+        remoteAlbums.upsert(trx, PEER, {
+          remoteId: albumRemoteId,
+          ownerId: owner,
+          albumName: 'Trip',
+          description: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          albumThumbnailAssetId: null,
+          isActivityEnabled: true,
+          order: AssetOrder.Desc,
+        }),
+      );
+      const { asset: owned } = await ctx.newAsset({ ownerId: owner });
+      const { user } = await ctx.newUser();
+      const { asset: kept } = await ctx.newAsset({ ownerId: user.id });
+      await ctx.newAlbumAsset({ albumId, assetId: owned.id });
+      await ctx.newAlbumAsset({ albumId, assetId: kept.id });
+
+      await userDelete(remoteId);
+
+      await expect(remoteAlbums.find(db, PEER, albumRemoteId)).resolves.toBeUndefined();
+      expect(await db.selectFrom('album').select('id').where('id', '=', albumId).execute()).toEqual([]);
+      expect(await db.selectFrom('asset').select('id').where('id', '=', owned.id).execute()).toEqual([]);
+      expect(await db.selectFrom('asset').select('id').where('id', '=', kept.id).execute()).toEqual([{ id: kept.id }]);
     });
   });
 

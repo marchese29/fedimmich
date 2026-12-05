@@ -25,7 +25,7 @@ import { BaseService } from 'src/services/base.service.js';
 import { TimelineService } from 'src/services/timeline.service.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
-import { getKyselyDB, insertShadowUser } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, wait } from 'test/utils.js';
 
 const THIS = 'a.example';
 const PEER = 'b.example';
@@ -33,9 +33,14 @@ const THIRD = 'c.example';
 const TAKEN = new Date('2026-01-15T12:00:00.000Z');
 
 let db: Kysely<DB>;
+const senders: Kysely<DB>[] = [];
 
 beforeAll(async () => {
   db = await getKyselyDB();
+});
+
+afterEach(async () => {
+  await Promise.all(senders.splice(0).map((sender) => sender.destroy()));
 });
 
 beforeEach(() => {
@@ -46,6 +51,7 @@ beforeEach(() => {
 /** On the peer: Dan's album, shared with Alice of this instance and Carol of a third, holding a photo and a live photo. */
 const newPeerAlbum = async (aliceId: string) => {
   const sender = await getKyselyDB();
+  senders.push(sender);
   const { ctx } = newMediumService(BaseService, { database: sender, real: [], mock: [LoggingRepository] });
   const { user: dan } = await ctx.newUser({ name: 'Dan' });
   const alice = await insertShadowUser(sender, { instance: THIS, remoteId: aliceId, name: 'Alice' });
@@ -74,23 +80,29 @@ const newPeerAlbum = async (aliceId: string) => {
   await ctx.newAlbumUser({ albumId: album.id, userId: carol, role: AlbumUserRole.Viewer });
   await sender.updateTable('album').set({ albumThumbnailAssetId: photo.id }).where('id', '=', album.id).execute();
 
-  vi.stubEnv('FEDIMMICH_INSTANCE_NAME', PEER);
-  const response = new PassThrough();
-  const chunks: Buffer[] = [];
-  response.on('data', (chunk: Buffer) => {
-    chunks.push(chunk);
-  });
-  const { cursors } = SyncRequestSchema.parse({ cursors: [] });
-  await new PeerSyncService(new PeerSyncRepository(sender), LoggingRepository.create()).stream(THIS, cursors, response);
-  await sender.destroy();
-  vi.stubEnv('FEDIMMICH_INSTANCE_NAME', THIS);
+  /** The peer's stream to this instance, from these cursors. */
+  const pull = async (acks: string[] = []) => {
+    await wait(2);
+    vi.stubEnv('FEDIMMICH_INSTANCE_NAME', PEER);
+    const response = new PassThrough();
+    const chunks: Buffer[] = [];
+    response.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    const { cursors } = SyncRequestSchema.parse({ cursors: acks });
+    const service = new PeerSyncService(new PeerSyncRepository(sender), LoggingRepository.create());
+    await service.stream(THIS, cursors, response);
+    vi.stubEnv('FEDIMMICH_INSTANCE_NAME', THIS);
 
-  const lines = Buffer.concat(chunks)
-    .toString()
-    .split('\n')
-    .filter((text) => text !== '')
-    .map((text) => JSON.parse(text) as unknown);
-  return { lines, album, photo, still, video };
+    return Buffer.concat(chunks)
+      .toString()
+      .split('\n')
+      .filter((text) => text !== '')
+      .map((text) => JSON.parse(text) as unknown);
+  };
+
+  const lines = await pull();
+  return { sender, pull, lines, album, photo, still, video, alice, carol };
 };
 
 const apply = (lines: unknown[]) => {
@@ -105,9 +117,12 @@ const apply = (lines: unknown[]) => {
     user: users.user,
     userDelete: users.userDelete,
     album: albums.album,
+    albumDelete: albums.albumDelete,
     member: albums.member,
+    memberDelete: albums.memberDelete,
     asset: assets.asset,
     link: assets.link,
+    linkDelete: assets.linkDelete,
   });
   return applier.apply(PEER, Readable.from(lines));
 };
@@ -193,5 +208,42 @@ describe('shadow album', () => {
 
     await expect(apply(lines)).resolves.toBe(true);
     expect(await getUpdateIds(albumId, [photoId, stillId, videoId])).toEqual(before);
+  });
+
+  it('removes an unlinked asset, a removed member and a left album, and keeps the asset rows', async () => {
+    vi.stubEnv('FEDIMMICH_INSTANCE_NAME', THIS);
+    const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
+    const { user: alice } = await ctx.newUser({ name: 'Alice' });
+    const { sender, pull, lines, album, photo, still, video, alice: senderAlice, carol } = await newPeerAlbum(alice.id);
+    const cursors = new PeerCursorRepository(db);
+    await db.transaction().execute((trx) => cursors.clear(trx, PEER));
+    await expect(apply(lines)).resolves.toBe(true);
+
+    const remoteAssets = new RemoteAssetRepository();
+    const albumId = (await new RemoteAlbumRepository().find(db, PEER, album.id))!;
+    const auth = factory.auth({ user: { id: alice.id } });
+    const { sut: albums } = newMediumService(AlbumService, {
+      database: db,
+      real: [AccessRepository, AlbumRepository, AssetRepository, UserRepository],
+      mock: [LoggingRepository],
+    });
+    const removeMember = (userId: string) =>
+      sender.deleteFrom('album_user').where('albumId', '=', album.id).where('userId', '=', userId).execute();
+
+    await sender.deleteFrom('album_asset').where('albumId', '=', album.id).where('assetId', '=', photo.id).execute();
+    await removeMember(carol);
+    await expect(apply(await pull(await cursors.get(PEER)))).resolves.toBe(true);
+
+    const response = await albums.get(auth, albumId);
+    expect(response).toMatchObject({ assetCount: 1 });
+    expect(response.albumUsers.map(({ user }) => user.name).toSorted()).toEqual(['Alice', 'Dan']);
+
+    await removeMember(senderAlice);
+    await expect(apply(await pull(await cursors.get(PEER)))).resolves.toBe(true);
+
+    await expect(albums.get(auth, albumId)).rejects.toThrow();
+    for (const { id } of [photo, still, video]) {
+      await expect(remoteAssets.find(db, PEER, id)).resolves.toBeDefined();
+    }
   });
 });

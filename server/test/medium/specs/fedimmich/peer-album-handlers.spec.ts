@@ -2,7 +2,7 @@ import { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { AlbumUserRole, AssetOrder } from 'src/enum.js';
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
-import { AlbumLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
+import { AlbumLine, MemberDeleteLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
@@ -59,6 +59,10 @@ const setup = async () => {
 
   const album = (line: AlbumLine, peer = PEER) => db.transaction().execute((trx) => sut.album.apply(trx, peer, line));
   const member = (line: MemberLine) => db.transaction().execute((trx) => sut.member.apply(trx, PEER, line));
+  const albumDelete = (albumId: string) =>
+    db.transaction().execute((trx) => sut.albumDelete.apply(trx, PEER, { albumId }));
+  const memberDelete = (line: MemberDeleteLine) =>
+    db.transaction().execute((trx) => sut.memberDelete.apply(trx, PEER, line));
   const find = (remoteId: string, home = PEER) => remoteAlbums.find(db, home, remoteId);
   const getAlbum = async (remoteId: string, home = PEER) =>
     db
@@ -81,7 +85,20 @@ const setup = async () => {
     return { albumId: line.id };
   };
 
-  return { ctx, owner, ownerRemoteId, albumLine, album, member, find, getAlbum, getMembers, newAlbum };
+  return {
+    ctx,
+    owner,
+    ownerRemoteId,
+    albumLine,
+    album,
+    member,
+    albumDelete,
+    memberDelete,
+    find,
+    getAlbum,
+    getMembers,
+    newAlbum,
+  };
 };
 
 describe(PeerAlbumHandlers.name, () => {
@@ -315,6 +332,95 @@ describe(PeerAlbumHandlers.name, () => {
       expect(unchanged).toEqual(before);
       expect(changed).toMatchObject({ userId: user.id, role: AlbumUserRole.Viewer });
       expect(changed.updateId).not.toBe(before.updateId);
+    });
+  });
+
+  describe('albumDelete', () => {
+    it('deletes a held album with its members and links, and keeps the assets', async () => {
+      const { ctx, owner, member, albumDelete, find, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
+      const localId = (await find(albumId))!;
+      const { user } = await ctx.newUser();
+      await member({ albumId, userId: user.id, instance: THIS, role: AlbumUserRole.Editor });
+      const { asset } = await ctx.newAsset({
+        ownerId: owner,
+        originalPath: `fedimmich://${PEER}/${randomUUID()}/original.jpg`,
+      });
+      const assetRemoteId = await insertRemoteAssetRow(db, asset.id, PEER);
+      await ctx.newAlbumAsset({ albumId: localId, assetId: asset.id });
+
+      await albumDelete(albumId);
+
+      await expect(find(albumId)).resolves.toBeUndefined();
+      expect(await db.selectFrom('album').select('id').where('id', '=', localId).execute()).toEqual([]);
+      expect(await db.selectFrom('album_user').select('userId').where('albumId', '=', localId).execute()).toEqual([]);
+      expect(await db.selectFrom('album_asset').select('assetId').where('albumId', '=', localId).execute()).toEqual([]);
+      await expect(new RemoteAssetRepository().find(db, PEER, assetRemoteId)).resolves.toBe(asset.id);
+    });
+
+    it('skips an album of another home, and an unknown album', async () => {
+      const { ownerRemoteId, albumLine, album, albumDelete, find } = await setup();
+      await insertShadowUser(db, { instance: OTHER, remoteId: ownerRemoteId, name: 'Bob' });
+      const line = albumLine();
+      await album(line, OTHER);
+
+      await albumDelete(line.id);
+      await albumDelete(randomUUID());
+
+      await expect(find(line.id, OTHER)).resolves.toBeDefined();
+    });
+  });
+
+  describe('memberDelete', () => {
+    it('removes a local member and a shadow member, and keeps the album', async () => {
+      const { ctx, owner, member, memberDelete, find, getMembers, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
+      const { user } = await ctx.newUser();
+      await member({ albumId, userId: user.id, instance: THIS, role: AlbumUserRole.Editor });
+      const remoteId = randomUUID();
+      await insertShadowUser(db, { instance: OTHER, remoteId, name: 'Carol' });
+      await member({ albumId, userId: remoteId, instance: OTHER, role: AlbumUserRole.Viewer });
+
+      await memberDelete({ albumId, userId: remoteId, instance: OTHER });
+      await memberDelete({ albumId, userId: user.id, instance: THIS });
+
+      expect(await getMembers(albumId)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
+      await expect(find(albumId)).resolves.toBeDefined();
+    });
+
+    it('skips the owner', async () => {
+      const { owner, ownerRemoteId, memberDelete, find, getMembers, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
+
+      await memberDelete({ albumId, userId: ownerRemoteId, instance: PEER });
+
+      expect(await getMembers(albumId)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
+      await expect(find(albumId)).resolves.toBeDefined();
+    });
+
+    it('skips a member of an album of another home', async () => {
+      const { ctx, ownerRemoteId, albumLine, album, memberDelete } = await setup();
+      await insertShadowUser(db, { instance: OTHER, remoteId: ownerRemoteId, name: 'Bob' });
+      const line = albumLine();
+      await album(line, OTHER);
+      const localId = (await new RemoteAlbumRepository().find(db, OTHER, line.id))!;
+      const { user } = await ctx.newUser();
+      await ctx.newAlbumUser({ albumId: localId, userId: user.id });
+
+      await memberDelete({ albumId: line.id, userId: user.id, instance: THIS });
+
+      expect(
+        await db.selectFrom('album_user').select('userId').where('albumId', '=', localId).execute(),
+      ).toContainEqual({ userId: user.id });
+    });
+
+    it('skips a user not held', async () => {
+      const { owner, memberDelete, getMembers, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
+
+      await memberDelete({ albumId, userId: randomUUID(), instance: OTHER });
+
+      expect(await getMembers(albumId)).toMatchObject([{ userId: owner }]);
     });
   });
 });

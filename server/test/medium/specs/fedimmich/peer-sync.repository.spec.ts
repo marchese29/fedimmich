@@ -9,7 +9,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser, wait } from 'test/utils.js';
+import { getKyselyDB, insertRemoteAssetRow, insertShadowUser, wait } from 'test/utils.js';
 
 const MAX_ID = 'ffffffff-ffff-7fff-bfff-ffffffffffff';
 
@@ -419,27 +419,50 @@ describe(PeerSyncRepository.name, () => {
     });
 
     it('returns removed members, links and users', async () => {
-      const { ctx, sut, peer, nowId, newScopeAlbum, removeMember, removeLink } = setup();
+      const { ctx, sut, db, peer, other, newShadowUser, nowId, newScopeAlbum, removeMember, removeLink } = setup();
       const { album, owner } = await newScopeAlbum();
       const { user } = await ctx.newUser();
       await ctx.newAlbumUser({ albumId: album.id, userId: user.id });
+      const shadow = await newShadowUser(other);
+      await ctx.newAlbumUser({ albumId: album.id, userId: shadow });
       const { asset } = await ctx.newAsset({ ownerId: owner.id });
       await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
+      const { asset: remote } = await ctx.newAsset({ ownerId: shadow });
+      const remoteId = await insertRemoteAssetRow(db, remote.id, other);
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: remote.id });
       const { user: doomed } = await ctx.newUser();
       const after = await nowId();
 
       await removeMember(album.id, user.id);
+      await removeMember(album.id, shadow);
       await removeLink(album.id, asset.id);
+      await removeLink(album.id, remote.id);
       await ctx.database.deleteFrom('user').where('id', '=', doomed.id).execute();
       const now = await nowId();
       const range = { nowId: now, after };
+      const shadowRow = await new ShadowUserRepository(db).get(shadow);
 
-      await expect(collect(sut.member.getDeletes(peer, range))).resolves.toEqual([
-        expect.objectContaining({ albumId: album.id, userId: user.id }),
-      ]);
-      await expect(collect(sut.link.getDeletes(peer, range))).resolves.toEqual([
-        expect.objectContaining({ albumId: album.id, assetId: asset.id }),
-      ]);
+      const members = await collect(sut.member.getDeletes(peer, range));
+      expect(members).toHaveLength(2);
+      expect(members).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ albumId: album.id, userId: user.id, instance: null, remoteId: null }),
+          expect.objectContaining({
+            albumId: album.id,
+            userId: shadow,
+            instance: other,
+            remoteId: shadowRow!.remoteId,
+          }),
+        ]),
+      );
+      const links = await collect(sut.link.getDeletes(peer, range));
+      expect(links).toHaveLength(2);
+      expect(links).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ albumId: album.id, assetId: asset.id, instance: null, remoteId: null }),
+          expect.objectContaining({ albumId: album.id, assetId: remote.id, instance: other, remoteId }),
+        ]),
+      );
       const userDeletes = await collect(sut.user.getDeletes(range));
       expect(userDeletes.map((row) => row.userId)).toContain(doomed.id);
     });
