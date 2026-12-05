@@ -532,9 +532,9 @@ export const insertRemoteAssetRow = async (
   remoteId = randomUUID(),
 ): Promise<string> => {
   await db
-    .withTables<{ fedimmich_remote_asset: { assetId: string; instance: string; remoteId: string } }>()
+    .withTables<{ fedimmich_remote_asset: { assetId: string; instance: string; remoteId: string; lineHash: string } }>()
     .insertInto('fedimmich_remote_asset')
-    .values({ assetId, instance, remoteId })
+    .values({ assetId, instance, remoteId, lineHash: '' })
     .execute();
   return remoteId;
 };
