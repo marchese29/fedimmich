@@ -159,6 +159,8 @@ export type AlbumLine = {
 /** `userId` is the user's ID on `instance`. */
 export type MemberLine = { albumId: string; userId: string; instance: string; role: AlbumUserRole };
 
+export type MemberDeleteLine = Omit<MemberLine, 'role'>;
+
 /** `assetId` is the asset's ID on `assetInstance`. */
 export type LinkLine = { albumId: string; assetId: string; assetInstance: string };
 
@@ -171,9 +173,9 @@ export type PeerSyncLine =
   | Line<'album', AlbumLine>
   | Line<'albumDelete', { albumId: string }>
   | Line<'member', MemberLine>
-  | Line<'memberDelete', { albumId: string; userId: string }>
+  | Line<'memberDelete', MemberDeleteLine>
   | Line<'link', LinkLine>
-  | Line<'linkDelete', { albumId: string; assetId: string }>
+  | Line<'linkDelete', LinkLine>
   | Line<'ack', Record<string, never>>
   | Line<'reset', Record<string, never>>
   | Line<'complete', Record<string, never>>;

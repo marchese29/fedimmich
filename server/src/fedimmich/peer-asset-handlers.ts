@@ -78,7 +78,7 @@ const toInput = (line: AssetLine, ownerLocalId: string, videoLocalId: string | n
   };
 };
 
-/** `asset` and `link` lines, under the design's authority rule. A line that fails it is skipped. */
+/** `asset`, `link` and `linkDelete` lines, under the design's authority rule. A line that fails it is skipped. */
 @Injectable()
 export class PeerAssetHandlers {
   constructor(
@@ -152,6 +152,26 @@ export class PeerAssetHandlers {
         return skip('asset not held');
       }
       await this.remoteAssets.link(trx, albumId, localId);
+    },
+  };
+
+  /** The asset row stays, even in no album. */
+  linkDelete: LineHandler<LinkLine> = {
+    apply: async (trx, peer, line) => {
+      const skip = (reason: string) =>
+        this.logger.debug(
+          `Skipping unlink of ${line.assetId}@${line.assetInstance} from ${peer} album ${line.albumId}: ${reason}`,
+        );
+
+      const albumId = await this.remoteAlbums.find(trx, peer, line.albumId);
+      if (!albumId) {
+        return skip('album not held');
+      }
+      const localId = await findHeldAsset(this.remoteAssets, trx, line.assetInstance, line.assetId);
+      if (!localId) {
+        return skip('asset not held');
+      }
+      await this.remoteAssets.unlink(trx, albumId, localId);
     },
   };
 }

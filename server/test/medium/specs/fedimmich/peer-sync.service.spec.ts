@@ -348,24 +348,44 @@ describe(PeerSyncService.name, () => {
     });
 
     it('sends removed members, removed links and left albums as deletes', async () => {
-      const { ctx, db, newScopeAlbum, link, pull } = setup();
+      const { ctx, db, other, newScopeAlbum, link, pull } = setup();
       const { album, owner, peerUser } = await newScopeAlbum();
       const { user: member } = await ctx.newUser();
       await ctx.newAlbumUser({ albumId: album.id, userId: member.id });
+      const carolRemoteId = randomUUID();
+      const carol = await insertShadowUser(db, { instance: other, remoteId: carolRemoteId, name: 'Carol' });
+      await ctx.newAlbumUser({ albumId: album.id, userId: carol });
       const { asset } = await ctx.newAsset({ ownerId: owner.id });
       await link(album.id, asset.id);
+      const { asset: remote } = await ctx.newAsset({ ownerId: carol });
+      const remoteId = await insertRemoteAssetRow(db, remote.id, other);
+      await link(album.id, remote.id);
       const { album: left } = await newScopeAlbum(peerUser);
       const cursors = cursorsOf(await pull());
 
-      await db.deleteFrom('album_user').where('albumId', '=', album.id).where('userId', '=', member.id).execute();
-      await db.deleteFrom('album_asset').where('albumId', '=', album.id).where('assetId', '=', asset.id).execute();
-      await db.deleteFrom('album_user').where('albumId', '=', left.id).where('userId', '=', peerUser).execute();
+      const removeMember = async (albumId: string, userId: string) => {
+        await wait(2);
+        await db.deleteFrom('album_user').where('albumId', '=', albumId).where('userId', '=', userId).execute();
+      };
+      const removeLink = async (assetId: string) => {
+        await wait(2);
+        await db.deleteFrom('album_asset').where('albumId', '=', album.id).where('assetId', '=', assetId).execute();
+      };
+      await removeMember(album.id, member.id);
+      await removeMember(album.id, carol);
+      await removeLink(asset.id);
+      await removeLink(remote.id);
+      await removeMember(left.id, peerUser);
       const lines = await pull(cursors.values());
 
       expect(ofType(lines, 'memberDelete').map((line) => line.data)).toEqual([
-        { albumId: album.id, userId: member.id },
+        { albumId: album.id, userId: member.id, instance: 'a.example' },
+        { albumId: album.id, userId: carolRemoteId, instance: other },
       ]);
-      expect(ofType(lines, 'linkDelete').map((line) => line.data)).toEqual([{ albumId: album.id, assetId: asset.id }]);
+      expect(ofType(lines, 'linkDelete').map((line) => line.data)).toEqual([
+        { albumId: album.id, assetId: asset.id, assetInstance: 'a.example' },
+        { albumId: album.id, assetId: remoteId, assetInstance: other },
+      ]);
       expect(ofType(lines, 'albumDelete').map((line) => line.data)).toEqual([{ albumId: left.id }]);
     });
 
