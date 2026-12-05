@@ -503,6 +503,9 @@ Handlers check before writing rather than catch errors, so a duplicate
 checksum is found by a lookup before Postgres would refuse it. Two
 pulls from one peer must never overlap, so the lookup has no race.
 
+A `linkDelete` or `albumDelete` leaves the remote asset rows in place,
+even for an asset left in no album.
+
 ### Writes
 
 Clients only talk to their own instance, so the local server makes the

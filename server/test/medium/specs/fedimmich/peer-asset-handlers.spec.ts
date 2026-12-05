@@ -110,6 +110,8 @@ const setup = () => {
 
   const asset = (line: AssetLine, peer = PEER) => db.transaction().execute((trx) => sut.asset.apply(trx, peer, line));
   const link = (line: LinkLine, peer = PEER) => db.transaction().execute((trx) => sut.link.apply(trx, peer, line));
+  const linkDelete = (line: LinkLine, peer = PEER) =>
+    db.transaction().execute((trx) => sut.linkDelete.apply(trx, peer, line));
   const find = (line: AssetLine) => remoteAssets.find(db, line.ownerInstance, line.id);
   const getAsset = async (line: AssetLine) =>
     db
@@ -156,7 +158,7 @@ const setup = () => {
   const getLinks = (albumId: string) =>
     db.selectFrom('album_asset').select('assetId').where('albumId', '=', albumId).execute();
 
-  return { ctx, sut, asset, link, find, getAsset, newOwner, newAlbum, newAsset, getLinks };
+  return { ctx, sut, asset, link, linkDelete, find, getAsset, newOwner, newAlbum, newAsset, getLinks };
 };
 
 describe(PeerAssetHandlers.name, () => {
@@ -383,6 +385,37 @@ describe(PeerAssetHandlers.name, () => {
       await link({ albumId: remoteId, assetId: line.id, assetInstance: OTHER }, PEER);
 
       expect(await getLinks(albumId)).toEqual([]);
+    });
+  });
+
+  describe('linkDelete', () => {
+    it('unlinks a remote asset and a local asset, and keeps both', async () => {
+      const { ctx, link, linkDelete, find, newAlbum, newAsset, getLinks } = setup();
+      const { albumId, remoteId } = await newAlbum();
+      const { line, assetId } = await newAsset(OTHER);
+      const { user } = await ctx.newUser();
+      const { asset: local } = await ctx.newAsset({ ownerId: user.id });
+      await link({ albumId: remoteId, assetId: line.id, assetInstance: OTHER });
+      await link({ albumId: remoteId, assetId: local.id, assetInstance: THIS });
+
+      await linkDelete({ albumId: remoteId, assetId: line.id, assetInstance: OTHER });
+      await linkDelete({ albumId: remoteId, assetId: local.id, assetInstance: THIS });
+
+      expect(await getLinks(albumId)).toEqual([]);
+      await expect(find(line)).resolves.toBe(assetId);
+      expect(await db.selectFrom('asset').select('id').where('id', '=', local.id).execute()).toHaveLength(1);
+    });
+
+    it('skips an album of another home, and an asset not held', async () => {
+      const { link, linkDelete, newAlbum, newAsset, getLinks } = setup();
+      const { line, assetId } = await newAsset(OTHER);
+      const { albumId, remoteId } = await newAlbum(THIRD);
+      await link({ albumId: remoteId, assetId: line.id, assetInstance: OTHER }, THIRD);
+
+      await linkDelete({ albumId: remoteId, assetId: line.id, assetInstance: OTHER }, PEER);
+      await linkDelete({ albumId: remoteId, assetId: randomUUID(), assetInstance: OTHER }, THIRD);
+
+      expect(await getLinks(albumId)).toEqual([{ assetId }]);
     });
   });
 });

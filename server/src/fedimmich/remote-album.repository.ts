@@ -85,6 +85,15 @@ export class RemoteAlbumRepository {
     await new AlbumUserRepository(inTransaction(trx, 'A remote album member')).upsert({ albumId, userId, role });
   }
 
+  async removeMember(trx: Kysely<DB>, albumId: string, userId: string): Promise<void> {
+    await new AlbumUserRepository(inTransaction(trx, 'A remote album member')).delete({ albumId, userId });
+  }
+
+  /** Foreign keys remove its members, links and remote album row. */
+  async delete(trx: Kysely<DB>, albumId: string): Promise<void> {
+    await new AlbumRepository(inTransaction(trx, 'A remote album')).delete(albumId);
+  }
+
   async getOwner(trx: Kysely<DB>, albumId: string): Promise<string | undefined> {
     const row = await trx
       .selectFrom('album_user')

@@ -139,7 +139,14 @@ class PeerAlbumSync extends PeerSyncBase {
 class PeerMemberSync extends PeerSyncBase {
   getDeletes(peer: string, range: PeerSyncRange) {
     return this.inRange(this.db.selectFrom('album_user_audit'), sql.ref('album_user_audit.id'), range)
-      .select(['album_user_audit.id', 'album_user_audit.albumId', 'album_user_audit.userId'])
+      .leftJoin('fedimmich_shadow_user', 'fedimmich_shadow_user.userId', 'album_user_audit.userId')
+      .select([
+        'album_user_audit.id',
+        'album_user_audit.albumId',
+        'album_user_audit.userId',
+        'fedimmich_shadow_user.instance',
+        'fedimmich_shadow_user.remoteId',
+      ])
       .where('album_user_audit.albumId', 'in', this.scope(peer, range.nowId))
       .stream();
   }
@@ -174,7 +181,14 @@ class PeerMemberSync extends PeerSyncBase {
 class PeerLinkSync extends PeerSyncBase {
   getDeletes(peer: string, range: PeerSyncRange) {
     return this.inRange(this.db.selectFrom('album_asset_audit'), sql.ref('album_asset_audit.id'), range)
-      .select(['album_asset_audit.id', 'album_asset_audit.albumId', 'album_asset_audit.assetId'])
+      .leftJoin('fedimmich_remote_asset', 'fedimmich_remote_asset.assetId', 'album_asset_audit.assetId')
+      .select([
+        'album_asset_audit.id',
+        'album_asset_audit.albumId',
+        'album_asset_audit.assetId',
+        'fedimmich_remote_asset.instance',
+        'fedimmich_remote_asset.remoteId',
+      ])
       .where('album_asset_audit.albumId', 'in', this.scope(peer, range.nowId))
       .stream();
   }

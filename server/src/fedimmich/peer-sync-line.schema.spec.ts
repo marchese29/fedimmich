@@ -175,6 +175,17 @@ describe('line data schemas', () => {
     expect(LINE_DATA_SCHEMAS.link.safeParse({ ...link, ...overrides }).success).toBe(false);
   });
 
+  it('accepts removals that name their instance', () => {
+    const { role: _, ...memberDelete } = member;
+    expect(LINE_DATA_SCHEMAS.memberDelete.parse(memberDelete)).toEqual(memberDelete);
+    expect(LINE_DATA_SCHEMAS.linkDelete.parse(link)).toEqual(link);
+  });
+
+  it('refuses removals with no instance', () => {
+    expect(LINE_DATA_SCHEMAS.memberDelete.safeParse({ albumId: ID, userId: OTHER }).success).toBe(false);
+    expect(LINE_DATA_SCHEMAS.linkDelete.safeParse({ albumId: ID, assetId: OTHER }).success).toBe(false);
+  });
+
   it('refuses data on a control line', () => {
     expect(LINE_DATA_SCHEMAS.ack.safeParse({ extra: 1 }).success).toBe(false);
   });

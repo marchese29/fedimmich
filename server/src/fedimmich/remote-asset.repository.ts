@@ -138,4 +138,8 @@ export class RemoteAssetRepository {
   async link(trx: Kysely<DB>, albumId: string, localId: string): Promise<void> {
     await new AlbumRepository(inTransaction(trx, 'A remote link')).addAssetIds(albumId, [localId]);
   }
+
+  async unlink(trx: Kysely<DB>, albumId: string, localId: string): Promise<void> {
+    await new AlbumRepository(inTransaction(trx, 'A remote link')).removeAssetIds(albumId, [localId]);
+  }
 }

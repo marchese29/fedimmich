@@ -7,6 +7,7 @@ import {
   AssetLine,
   ExifLine,
   LinkLine,
+  MemberDeleteLine,
   MemberLine,
   PeerSyncLine,
   UserLine,
@@ -143,7 +144,7 @@ const AlbumSchema = z
   ) satisfies z.ZodType<AlbumLine>;
 
 const albumMember = z.object({ albumId: uuid, userId: uuid });
-const albumAsset = z.object({ albumId: uuid, assetId: uuid });
+const LinkSchema = z.object({ albumId: uuid, assetId: uuid, assetInstance: peer }) satisfies z.ZodType<LinkLine>;
 const empty = z.record(z.string(), z.never());
 
 type LineData = { [L in PeerSyncLine as L['type']]: L['data'] };
@@ -157,9 +158,9 @@ export const LINE_DATA_SCHEMAS: { [T in LineType]: z.ZodType<LineData[T]> } = {
   album: AlbumSchema,
   albumDelete: z.object({ albumId: uuid }),
   member: albumMember.extend({ instance: peer, role: z.enum(AlbumUserRole) }) satisfies z.ZodType<MemberLine>,
-  memberDelete: albumMember,
-  link: albumAsset.extend({ assetInstance: peer }) satisfies z.ZodType<LinkLine>,
-  linkDelete: albumAsset,
+  memberDelete: albumMember.extend({ instance: peer }) satisfies z.ZodType<MemberDeleteLine>,
+  link: LinkSchema,
+  linkDelete: LinkSchema,
   ack: empty,
   reset: empty,
   complete: empty,

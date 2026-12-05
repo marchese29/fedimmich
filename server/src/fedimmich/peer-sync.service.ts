@@ -150,8 +150,13 @@ export class PeerSyncService {
 
   private async syncMembers(s: Stream) {
     const { member } = this.repository;
-    for await (const { id, albumId, userId } of member.getDeletes(s.peer, this.range(s, 'memberDelete'))) {
-      await this.write(s, { type: 'memberDelete', data: { albumId, userId }, ack: toAck('memberDelete', id) });
+    for await (const row of member.getDeletes(s.peer, this.range(s, 'memberDelete'))) {
+      const data = {
+        albumId: row.albumId,
+        userId: row.remoteId ?? row.userId,
+        instance: row.instance ?? s.thisInstance,
+      };
+      await this.write(s, { type: 'memberDelete', data, ack: toAck('memberDelete', row.id) });
     }
 
     type MemberRow = {
@@ -182,15 +187,18 @@ export class PeerSyncService {
 
   private async syncLinks(s: Stream) {
     const { link } = this.repository;
-    for await (const { id, albumId, assetId } of link.getDeletes(s.peer, this.range(s, 'linkDelete'))) {
-      await this.write(s, { type: 'linkDelete', data: { albumId, assetId }, ack: toAck('linkDelete', id) });
+    type LinkRow = { albumId: string; assetId: string; remoteId: string | null; instance: string | null };
+    const toLink = ({ albumId, assetId, remoteId, instance }: LinkRow) => ({
+      albumId,
+      assetId: remoteId ?? assetId,
+      assetInstance: instance ?? s.thisInstance,
+    });
+
+    for await (const row of link.getDeletes(s.peer, this.range(s, 'linkDelete'))) {
+      await this.write(s, { type: 'linkDelete', data: toLink(row), ack: toAck('linkDelete', row.id) });
     }
 
-    type LinkRow = { albumId: string; assetId: string; remoteId: string | null; instance: string | null };
-    const writeLink = ({ albumId, assetId, remoteId, instance }: LinkRow, ack: string) => {
-      const data = { albumId, assetId: remoteId ?? assetId, assetInstance: instance ?? s.thisInstance };
-      return this.write(s, { type: 'link', data, ack });
-    };
+    const writeLink = (row: LinkRow, ack: string) => this.write(s, { type: 'link', data: toLink(row), ack });
 
     await this.backfill(
       s,

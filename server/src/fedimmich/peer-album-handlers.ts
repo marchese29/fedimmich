@@ -4,14 +4,14 @@ import { AlbumUserRole } from 'src/enum.js';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
 import { findHeldAsset } from 'src/fedimmich/peer-asset-handlers.js';
 import { LineHandler } from 'src/fedimmich/peer-sync-applier.js';
-import { AlbumLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
+import { AlbumLine, MemberDeleteLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 
-/** `album` and `member` lines, under the design's authority rule. A line that fails it is skipped. */
+/** `album` and `member` lines and their removals, under the design's authority rule. A line that fails it is skipped. */
 @Injectable()
 export class PeerAlbumHandlers {
   constructor(
@@ -89,7 +89,45 @@ export class PeerAlbumHandlers {
     },
   };
 
-  private async findUser(trx: Kysely<DB>, { instance, userId }: MemberLine) {
+  albumDelete: LineHandler<{ albumId: string }> = {
+    apply: async (trx, peer, line) => {
+      // Found by the peer as home, so a peer cannot delete another home's album.
+      const albumId = await this.remoteAlbums.find(trx, peer, line.albumId);
+      if (!albumId) {
+        this.logger.debug(`Skipping delete of ${peer} album ${line.albumId}: album not held`);
+        return;
+      }
+      await this.remoteAlbums.delete(trx, albumId);
+    },
+  };
+
+  memberDelete: LineHandler<MemberDeleteLine> = {
+    apply: async (trx, peer, line) => {
+      const skip = (reason: string) =>
+        this.logger.debug(
+          `Skipping removal of ${line.userId}@${line.instance} from ${peer} album ${line.albumId}: ${reason}`,
+        );
+
+      const albumId = await this.remoteAlbums.find(trx, peer, line.albumId);
+      if (!albumId) {
+        return skip('album not held');
+      }
+
+      const userId = await this.findUser(trx, line);
+      if (!userId) {
+        return skip('user not held');
+      }
+
+      // Immich never removes an owner, and its trigger would delete the album.
+      if ((await this.remoteAlbums.getOwner(trx, albumId)) === userId) {
+        return skip('owner cannot be removed');
+      }
+
+      await this.remoteAlbums.removeMember(trx, albumId, userId);
+    },
+  };
+
+  private async findUser(trx: Kysely<DB>, { instance, userId }: MemberDeleteLine) {
     if (instance === parseFedimmichSettings().instanceName) {
       return (await this.shadowUsers.isLocal(trx, userId)) ? userId : undefined;
     }
