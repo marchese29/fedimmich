@@ -194,7 +194,7 @@ This is the current phase; its cycles are under Cycles.
 | # | Epic | Contents | Size |
 |---|---|---|---|
 | 0 | Test setup | Docker Compose with three instances (A, B, C) and seed users. Every later epic is tested against it. Its first spec has A call B through the admin hello trigger. | 1–2 days |
-| 4 | Peer sync stream | Own payload types. User directory and albums. A cursor per line type, held by the puller. Poke plus slow poll, backfill. Applying pulled lines under the design's authority rule. Building shadow albums. Raising Immich's album invite and album update events for local members of a shadow album. Skipping and logging duplicate-checksum assets. Refusing shared links to shadow albums until epic 9. | About 3 weeks |
+| 4 | Peer sync stream | Own payload types. User directory and albums. A cursor per line type, held by the puller. Long polling, backfill. Applying pulled lines under the design's authority rule. Building shadow albums. Raising Immich's album invite and album update events for local members of a shadow album. Skipping and logging duplicate-checksum assets. Refusing shared links to shadow albums until epic 9. | About 3 weeks |
 | 5 | Serving bytes and grants | `/federation/assets/<id>/<file>`. Issuing and checking album-scoped grants, including the issuer-is-home check. The real fetch behind the resolver. Live-photo video halves. Edited and original files. `/federation/users/<id>/avatar`: open to peers only. | 4–6 days |
 
 Milestone 1: two admins list each other. Dan on A shares an album with
@@ -214,13 +214,14 @@ Notes for when these epics are broken down:
     with no new table. An instance unlisted right after a `reset` holds
     none and is missed.
   - The sweep must not run during a pull: an indirect user whose member
-    line is in a later batch would be deleted as unused.
+    line is in a later batch would be deleted as unused. So it runs at
+    startup, before any pull loop starts.
 
 ### Epic 4 tasks
 
-About 18 days. All new files,
-apart from a job name and a schedule for task 8, and task 11, which
-changes Immich code (paths relative to `server/src/`). Order: 1 first.
+About 18½ days. All new files, apart from task 11, which changes Immich
+code (paths relative to `server/src/`), and task 9, whose migration
+adds triggers to five of Immich's tables. Order: 1 first.
 Then 2 and 3 (the instance that sends) and 4 to 7 (the instance that
 pulls), in either order. Then 8 to 13.
 
@@ -233,8 +234,8 @@ pulls), in either order. Then 8 to 13.
 | 5 | Applying users | The new email rule in `ShadowUserRepository.upsert`, with the handle built there. Shadow users get a local ID, and the federation row holds their remote ID, unique per instance. The sending side sends a shadow user's remote ID. `user` and `userDelete` lines: directory entries become shadow users of the calling instance, and of no other. Co-member entries from an album's home instance may create indirect shadow users. A user removed from the directory is deleted. Medium tests. | 1½ days |
 | 6 | Applying albums and assets | `fedimmich_remote_album` (album ID, home instance, remote ID) and a remote-asset table (asset ID, owner's instance, remote ID), with their repositories. `album`, `member`, `asset` and `link` lines, in that order: albums, members, assets with their file rows, EXIF and edit records, and links. Each handler turns remote IDs into local ones. The sending side sends the remote IDs of shadow albums and remote assets. No deletes. Medium tests per row of the design's authority table. | 3½ days |
 | 7 | Applying removals | `albumDelete`, `memberDelete` and `linkDelete` lines, found by remote ID. Remote asset rows are kept; a sweep for unlinked ones is left for a later design. The album is deleted by `albumDelete`, which the home sends when the last of this instance's users leaves, and when its owner's user is deleted. Medium tests. | 1½ days |
-| 8 | Pull job | A streaming call in the peer client. A job that pulls one instance: read the cursors and apply the stream batch by batch through task 4. One pull per instance at a time. A slow schedule over the trusted-instance list. An admin trigger, for tests. | 1½ days |
-| 9 | Pokes | `POST /api/federation/v1/poke` queues a pull of the caller. The sending side pokes the instances whose scope changed. | 1 day |
+| 8 | Pull loop | A streaming call in the peer client. A loop per instance on the trusted-instance list, in the microservices worker: read the cursors, apply the stream batch by batch through task 4, and ask again. One loop per instance, each pull under a Postgres advisory lock. A backoff while the instance is unreachable. | 1½ days |
+| 9 | Long polling | The sync route holds a response that would carry no line, and answers with a bare `complete` after about 25 seconds. A fork migration adds a statement trigger that sends a Postgres notification to `user`, `asset`, `album`, `album_user` and `album_asset`. A listener in the API worker wakes held responses, which run the stream's queries again. | 1½ days |
 | 10 | Notifications | Raise `AlbumInvite` when the stream adds a local user to a shadow album, and `AlbumUpdate` for its local members when it adds assets. Not for the assets that arrive with a new album. | ½ day |
 | 11 | Shared-link refusal | `create` in `services/shared-link.service.ts` refuses an album that has a `fedimmich_remote_album` row. | ½ day |
 | 12 | Three-instance spec | Dan shares an album with Bob and Carol. B and C list the album, its members and its assets. B holds Carol as an indirect shadow user. A rename, an added asset and a removed member arrive. | 1 day |
@@ -303,14 +304,28 @@ Notes:
 - **An asset owned by a local user can come back from an album's home
   instance,** once epic 6 lets members contribute. Task 6 keeps the
   link and leaves the row alone.
-- **Task 8 leaves one choice to its cycle's plan:** an Immich job and
-  cron entry (edits to `enum.ts` and `types.ts`), or a timer of the
-  fork's own.
+- **The pull loop is the fork's own code,** not an Immich job, so it
+  edits no upstream file. Reasoning in the design, under Peer sync
+  stream and Rejected alternatives.
 - **Task 8 needs its own timeout.** The peer client's 10 s limit covers
-  a whole response body, which a large album would exceed.
-- **Task 9 leaves one choice to its cycle's plan:** what counts as a
-  change. Immich's events miss some: an album rename and a removed
-  member raise none.
+  a whole response body, which a large album would exceed. The stream
+  has no limit on its length, only on silence, and that limit is longer
+  than task 9's hold.
+- **Task 9 is built before task 8.** A loop against a route that does
+  not hold would ask again every second.
+- **Task 8 has no trigger for a single pull.** The loop always has a
+  request open, and two pulls from one instance must not overlap. Tests
+  wait for the expected state.
+- **Task 9 adds no rule for what counts as a change.** A response is
+  held while the stream would carry no line, so every change the stream
+  sends ends the hold, including an album rename and a removed member,
+  for which Immich raises no event.
+- **Task 9's trigger function goes in its own Postgres schema.**
+  Immich's startup drift check reports an extra function in `public`.
+  It ignores extra triggers.
+- **Task 9 waits about half a second after a notification** before it
+  runs the queries. The stream's upper bound is one millisecond in the
+  past, so a run at once could miss the row that caused it.
 - **Known gaps at the end of the epic:**
   - A shadow asset whose link never arrives stays until its origin
     deletes it. Nobody can see it.
@@ -413,7 +428,8 @@ path of every file read.
 | 17 | Epic 4 task 6: applying albums and members, then assets and links. No deletes. | None | Medium tests apply a stream, and Immich's album API returns the shadow album and its assets | 3½ days |
 | 17a | Cleanup: `ShadowUserRepository` and `RemoteAlbumRepository` write `user`, `cluster_group`, `album` and `album_user` rows with hand-written SQL. Write through Immich's own repositories, constructed over the caller's transaction, keeping the per-field comparisons. The `album` line names its owner, since Immich's `AlbumRepository.create` needs one. | Two small additive methods: `UserRepository.updateWithDeleted`, `AlbumUserRepository.upsert` | The existing medium tests pass, with no `updateId` moved by an unchanged line | 1 day |
 | 18 | Epic 4 task 7: applying removals. | None | A removed link, member and album are gone; the remote asset rows stay | 1 day |
-| 19 | Epic 4 tasks 8, 9 and 12: pull job, pokes, three-instance spec. | A job name and a schedule, if the plan picks an Immich job | Dan shares an album on A, and B and C list it, in a spec | 3½ days |
+| 19a | Epic 4 task 9: the sync route holds its response. The trigger migration, the listener for the database's notifications, and the hold. | None; a fork migration adds triggers to five Immich tables | Medium tests: a held response answers when a row changes, and with a bare `complete` when none does | 1½ days |
+| 19b | Epic 4 tasks 8 and 12: the streaming call in the peer client, the pull loop, and the three-instance spec. | None | Dan shares an album on A, and B and C list it, in a spec | 2½ days |
 | 20 | Epic 4 tasks 10 and 11: notifications, shared-link refusal. | One small edit | A test per change | 1 day |
 | 21 | Epic 4 task 13: departed instances. | None | Medium tests show a departed instance's unused shadow users deleted, the rest without avatars, and its cursors cleared | 1 day |
 

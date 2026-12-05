@@ -421,8 +421,29 @@ is a finite JSON-lines response (verified, `services/sync.service.ts`).
   under Immich's normal rules. Scope is the union across those users.
 - **Cursor**: one per line type, held by the pulling side and sent with
   each request. A pull that stops partway resumes from them.
-- **Poke**: on change, the source sends a small "you have changes" request.
-  A slow scheduled poll covers lost pokes.
+- **Long polling**: the pulling side keeps one sync request open to each
+  peer. With nothing to send, the source holds the response. It answers
+  as soon as its stream would have a line, or with a bare `complete`
+  after about 25 seconds, and the pulling side asks again. A change is
+  whatever the stream would send, so the source keeps no state per
+  caller. The hold stays under the idle timeout of common reverse
+  proxies (nginx: 60 seconds). An unreachable peer is retried with a
+  backoff.
+- **Waking a held response**: the database announces changes. The fork
+  adds a statement trigger to each table the stream's cursors read
+  (`user`, `asset`, `album`, `album_user`, `album_asset`), and each
+  trigger sends a Postgres notification. The source listens on one
+  connection. A notification makes each held response run the stream's
+  queries once, about half a second later, so a burst of writes is one
+  run. An idle source runs no queries for waiting peers. Every write is
+  announced, whichever process made it. If the listening connection
+  drops, a change waits for the end of the hold at most. Immich's own
+  events are not used: none is raised for an album rename, a removed
+  member, a deleted album or a role change.
+- **Recovery**: long polling only decides when a response starts. The
+  response is still the finite stream with a cursor per line type, so
+  an instance that was down, or a pull that broke, resumes from its
+  cursors.
 - **Backfill**: triggered when a shadow user joins an album, as Immich does
   for users (`getBackfill` in `repositories/sync.repository.ts`).
 
@@ -501,7 +522,10 @@ A line that fails these checks, or names a user or asset this instance
 does not hold, writes nothing and is logged; its cursor still moves.
 Handlers check before writing rather than catch errors, so a duplicate
 checksum is found by a lookup before Postgres would refuse it. Two
-pulls from one peer must never overlap, so the lookup has no race.
+pulls from one peer must never overlap, so the lookup has no race. One
+loop per peer does all its pulls. Each pull takes a Postgres advisory
+lock for its peer, so a second process cannot pull from that peer at
+the same time.
 
 A `linkDelete` or `albumDelete` leaves the remote asset rows in place,
 even for an asset left in no album.
@@ -792,6 +816,20 @@ an album without them.
 - **Replaying the client's Immich request on the home instance.** Exposes
   every Immich endpoint to peers and ties peers to identical Immich API
   versions. Replaced by a small explicit server-to-server API.
+- **Pokes** (the source tells a peer it has changes, and a slow poll
+  covers lost ones; turned down 2026-12-05). Needs a second route, a
+  record on the source of what each peer was last told, and a rule for
+  what counts as a change: Immich raises no event for an album rename
+  or a removed member. A poke that arrives during a pull must also
+  queue one more. Long polling needs none of these. Its cost is one
+  idle request per peer about every 25 seconds.
+- **Checking again on a timer while a response is held** (turned down
+  2026-12-05). The source would run the stream's queries for each
+  waiting peer every few seconds, all day, on an idle instance.
+  Postgres notifications cost nothing while nothing changes.
+- **Waking a held response on Immich's events.** Immich raises none for
+  an album rename, a removed member, a deleted album or a role change,
+  so a timer would still be needed behind them.
 
 ## Version skew
 
