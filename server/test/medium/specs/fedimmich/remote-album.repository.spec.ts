@@ -73,8 +73,11 @@ describe(RemoteAlbumRepository.name, () => {
       const albumId = await upsert(value);
 
       await expect(upsert({ ...value, albumName: 'Holiday', order: AssetOrder.Asc })).resolves.toBe(albumId);
-
       expect(await getAlbum(albumId)).toMatchObject({ albumName: 'Holiday', order: AssetOrder.Asc });
+
+      const createdAt = new Date('2025-12-31T00:00:00.000Z');
+      await upsert({ ...value, albumName: 'Holiday', order: AssetOrder.Asc, createdAt });
+      expect(await getAlbum(albumId)).toMatchObject({ createdAt });
     });
 
     it('leaves an album alone when only updatedAt differs', async () => {

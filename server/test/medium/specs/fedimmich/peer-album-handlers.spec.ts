@@ -41,13 +41,13 @@ const albumLine = (overrides: Partial<AlbumLine> = {}): AlbumLine => ({
 });
 
 const setup = () => {
-  const albums = new RemoteAlbumRepository();
-  const sut = new PeerAlbumHandlers(albums, new ShadowUserRepository(db), LoggingRepository.create());
+  const remoteAlbums = new RemoteAlbumRepository();
+  const sut = new PeerAlbumHandlers(remoteAlbums, new ShadowUserRepository(db), LoggingRepository.create());
   const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
 
   const album = (line: AlbumLine, peer = PEER) => db.transaction().execute((trx) => sut.album.apply(trx, peer, line));
   const member = (line: MemberLine) => db.transaction().execute((trx) => sut.member.apply(trx, PEER, line));
-  const find = (remoteId: string, home = PEER) => albums.find(db, home, remoteId);
+  const find = (remoteId: string, home = PEER) => remoteAlbums.find(db, home, remoteId);
   const getAlbum = async (remoteId: string, home = PEER) =>
     db
       .selectFrom('album')
