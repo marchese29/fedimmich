@@ -4,6 +4,8 @@ import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { buildRemoteUri, isValidPeer, peerHost } from 'src/fedimmich/uri.js';
+import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
+import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 
 const TABLE = 'fedimmich_shadow_user';
@@ -113,18 +115,12 @@ export class ShadowUserRepository {
 
   /** Deletes the shadow user of `instance` with this remote ID, if there is one. */
   async delete(trx: Kysely<DB>, instance: string, remoteId: string): Promise<boolean> {
-    const result = await trx
-      .withTables<Tables>()
-      .deleteFrom('user')
-      .where(({ eb, selectFrom }) =>
-        eb(
-          'id',
-          '=',
-          selectFrom(TABLE).select('userId').where('instance', '=', instance).where('remoteId', '=', remoteId),
-        ),
-      )
-      .executeTakeFirst();
-    return result.numDeletedRows > 0n;
+    const shadow = await this.find(trx, instance, remoteId);
+    if (!shadow) {
+      return false;
+    }
+    await new UserRepository(trx).delete({ id: shadow.userId }, true);
+    return true;
   }
 
   private async write(trx: FedimmichDB, input: ShadowUserInput): Promise<string> {
@@ -156,28 +152,25 @@ export class ShadowUserRepository {
       ...toProfile(input, user?.profileImagePath),
     };
 
+    const users = new UserRepository(trx);
     if (user) {
       if (isChanged(user, fields)) {
-        await trx.updateTable('user').set(fields).where('id', '=', user.id).execute();
+        await users.updateWithDeleted(user.id, fields);
       }
       return user.id;
     }
 
-    const group = await trx.insertInto('cluster_group').defaultValues().returning('id').executeTakeFirstOrThrow();
-    const { id } = await trx
-      .insertInto('user')
-      .values({
-        ...fields,
-        password: null,
-        oauthId: null,
-        pinCode: null,
-        storageLabel: null,
-        isAdmin: false,
-        shouldChangePassword: false,
-        clusterGroupId: group.id,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow();
+    const group = await new ClusterGroupRepository(trx).create();
+    const { id } = await users.create({
+      ...fields,
+      password: null,
+      oauthId: null,
+      pinCode: null,
+      storageLabel: null,
+      isAdmin: false,
+      shouldChangePassword: false,
+      clusterGroupId: group.id,
+    });
     await trx.insertInto(TABLE).values({ userId: id, instance, remoteId, handle }).execute();
     return id;
   }

@@ -424,6 +424,7 @@ describe(PeerSyncService.name, () => {
         { albumId: album.id, assetId: local.id, assetInstance: 'a.example' },
       ]);
       expect(ofType(lines, 'album')[0].data).toMatchObject({
+        ownerId: owner.id,
         thumbnailAssetId: stillRemoteId,
         thumbnailAssetInstance: other,
       });

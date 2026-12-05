@@ -142,9 +142,10 @@ export type UserLine = {
   avatar?: { changedAt: string; extension: string };
 };
 
-/** `thumbnailAssetId` is the asset's ID on `thumbnailAssetInstance`; both are null together. */
+/** `ownerId` is the owner's ID on the home. `thumbnailAssetId` is the asset's ID on `thumbnailAssetInstance`; both are null together. */
 export type AlbumLine = {
   id: string;
+  ownerId: string;
   name: string;
   description: string | null;
   createdAt: string;
@@ -320,6 +321,7 @@ export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undef
 
 export type AlbumRow = {
   id: string;
+  ownerId: string;
   albumName: string;
   description: string | null;
   createdAt: DateLike;
@@ -336,6 +338,7 @@ export const mapAlbum = (row: AlbumRow, thisInstance: string): AlbumLine => {
   const thumbnail = row.albumThumbnailAssetId;
   return {
     id: row.id,
+    ownerId: row.ownerId,
     name: row.albumName,
     description: row.description,
     createdAt: iso(row.createdAt),

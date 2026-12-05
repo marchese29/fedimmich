@@ -56,6 +56,7 @@ const asset = (overrides: Partial<AssetRow> = {}): AssetRow => ({
 
 const album = (overrides: Partial<AlbumRow> = {}): AlbumRow => ({
   id: ID,
+  ownerId: OTHER,
   albumName: 'Trip',
   description: null,
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -251,6 +252,10 @@ describe(mapAsset.name, () => {
 });
 
 describe(mapAlbum.name, () => {
+  it('sends the owner', () => {
+    expect(mapAlbum(album(), HERE)).toMatchObject({ id: ID, ownerId: OTHER });
+  });
+
   it('sends no thumbnail', () => {
     expect(mapAlbum(album(), HERE)).toMatchObject({ thumbnailAssetId: null, thumbnailAssetInstance: null });
   });

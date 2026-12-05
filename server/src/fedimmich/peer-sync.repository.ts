@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
+import { AlbumUserRole } from 'src/enum.js';
 import { PeerAssetSync } from 'src/fedimmich/peer-sync-asset.js';
 import { FedimmichDB, PeerSyncBackfill, PeerSyncBase, PeerSyncRange, Tables } from 'src/fedimmich/peer-sync-base.js';
 import { DB } from 'src/schema/index.js';
@@ -112,9 +113,13 @@ class PeerAlbumSync extends PeerSyncBase {
 
   getUpserts(peer: string, range: PeerSyncRange) {
     return this.inRange(this.db.selectFrom('album'), sql.ref('album.updateId'), range)
+      .innerJoin('album_user as owner', (join) =>
+        join.onRef('owner.albumId', '=', 'album.id').on('owner.role', '=', AlbumUserRole.Owner),
+      )
       .leftJoin('fedimmich_remote_asset', 'fedimmich_remote_asset.assetId', 'album.albumThumbnailAssetId')
       .select([
         'album.id',
+        'owner.userId as ownerId',
         'album.albumName',
         'album.description',
         'album.createdAt',
