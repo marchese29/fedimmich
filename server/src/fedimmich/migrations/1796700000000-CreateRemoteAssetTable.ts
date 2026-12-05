@@ -5,6 +5,7 @@ export async function up(db: Kysely<any>): Promise<void> {
   "assetId" uuid NOT NULL,
   "instance" text NOT NULL,
   "remoteId" uuid NOT NULL,
+  "lineHash" text NOT NULL,
   CONSTRAINT "fedimmich_remote_asset_pkey" PRIMARY KEY ("assetId"),
   CONSTRAINT "fedimmich_remote_asset_assetId_fkey" FOREIGN KEY ("assetId") REFERENCES "asset" ("id") ON UPDATE CASCADE ON DELETE CASCADE
 );`.execute(db);

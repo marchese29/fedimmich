@@ -29,9 +29,13 @@ return it. Applying it again moves no `updateId`.
   do: `ownerInstance` on `asset`, `assetInstance` on `link`,
   `thumbnailAssetInstance` on `album`. A remote asset is keyed by its
   owner's instance and its ID there (`fedimmich_remote_asset`).
-- **Edits are replaced whole, under local IDs**, when any differs.
-  Immich's edit triggers keep `isEdited`, so the line's value is not
-  written.
+- **An unchanged asset line writes nothing**: a hash of the applied
+  line is stored with the remote asset. A changed line rewrites the
+  asset, EXIF, files and edits whole, through Immich's own
+  repositories constructed over the pull's transaction. Edits get
+  local IDs, and Immich's triggers keep `isEdited`.
+- **Cycle 17a** moves shadow users and remote albums to the same
+  approach.
 - **Repeated files or edit sequences fail the line's schema**, since
   Postgres would refuse them and fail the batch.
 - **Thumbnail gap**: Immich clears a thumbnail that is not in the album

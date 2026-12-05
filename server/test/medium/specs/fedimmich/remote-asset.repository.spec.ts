@@ -53,12 +53,12 @@ const exif = {
   fps: null,
 };
 
-const input = (ownerId: string, overrides: Partial<RemoteAssetInput> = {}): RemoteAssetInput => {
-  const remoteId = overrides.remoteId ?? randomUUID();
+const input = (ownerId: string): RemoteAssetInput => {
+  const remoteId = randomUUID();
   return {
     instance: OWNER,
     remoteId,
-    asset: {
+    row: {
       ownerId,
       type: AssetType.Image,
       originalPath: `fedimmich://${OWNER}/${remoteId}/original.jpg`,
@@ -84,7 +84,6 @@ const input = (ownerId: string, overrides: Partial<RemoteAssetInput> = {}): Remo
       { sequence: 0, action: AssetEditAction.Crop, parameters: { x: 0, y: 0, width: 5, height: 5 } },
       { sequence: 1, action: AssetEditAction.Rotate, parameters: { angle: 90 } },
     ],
-    ...overrides,
   };
 };
 
@@ -141,7 +140,7 @@ describe(RemoteAssetRepository.name, () => {
       expect(assetId).not.toBe(value.remoteId);
       await expect(sut.find(db, OWNER, value.remoteId)).resolves.toBe(assetId);
       expect(await getAsset(assetId)).toMatchObject({
-        ...value.asset,
+        ...value.row,
         isEdited: true,
         libraryId: null,
       });
@@ -160,7 +159,7 @@ describe(RemoteAssetRepository.name, () => {
       const assetId = await upsert(value);
       const before = await getUpdateIds(assetId);
 
-      await upsert({ ...value, edits: value.edits.toReversed() });
+      await upsert({ ...value, row: { ...value.row, checksum: Buffer.from(value.row.checksum) } });
 
       expect(await getUpdateIds(assetId)).toEqual(before);
     });
@@ -173,7 +172,7 @@ describe(RemoteAssetRepository.name, () => {
 
       await upsert({
         ...value,
-        asset: { ...value.asset, deletedAt, status: AssetStatus.Trashed },
+        row: { ...value.row, deletedAt, status: AssetStatus.Trashed },
         exif: { ...exif, city: 'Lyon' },
       });
 
@@ -193,37 +192,18 @@ describe(RemoteAssetRepository.name, () => {
       expect(await db.selectFrom('asset_exif').select('assetId').where('assetId', '=', assetId).execute()).toEqual([]);
     });
 
-    it('adds, changes and removes files, and leaves an unchanged one alone', async () => {
+    it("replaces the files with the line's", async () => {
       const { ownerId, upsert, getFiles } = await setup();
       const value = input(ownerId);
       const assetId = await upsert(value);
-      const thumbnail = await db
-        .selectFrom('asset_file')
-        .select('updateId')
-        .where('assetId', '=', assetId)
-        .where('type', '=', AssetFileType.Thumbnail)
-        .executeTakeFirstOrThrow();
-
-      const preview = {
-        ...file(AssetFileType.Preview, value.remoteId),
-        path: value.files[0].path.replace('.jpg', '.webp'),
-      };
+      const preview = { ...value.files[0], path: `fedimmich://${OWNER}/${value.remoteId}/preview.webp` };
       const edited = file(AssetFileType.Thumbnail, value.remoteId, true);
-      await upsert({ ...value, files: [preview, value.files[1], edited] });
+
+      await upsert({ ...value, files: [preview, edited] });
 
       expect(await getFiles(assetId)).toEqual(
-        [preview, value.files[1], edited].map(({ type, isEdited, path }) => ({ type, isEdited, path })),
+        [preview, edited].map(({ type, isEdited, path }) => ({ type, isEdited, path })),
       );
-      await upsert({ ...value, files: [value.files[1]] });
-      expect(await getFiles(assetId)).toHaveLength(1);
-      expect(
-        await db
-          .selectFrom('asset_file')
-          .select('updateId')
-          .where('assetId', '=', assetId)
-          .where('type', '=', AssetFileType.Thumbnail)
-          .executeTakeFirstOrThrow(),
-      ).toEqual(thumbnail);
     });
 
     it('replaces changed edits, and clears isEdited when there are none', async () => {
@@ -252,7 +232,7 @@ describe(RemoteAssetRepository.name, () => {
       const second = await upsert({
         ...value,
         instance: 'd.example',
-        asset: { ...value.asset, checksum: Buffer.alloc(20, 7) },
+        row: { ...value.row, checksum: Buffer.alloc(20, 7) },
       });
 
       expect(second).not.toBe(first);
@@ -277,12 +257,13 @@ describe(RemoteAssetRepository.name, () => {
     });
   });
 
-  describe('getHolders', () => {
-    it('returns the home of each album holding the asset or its still, null for a local album', async () => {
+  describe('getAlbumHomes', () => {
+    it('returns the home of each album containing the asset or its still, null for a local album', async () => {
       const { sut, ctx, ownerId, upsert } = await setup();
-      const video = await upsert(input(ownerId, { asset: { ...input(ownerId).asset, type: AssetType.Video } }));
+      const videoValue = input(ownerId);
+      const video = await upsert({ ...videoValue, row: { ...videoValue.row, type: AssetType.Video } });
       const stillValue = input(ownerId);
-      const still = await upsert({ ...stillValue, asset: { ...stillValue.asset, livePhotoVideoId: video } });
+      const still = await upsert({ ...stillValue, row: { ...stillValue.row, livePhotoVideoId: video } });
       const { user } = await ctx.newUser();
       const { album: local } = await ctx.newAlbum({ ownerId: user.id });
       const remote = await db.transaction().execute((trx) =>
@@ -297,16 +278,16 @@ describe(RemoteAssetRepository.name, () => {
           order: AssetOrder.Desc,
         }),
       );
-      await expect(sut.getHolders(db, video)).resolves.toEqual([]);
+      await expect(sut.getAlbumHomes(db, video)).resolves.toEqual([]);
 
       await db.transaction().execute((trx) => sut.link(trx, remote, still));
       await db.transaction().execute((trx) => sut.link(trx, remote, still));
       await ctx.newAlbumAsset({ albumId: local.id, assetId: video });
 
-      const holders = await sut.getHolders(db, video);
-      expect(holders).toHaveLength(2);
-      expect(holders).toEqual(expect.arrayContaining(['b.example', null]));
-      await expect(sut.getHolders(db, still)).resolves.toEqual(['b.example']);
+      const homes = await sut.getAlbumHomes(db, video);
+      expect(homes).toHaveLength(2);
+      expect(homes).toEqual(expect.arrayContaining(['b.example', null]));
+      await expect(sut.getAlbumHomes(db, still)).resolves.toEqual(['b.example']);
     });
   });
 
@@ -315,7 +296,7 @@ describe(RemoteAssetRepository.name, () => {
       const { sut, ctx, ownerId, upsert } = await setup();
       const value = input(ownerId);
       const assetId = await upsert(value);
-      const { checksum } = value.asset;
+      const { checksum } = value.row;
       const { user } = await ctx.newUser();
 
       await expect(sut.hasChecksum(db, ownerId, checksum)).resolves.toBe(true);

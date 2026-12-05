@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
+import { inTransaction } from 'src/fedimmich/transaction.js';
 import { buildRemoteUri, isValidPeer, peerHost } from 'src/fedimmich/uri.js';
 import { DB } from 'src/schema/index.js';
 
@@ -105,11 +106,9 @@ export class ShadowUserRepository {
 
   /** Creates or updates the shadow user, and returns its local user ID. */
   async upsert(trx: Kysely<DB>, input: ShadowUserInput): Promise<string> {
-    if (!trx.isTransaction) {
-      throw new Error('A shadow user is written inside a transaction');
-    }
+    const db = inTransaction<Tables>(trx, 'A shadow user');
     validate(input);
-    return this.write(trx.withTables<Tables>(), input);
+    return this.write(db, input);
   }
 
   /** Deletes the shadow user of `instance` with this remote ID, if there is one. */
