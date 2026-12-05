@@ -47,3 +47,18 @@ return it. Applying it again moves no `updateId`.
 - **For cycle 18**: delete lines still carry bare IDs, and need the
   instance field too. An audit row can name a shadow user or remote
   asset that is already gone.
+
+## Cycle 17a: writing through Immich's repositories (2026-12-05)
+
+Done. Shadow users and remote albums are written through Immich's
+`UserRepository`, `ClusterGroupRepository`, `AlbumRepository` and
+`AlbumUserRepository`, over the pull's transaction.
+
+- **The owner is on the `album` line.** Immich's `AlbumRepository.create`
+  refuses an album without an owner, and an owner arriving later as a
+  `member` line could be skipped. An album line whose owner is not held,
+  or is not the held album's owner, is skipped.
+- **No stored hash here.** Each comparison is small, and a hash would
+  change the email and avatar handling.
+- **An ownerless album from before this change** keeps no owner: its
+  `album` and owner `member` lines are skipped. Dev data only.

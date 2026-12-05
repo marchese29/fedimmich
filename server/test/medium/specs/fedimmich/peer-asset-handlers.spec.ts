@@ -128,9 +128,11 @@ const setup = () => {
   /** A held album whose home is `home`, and its ID there. */
   const newAlbum = async (home = PEER) => {
     const remoteId = randomUUID();
+    const ownerId = await insertShadowUser(db, { instance: home, name: 'Bob' });
     const albumId = await db.transaction().execute((trx) =>
       remoteAlbums.upsert(trx, home, {
         remoteId,
+        ownerId,
         albumName: 'Trip',
         description: null,
         createdAt: new Date(),
