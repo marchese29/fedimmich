@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Kysely, sql } from 'kysely';
+import { Kysely } from 'kysely';
 import { AlbumUserRole, AssetOrder } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
 
@@ -28,6 +28,37 @@ const inTransaction = (trx: Kysely<DB>) => {
   return trx.withTables<Tables>();
 };
 
+type AlbumFields = Omit<RemoteAlbumInput, 'remoteId' | 'updatedAt'>;
+
+const insertAlbum = async (db: Kysely<DB>, fields: AlbumFields & { updatedAt: Date }): Promise<string> => {
+  const { id } = await db.insertInto('album').values(fields).returning('id').executeTakeFirstOrThrow();
+  return id;
+};
+
+const findAlbum = (db: Kysely<DB & Tables>, home: string, remoteId: string) =>
+  db
+    .selectFrom(TABLE)
+    .innerJoin('album', 'album.id', `${TABLE}.albumId`)
+    .select([
+      'album.id',
+      'album.albumName',
+      'album.description',
+      'album.createdAt',
+      'album.albumThumbnailAssetId',
+      'album.isActivityEnabled',
+      'album.order',
+    ])
+    .where(`${TABLE}.home`, '=', home)
+    .where(`${TABLE}.remoteId`, '=', remoteId)
+    .executeTakeFirst();
+
+const same = (a: unknown, b: unknown) =>
+  a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b;
+
+/** True when any field of `next` differs from `current`. */
+const isChanged = <T extends object>(current: T, next: T) =>
+  (Object.keys(next) as (keyof T)[]).some((key) => !same(current[key], next[key]));
+
 /** Albums whose home is another instance, keyed by home and the album's ID there. */
 @Injectable()
 export class RemoteAlbumRepository {
@@ -47,27 +78,15 @@ export class RemoteAlbumRepository {
     const db = inTransaction(trx);
     const { remoteId, updatedAt, ...fields } = input;
 
-    const albumId = await this.find(trx, home, remoteId);
-    if (albumId) {
-      const { albumName, description, createdAt, albumThumbnailAssetId, isActivityEnabled, order } = fields;
-      await db
-        .updateTable('album')
-        .set(fields)
-        .where('id', '=', albumId)
-        .where(
-          sql<boolean>`("albumName", "description", "createdAt", "albumThumbnailAssetId", "isActivityEnabled", "order")
-            IS DISTINCT FROM
-            (${albumName}, ${description}, ${createdAt}::timestamptz, ${albumThumbnailAssetId}::uuid, ${isActivityEnabled}, ${order})`,
-        )
-        .execute();
-      return albumId;
+    const album = await findAlbum(db, home, remoteId);
+    if (album) {
+      if (isChanged(album, fields)) {
+        await db.updateTable('album').set(fields).where('id', '=', album.id).execute();
+      }
+      return album.id;
     }
 
-    const { id } = await db
-      .insertInto('album')
-      .values({ ...fields, updatedAt })
-      .returning('id')
-      .executeTakeFirstOrThrow();
+    const id = await insertAlbum(db, { ...fields, updatedAt });
     await db.insertInto(TABLE).values({ albumId: id, home, remoteId }).execute();
     return id;
   }

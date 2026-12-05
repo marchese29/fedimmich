@@ -13,7 +13,7 @@ import { DB } from 'src/schema/index.js';
 @Injectable()
 export class PeerAlbumHandlers {
   constructor(
-    private albums: RemoteAlbumRepository,
+    private remoteAlbums: RemoteAlbumRepository,
     private shadowUsers: ShadowUserRepository,
     private logger: LoggingRepository,
   ) {
@@ -23,7 +23,7 @@ export class PeerAlbumHandlers {
   // Found by the peer as home, so a peer cannot name another home's album.
   album: LineHandler<AlbumLine> = {
     apply: async (trx, peer, line) => {
-      await this.albums.upsert(trx, peer, {
+      await this.remoteAlbums.upsert(trx, peer, {
         remoteId: line.id,
         albumName: line.name,
         description: line.description,
@@ -43,7 +43,7 @@ export class PeerAlbumHandlers {
           `Skipping member ${line.userId}@${line.instance} of ${peer} album ${line.albumId}: ${reason}`,
         );
 
-      const albumId = await this.albums.find(trx, peer, line.albumId);
+      const albumId = await this.remoteAlbums.find(trx, peer, line.albumId);
       if (!albumId) {
         return skip('album not held');
       }
@@ -54,7 +54,7 @@ export class PeerAlbumHandlers {
       }
 
       // Immich has no ownership transfer, so a second owner, or a demoted one, is a wrong claim.
-      const owner = await this.albums.getOwner(trx, albumId);
+      const owner = await this.remoteAlbums.getOwner(trx, albumId);
       if (line.role === AlbumUserRole.Owner) {
         if (line.instance !== peer) {
           return skip("owner is not the home's user");
@@ -66,7 +66,7 @@ export class PeerAlbumHandlers {
         return skip('owner cannot be demoted');
       }
 
-      await this.albums.upsertMember(trx, albumId, userId, line.role);
+      await this.remoteAlbums.upsertMember(trx, albumId, userId, line.role);
     },
   };
 
