@@ -4,7 +4,7 @@ import { extname } from 'node:path';
 import z from 'zod';
 import { columns } from 'src/database.js';
 import { AssetEditAction } from 'src/dtos/editing.dto.js';
-import { AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import { AlbumUserRole, AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import { buildRemoteUri, isRemote } from 'src/fedimmich/uri.js';
 import { DB } from 'src/schema/index.js';
 
@@ -151,6 +151,9 @@ export type AlbumLine = {
   order: AssetOrder;
 };
 
+/** `userId` is the user's ID on `instance`. */
+export type MemberLine = { albumId: string; userId: string; instance: string; role: AlbumUserRole };
+
 type Line<T extends string, D> = { type: T; data: D; ack?: string };
 
 export type PeerSyncLine =
@@ -159,7 +162,7 @@ export type PeerSyncLine =
   | Line<'asset', AssetLine>
   | Line<'album', AlbumLine>
   | Line<'albumDelete', { albumId: string }>
-  | Line<'member', { albumId: string; userId: string; role: string }>
+  | Line<'member', MemberLine>
   | Line<'memberDelete', { albumId: string; userId: string }>
   | Line<'link', { albumId: string; assetId: string }>
   | Line<'linkDelete', { albumId: string; assetId: string }>

@@ -1,0 +1,232 @@
+import { Kysely } from 'kysely';
+import { randomUUID } from 'node:crypto';
+import { AlbumUserRole, AssetOrder } from 'src/enum.js';
+import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
+import { AlbumLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
+import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { DB } from 'src/schema/index.js';
+import { BaseService } from 'src/services/base.service.js';
+import { newMediumService } from 'test/medium.factory.js';
+import { getKyselyDB, insertShadowUser } from 'test/utils.js';
+
+const THIS = 'a.example';
+const PEER = 'b.example';
+const OTHER = 'c.example';
+const UNTRUSTED = 'd.example';
+
+let db: Kysely<DB>;
+
+beforeAll(async () => {
+  db = await getKyselyDB();
+});
+
+beforeEach(() => {
+  vi.unstubAllEnvs();
+  vi.stubEnv('FEDIMMICH_INSTANCE_NAME', THIS);
+  vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${PEER},${OTHER}`);
+});
+
+const albumLine = (overrides: Partial<AlbumLine> = {}): AlbumLine => ({
+  id: randomUUID(),
+  name: 'Trip',
+  description: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-02T00:00:00.000Z',
+  thumbnailAssetId: null,
+  isActivityEnabled: true,
+  order: AssetOrder.Desc,
+  ...overrides,
+});
+
+const setup = () => {
+  const remoteAlbums = new RemoteAlbumRepository();
+  const sut = new PeerAlbumHandlers(remoteAlbums, new ShadowUserRepository(db), LoggingRepository.create());
+  const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
+
+  const album = (line: AlbumLine, peer = PEER) => db.transaction().execute((trx) => sut.album.apply(trx, peer, line));
+  const member = (line: MemberLine) => db.transaction().execute((trx) => sut.member.apply(trx, PEER, line));
+  const find = (remoteId: string, home = PEER) => remoteAlbums.find(db, home, remoteId);
+  const getAlbum = async (remoteId: string, home = PEER) =>
+    db
+      .selectFrom('album')
+      .selectAll()
+      .where('id', '=', (await find(remoteId, home))!)
+      .executeTakeFirstOrThrow();
+  const getMembers = async (remoteId: string) =>
+    db
+      .selectFrom('album_user')
+      .select(['userId', 'role', 'updateId'])
+      .where('albumId', '=', (await find(remoteId))!)
+      .orderBy('createId')
+      .execute();
+
+  /** A held album of the peer, owned by a shadow user of the peer. */
+  const newAlbum = async () => {
+    const line = albumLine();
+    await album(line);
+    const ownerRemoteId = randomUUID();
+    const owner = await insertShadowUser(db, { instance: PEER, remoteId: ownerRemoteId, name: 'Bob' });
+    await member({ albumId: line.id, userId: ownerRemoteId, instance: PEER, role: AlbumUserRole.Owner });
+    return { albumId: line.id, owner, ownerRemoteId };
+  };
+
+  return { ctx, album, member, find, getAlbum, getMembers, newAlbum };
+};
+
+describe(PeerAlbumHandlers.name, () => {
+  describe('album', () => {
+    it('creates a new album', async () => {
+      const { album, getAlbum } = setup();
+      const line = albumLine({ description: 'Summer' });
+
+      await album(line);
+
+      expect(await getAlbum(line.id)).toMatchObject({
+        albumName: 'Trip',
+        description: 'Summer',
+        createdAt: new Date(line.createdAt),
+        updatedAt: new Date(line.updatedAt),
+        albumThumbnailAssetId: null,
+      });
+    });
+
+    it('updates a changed album', async () => {
+      const { album, getAlbum } = setup();
+      const line = albumLine();
+      await album(line);
+
+      await album({ ...line, name: 'Holiday', isActivityEnabled: false });
+
+      expect(await getAlbum(line.id)).toMatchObject({ albumName: 'Holiday', isActivityEnabled: false });
+    });
+
+    it('keeps the updateId of an unchanged album', async () => {
+      const { album, getAlbum } = setup();
+      const line = albumLine();
+      await album(line);
+      const { updateId } = await getAlbum(line.id);
+
+      await album({ ...line, updatedAt: '2026-03-01T00:00:00.000Z' });
+
+      expect(await getAlbum(line.id)).toMatchObject({ updateId });
+    });
+
+    it('gives the same remote ID from two homes two albums', async () => {
+      const { album, getAlbum } = setup();
+      const line = albumLine();
+
+      await album(line);
+      await album({ ...line, name: 'Other' }, OTHER);
+
+      expect(await getAlbum(line.id)).toMatchObject({ albumName: 'Trip' });
+      expect(await getAlbum(line.id, OTHER)).toMatchObject({ albumName: 'Other' });
+    });
+  });
+
+  describe('member', () => {
+    it("adds the peer's owner", async () => {
+      const { getMembers, newAlbum } = setup();
+
+      const { albumId, owner } = await newAlbum();
+
+      expect(await getMembers(albumId)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
+    });
+
+    it('adds a local user', async () => {
+      const { ctx, member, getMembers, newAlbum } = setup();
+      const { albumId } = await newAlbum();
+      const { user } = await ctx.newUser();
+
+      await member({ albumId, userId: user.id, instance: THIS, role: AlbumUserRole.Editor });
+
+      expect(await getMembers(albumId)).toContainEqual(
+        expect.objectContaining({ userId: user.id, role: AlbumUserRole.Editor }),
+      );
+    });
+
+    it.each([
+      ['a shadow user of the peer', PEER],
+      ['an indirect shadow user', UNTRUSTED],
+    ])('adds %s', async (_, instance) => {
+      const { member, getMembers, newAlbum } = setup();
+      const { albumId } = await newAlbum();
+      const remoteId = randomUUID();
+      const userId = await insertShadowUser(db, { instance, remoteId, name: 'Carol' });
+
+      await member({ albumId, userId: remoteId, instance, role: AlbumUserRole.Viewer });
+
+      expect(await getMembers(albumId)).toContainEqual(expect.objectContaining({ userId, role: AlbumUserRole.Viewer }));
+    });
+
+    it('skips a member of an album not held', async () => {
+      const { ctx, member } = setup();
+      const { user } = await ctx.newUser();
+      const albumId = randomUUID();
+
+      await member({ albumId, userId: user.id, instance: THIS, role: AlbumUserRole.Editor });
+
+      expect(await db.selectFrom('album_user').select('albumId').where('userId', '=', user.id).execute()).toEqual([]);
+    });
+
+    it.each([
+      ['an unknown local user', THIS, () => randomUUID()],
+      ['an unknown remote user', OTHER, () => randomUUID()],
+      [
+        'a shadow user named as a local user',
+        THIS,
+        () => insertShadowUser(db, { instance: PEER, remoteId: randomUUID(), name: 'Eve' }),
+      ],
+    ])('skips %s', async (_, instance, newUserId) => {
+      const { member, getMembers, newAlbum } = setup();
+      const { albumId, owner } = await newAlbum();
+
+      await member({ albumId, userId: await newUserId(), instance, role: AlbumUserRole.Editor });
+
+      expect(await getMembers(albumId)).toMatchObject([{ userId: owner }]);
+    });
+
+    it('skips an owner from another instance', async () => {
+      const { album, member, getMembers } = setup();
+      const line = albumLine();
+      await album(line);
+      const remoteId = randomUUID();
+      await insertShadowUser(db, { instance: OTHER, remoteId, name: 'Carol' });
+
+      await member({ albumId: line.id, userId: remoteId, instance: OTHER, role: AlbumUserRole.Owner });
+
+      expect(await getMembers(line.id)).toEqual([]);
+    });
+
+    it('skips a second owner, and a demoted owner', async () => {
+      const { member, getMembers, newAlbum } = setup();
+      const { albumId, owner, ownerRemoteId } = await newAlbum();
+      const remoteId = randomUUID();
+      await insertShadowUser(db, { instance: PEER, remoteId, name: 'Mallory' });
+
+      await member({ albumId, userId: remoteId, instance: PEER, role: AlbumUserRole.Owner });
+      await member({ albumId, userId: ownerRemoteId, instance: PEER, role: AlbumUserRole.Editor });
+
+      expect(await getMembers(albumId)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
+    });
+
+    it("changes a member's role, and keeps the updateId of an unchanged one", async () => {
+      const { ctx, member, getMembers, newAlbum } = setup();
+      const { albumId } = await newAlbum();
+      const { user } = await ctx.newUser();
+      const line = { albumId, userId: user.id, instance: THIS, role: AlbumUserRole.Editor };
+      await member(line);
+      const [, before] = await getMembers(albumId);
+
+      await member(line);
+      const [, unchanged] = await getMembers(albumId);
+      await member({ ...line, role: AlbumUserRole.Viewer });
+      const [, changed] = await getMembers(albumId);
+
+      expect(unchanged).toEqual(before);
+      expect(changed).toMatchObject({ userId: user.id, role: AlbumUserRole.Viewer });
+      expect(changed.updateId).not.toBe(before.updateId);
+    });
+  });
+});

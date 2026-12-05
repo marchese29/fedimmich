@@ -64,6 +64,19 @@ export class ShadowUserRepository {
       .executeTakeFirst();
   }
 
+  /** True when `userId` is a user of this instance, not a shadow user. */
+  async isLocal(trx: Kysely<DB>, userId: string): Promise<boolean> {
+    const row = await trx
+      .withTables<Tables>()
+      .selectFrom('user')
+      .leftJoin(TABLE, `${TABLE}.userId`, 'user.id')
+      .select('user.id')
+      .where('user.id', '=', userId)
+      .where(`${TABLE}.userId`, 'is', null)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
   async isShadow(userId: string): Promise<boolean> {
     return (await this.get(userId)) !== undefined;
   }

@@ -201,7 +201,7 @@ describe(PeerSyncService.name, () => {
 
   describe('backfill and updates', () => {
     it('sends an album joined after the cursors whole, up to each cursor', async () => {
-      const { ctx, db, newScopeAlbum, link, pull } = setup();
+      const { ctx, db, peer, newScopeAlbum, link, pull } = setup();
       const { user: owner } = await ctx.newUser();
       const { user: member } = await ctx.newUser();
       const { album } = await ctx.newAlbum({ ownerId: owner.id });
@@ -241,8 +241,9 @@ describe(PeerSyncService.name, () => {
       expect(memberBackfill.map((line) => (line.type === 'member' ? line.data.userId : line.type)).toSorted()).toEqual(
         [owner.id, member.id, 'ack'].toSorted(),
       );
+      expect(ofType(memberBackfill, 'member').map((line) => line.data.instance)).toEqual(['a.example', 'a.example']);
       expect(memberBackfill.at(-1)?.ack).toBe(toAck('memberBackfill', joinId, 'complete'));
-      const joined = ofType(lines, 'member').filter((line) => line.data.userId === first.peerUser);
+      const joined = ofType(lines, 'member').filter((line) => line.data.instance === peer);
       expect(joined.map((line) => ackType(line))).toEqual(['member']);
 
       const linkBackfill = backfill('linkBackfill');
@@ -336,7 +337,8 @@ describe(PeerSyncService.name, () => {
       });
       expect(ofType(lines, 'user').filter((line) => line.data.id === remoteId)).toHaveLength(1);
       const assetAt = lines.findIndex((line) => line.type === 'asset' && line.data.id === foreign.id);
-      const memberAt = lines.findIndex((line) => line.type === 'member' && line.data.userId === coMember);
+      const memberAt = lines.findIndex((line) => line.type === 'member' && line.data.userId === remoteId);
+      expect(lines[memberAt]?.data).toMatchObject({ albumId: album.id, userId: remoteId, instance: other });
       expect(userAt).toBeLessThan(assetAt);
       expect(assetAt).toBeLessThan(memberAt);
 
