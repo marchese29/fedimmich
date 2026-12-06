@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { ReadableStream } from 'node:stream/web';
+import { Agent, Dispatcher, Response, fetch } from 'undici';
 import { instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js';
 import {
   FEDERATION_PATH,
@@ -11,7 +12,6 @@ import {
 } from 'src/fedimmich/federation-api.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { signRequest } from 'src/fedimmich/signature.js';
-import { Agent, Dispatcher, Response, fetch } from 'undici';
 
 const SILENCE_CODES = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
 
