@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Insertable, Kysely } from 'kysely';
+import { Insertable, Kysely, sql } from 'kysely';
 import { createHash } from 'node:crypto';
 import { notRemote } from 'src/fedimmich/not-remote.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
@@ -133,6 +133,50 @@ export class RemoteAssetRepository {
     }
 
     return localId;
+  }
+
+  /** Up to `limit` assets of instances not in `trusted` that no album holds, directly or as the video half of a still. */
+  async getUnlinkedOfUnlisted(db: Kysely<DB>, trusted: string[], limit: number): Promise<string[]> {
+    const rows = await db
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .select(`${TABLE}.assetId`)
+      .where(`${TABLE}.instance`, '<>', sql<string>`all(${trusted})`)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('album_asset')
+              .select('album_asset.assetId')
+              .whereRef('album_asset.assetId', '=', `${TABLE}.assetId`),
+          ),
+        ),
+      )
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('asset as still')
+              .innerJoin('album_asset as held', 'held.assetId', 'still.id')
+              .select('still.id')
+              .whereRef('still.livePhotoVideoId', '=', `${TABLE}.assetId`),
+          ),
+        ),
+      )
+      .limit(limit)
+      .execute();
+    return rows.map(({ assetId }) => assetId);
+  }
+
+  /** Deletes the assets, and returns the paths of their originals and files. */
+  async deleteAll(db: Kysely<DB>, ids: string[]): Promise<string[]> {
+    if (ids.length === 0) {
+      return [];
+    }
+    const originals = await db.selectFrom('asset').select('originalPath').where('id', 'in', ids).execute();
+    const files = await db.selectFrom('asset_file').select('path').where('assetId', 'in', ids).execute();
+    await db.deleteFrom('asset').where('id', 'in', ids).execute();
+    return [...originals.map(({ originalPath }) => originalPath), ...files.map(({ path }) => path)];
   }
 
   /** True when the asset was not yet in the album. */

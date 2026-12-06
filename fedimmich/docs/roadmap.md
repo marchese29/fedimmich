@@ -210,12 +210,17 @@ Notes for when these epics are broken down:
   - Its cursors must be cleared. Otherwise, if it is listed again within
     30 days, the `user` cursor has already passed those users and their
     avatars stay blank.
-  - "Holds cursors and is not on the list" marks a departed instance,
-    with no new table. An instance unlisted right after a `reset` holds
-    none and is missed.
+  - Every start sweeps every instance that is not on the list, with no
+    marker and no new table. This also covers an instance unlisted right
+    after a `reset`. Each step does nothing when there is nothing to do,
+    so a crash partway is repaired by the next start.
+  - Albums homed at an unlisted instance are deleted, with the assets
+    its users own that no album holds.
   - The sweep must not run during a pull: an indirect user whose member
     line is in a later batch would be deleted as unused. So it runs at
-    startup, before any pull loop starts.
+    startup, before any pull loop starts, and it holds every trusted
+    instance's pull lock so a second microservices process cannot pull
+    meanwhile.
 
 ### Epic 4 tasks
 
@@ -239,7 +244,7 @@ pulls), in either order. Then 8 to 13.
 | 10 | Notifications | Raise `AlbumInvite` when the stream adds a local user to a shadow album, and `AlbumUpdate` for its local members when it adds assets. Not for the assets that arrive with a new album. | ½ day |
 | 11 | Shared-link refusal | `create` in `services/shared-link.service.ts` refuses an album that has a `fedimmich_remote_album` row. | ½ day |
 | 12 | Three-instance spec | Dan shares an album with Bob and Carol. B and C list the album, its members and its assets. B holds Carol as an indirect shadow user. A rename, an added asset and a removed member arrive. | 1 day |
-| 13 | Departed instances | At startup, for each instance that left the trusted list (note above): delete its shadow users that are in no album and own no asset, empty the avatar of the rest and evict the cached files, and clear its cursors. Medium tests. | 1 day |
+| 13 | Departed instances | At startup, for every instance not on the trusted list (note above): delete its albums and the assets no album holds, delete its shadow users that are in no album and own no asset, empty the avatar of the rest and evict the cached files, and clear its cursors. Holds every trusted instance's pull lock meanwhile. Medium tests. | 2 days |
 
 Notes:
 
@@ -431,7 +436,7 @@ path of every file read.
 | 19a | Epic 4 task 9: the sync route holds its response. The trigger migration, the listener for the database's notifications, and the hold. | None; a fork migration adds triggers to eight Immich tables | Medium tests: a held response answers when a row changes, and with a bare `complete` when none does | 1½ days |
 | 19b | Epic 4 tasks 8 and 12: the streaming call in the peer client, the pull loop, and the three-instance spec. | None | Dan shares an album on A, and B and C list it, in a spec | 2½ days |
 | 20 | Epic 4 tasks 10 and 11: notifications, shared-link refusal. | One small edit | A test per change | 1 day |
-| 21 | Epic 4 task 13: departed instances. | None | Medium tests show a departed instance's unused shadow users deleted, the rest without avatars, and its cursors cleared | 1 day |
+| 21 | Epic 4 task 13: departed instances. | None | Medium tests show a departed instance's albums and unlinked assets deleted, its unused shadow users deleted, the rest without avatars, and its cursors cleared | 2 days |
 
 The design's authority rule, under Applying a pulled stream, is the
 thing to review most closely. It decides which rows another instance
