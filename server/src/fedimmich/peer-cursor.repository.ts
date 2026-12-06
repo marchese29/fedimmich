@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { PeerAck, toAck } from 'src/fedimmich/peer-sync-payload.js';
 import { DB } from 'src/schema/index.js';
@@ -37,6 +37,16 @@ export class PeerCursorRepository {
       .values(acks.map((ack) => ({ instance, type: ack.type, ack: toAck(ack.type, ack.updateId, ack.extraId) })))
       .onConflict((oc) => oc.columns(['instance', 'type']).doUpdateSet((eb) => ({ ack: eb.ref('excluded.ack') })))
       .execute();
+  }
+
+  /** Deletes the cursors of every instance not in `trusted`, and returns how many rows went. */
+  async clearExcept(trusted: string[]): Promise<number> {
+    const result = await this.db
+      .withTables<Tables>()
+      .deleteFrom(TABLE)
+      .where('instance', '<>', sql<string>`all(${trusted})`)
+      .executeTakeFirst();
+    return Number(result.numDeletedRows);
   }
 
   async clear(trx: Kysely<DB>, instance: string): Promise<void> {

@@ -2,6 +2,7 @@ import { Injectable, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/com
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ImmichWorker } from 'src/enum.js';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { DepartedInstanceSweep } from 'src/fedimmich/departed-instances.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerPullLock } from 'src/fedimmich/peer-pull-lock.js';
@@ -22,6 +23,7 @@ export class PeerPullService implements OnApplicationBootstrap, OnModuleDestroy 
 
   private stopping = new AbortController();
   private loops: Promise<void>[] = [];
+  private starting: Promise<void> = Promise.resolve();
 
   constructor(
     private configRepository: ConfigRepository,
@@ -30,6 +32,7 @@ export class PeerPullService implements OnApplicationBootstrap, OnModuleDestroy 
     private cursors: PeerCursorRepository,
     private applier: PeerSyncApplier,
     private lock: PeerPullLock,
+    private sweep: DepartedInstanceSweep,
   ) {
     this.logger.setContext(PeerPullService.name);
   }
@@ -42,12 +45,40 @@ export class PeerPullService implements OnApplicationBootstrap, OnModuleDestroy 
     if (!instanceName) {
       return;
     }
-    this.loops = trustedInstances.map((peer) => this.loop(peer));
+    this.starting = this.start(trustedInstances);
   }
 
   async onModuleDestroy() {
     this.stopping.abort();
+    await this.starting;
     await Promise.allSettled(this.loops);
+  }
+
+  /** Sweeps what departed instances left behind, holding every pull lock so no other process pulls meanwhile. */
+  private async start(trusted: string[]) {
+    const { signal } = this.stopping;
+    const held: string[] = [];
+    try {
+      for (const peer of [...trusted].sort()) {
+        await this.lock.acquire(peer, signal);
+        held.push(peer);
+      }
+      await this.sweep.run(trusted);
+    } catch (error) {
+      if (signal.aborted) {
+        return;
+      }
+      this.logger.warn(`Sweeping departed instances failed: ${messageOf(error)}`);
+    } finally {
+      for (const peer of held) {
+        await this.lock.release(peer).catch((error: unknown) => {
+          this.logger.debug(`Could not release the pull lock for ${peer}: ${messageOf(error)}`);
+        });
+      }
+    }
+    if (!signal.aborted) {
+      this.loops = trusted.map((peer) => this.loop(peer));
+    }
   }
 
   /** Pulls until the peer's stream completes. False when another process holds the peer. */

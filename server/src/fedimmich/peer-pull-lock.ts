@@ -20,6 +20,19 @@ export class PeerPullLock implements OnModuleDestroy {
     return row.locked as boolean;
   }
 
+  /** Waits for the lock. Rejects when `signal` aborts. */
+  async acquire(peer: string, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const query = this.connection()`SELECT pg_advisory_lock(${PEER_PULL_LOCK}, hashtext(${peer}))`.execute();
+    const cancel = () => void query.cancel();
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      await query;
+    } finally {
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+
   async release(peer: string): Promise<void> {
     await this.connection()`SELECT pg_advisory_unlock(${PEER_PULL_LOCK}, hashtext(${peer}))`;
   }

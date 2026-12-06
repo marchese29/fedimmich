@@ -223,6 +223,14 @@ is read from the list each time it matters. Adding the instance to the
 list makes the same row an ordinary shadow user, and removing it makes
 the row indirect again, with nothing to update.
 
+What a start does for an instance that is not on the list: it deletes
+the albums homed there and the assets its users own that no album
+holds, deletes its shadow users that are in no album and own no asset,
+empties the avatar of the rest and evicts the cached file, and clears
+its cursors. It runs before the pull loops, holding every trusted
+instance's pull lock. Assets owned by a listed instance's users are
+never touched.
+
 Example: A is peered with B and with C; B and C are not peered. Dan (A)
 owns album X, Bob (B) contributed a photo, Carol (C) is a member.
 
