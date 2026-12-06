@@ -16,6 +16,7 @@ import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
+import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { PeerUserHandlers } from 'src/fedimmich/peer-user-handlers.js';
@@ -73,6 +74,7 @@ export const fedimmichProviders: Provider[] = [
   PeerCursorRepository,
   PeerSyncRepository,
   PeerSyncService,
+  PeerSyncWaker,
   PeerUserHandlers,
   PeerAlbumHandlers,
   PeerAssetHandlers,

@@ -221,7 +221,7 @@ Notes for when these epics are broken down:
 
 About 18½ days. All new files, apart from task 11, which changes Immich
 code (paths relative to `server/src/`), and task 9, whose migration
-adds triggers to five of Immich's tables. Order: 1 first.
+adds triggers to eight of Immich's tables. Order: 1 first.
 Then 2 and 3 (the instance that sends) and 4 to 7 (the instance that
 pulls), in either order. Then 8 to 13.
 
@@ -235,7 +235,7 @@ pulls), in either order. Then 8 to 13.
 | 6 | Applying albums and assets | `fedimmich_remote_album` (album ID, home instance, remote ID) and a remote-asset table (asset ID, owner's instance, remote ID), with their repositories. `album`, `member`, `asset` and `link` lines, in that order: albums, members, assets with their file rows, EXIF and edit records, and links. Each handler turns remote IDs into local ones. The sending side sends the remote IDs of shadow albums and remote assets. No deletes. Medium tests per row of the design's authority table. | 3½ days |
 | 7 | Applying removals | `albumDelete`, `memberDelete` and `linkDelete` lines, found by remote ID. Remote asset rows are kept; a sweep for unlinked ones is left for a later design. The album is deleted by `albumDelete`, which the home sends when the last of this instance's users leaves, and when its owner's user is deleted. Medium tests. | 1½ days |
 | 8 | Pull loop | A streaming call in the peer client. A loop per instance on the trusted-instance list, in the microservices worker: read the cursors, apply the stream batch by batch through task 4, and ask again. One loop per instance, each pull under a Postgres advisory lock. A backoff while the instance is unreachable. | 1½ days |
-| 9 | Long polling | The sync route holds a response that would carry no line, and answers with a bare `complete` after about 25 seconds. A fork migration adds a statement trigger that sends a Postgres notification to `user`, `asset`, `album`, `album_user` and `album_asset`. A listener in the API worker wakes held responses, which run the stream's queries again. | 1½ days |
+| 9 | Long polling | The sync route holds a response that would carry no line, and answers with a bare `complete` after about 25 seconds. A fork migration adds a statement trigger that sends a Postgres notification to `user`, `asset`, `asset_exif`, `asset_file`, `asset_edit`, `album`, `album_user` and `album_asset`. A listener in the API worker wakes held responses, which run the stream's queries again. | 1½ days |
 | 10 | Notifications | Raise `AlbumInvite` when the stream adds a local user to a shadow album, and `AlbumUpdate` for its local members when it adds assets. Not for the assets that arrive with a new album. | ½ day |
 | 11 | Shared-link refusal | `create` in `services/shared-link.service.ts` refuses an album that has a `fedimmich_remote_album` row. | ½ day |
 | 12 | Three-instance spec | Dan shares an album with Bob and Carol. B and C list the album, its members and its assets. B holds Carol as an indirect shadow user. A rename, an added asset and a removed member arrive. | 1 day |
@@ -428,7 +428,7 @@ path of every file read.
 | 17 | Epic 4 task 6: applying albums and members, then assets and links. No deletes. | None | Medium tests apply a stream, and Immich's album API returns the shadow album and its assets | 3½ days |
 | 17a | Cleanup: `ShadowUserRepository` and `RemoteAlbumRepository` write `user`, `cluster_group`, `album` and `album_user` rows with hand-written SQL. Write through Immich's own repositories, constructed over the caller's transaction, keeping the per-field comparisons. The `album` line names its owner, since Immich's `AlbumRepository.create` needs one. | Two small additive methods: `UserRepository.updateWithDeleted`, `AlbumUserRepository.upsert` | The existing medium tests pass, with no `updateId` moved by an unchanged line | 1 day |
 | 18 | Epic 4 task 7: applying removals. | None | A removed link, member and album are gone; the remote asset rows stay | 1 day |
-| 19a | Epic 4 task 9: the sync route holds its response. The trigger migration, the listener for the database's notifications, and the hold. | None; a fork migration adds triggers to five Immich tables | Medium tests: a held response answers when a row changes, and with a bare `complete` when none does | 1½ days |
+| 19a | Epic 4 task 9: the sync route holds its response. The trigger migration, the listener for the database's notifications, and the hold. | None; a fork migration adds triggers to eight Immich tables | Medium tests: a held response answers when a row changes, and with a bare `complete` when none does | 1½ days |
 | 19b | Epic 4 tasks 8 and 12: the streaming call in the peer client, the pull loop, and the three-instance spec. | None | Dan shares an album on A, and B and C list it, in a spec | 2½ days |
 | 20 | Epic 4 tasks 10 and 11: notifications, shared-link refusal. | One small edit | A test per change | 1 day |
 | 21 | Epic 4 task 13: departed instances. | None | Medium tests show a departed instance's unused shadow users deleted, the rest without avatars, and its cursors cleared | 1 day |

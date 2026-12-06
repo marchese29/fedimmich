@@ -431,7 +431,8 @@ is a finite JSON-lines response (verified, `services/sync.service.ts`).
   backoff.
 - **Waking a held response**: the database announces changes. The fork
   adds a statement trigger to each table the stream's cursors read
-  (`user`, `asset`, `album`, `album_user`, `album_asset`), and each
+  (`user`, `asset`, `asset_exif`, `asset_file`, `asset_edit`, `album`,
+  `album_user`, `album_asset`), and each
   trigger sends a Postgres notification. The source listens on one
   connection. A notification makes each held response run the stream's
   queries once, about half a second later, so a burst of writes is one
