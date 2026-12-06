@@ -1,14 +1,28 @@
 import { Injectable } from '@nestjs/common';
+import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
+import { ReadableStream } from 'node:stream/web';
 import { instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js';
 import {
   FEDERATION_PATH,
   FederationErrorCode,
-  PEER_STREAM_MAX_LINE_BYTES,
   PEER_STREAM_SILENCE_MS,
   PEER_TIMEOUT_MS,
 } from 'src/fedimmich/federation-api.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { signRequest } from 'src/fedimmich/signature.js';
+import { Agent, Dispatcher, Response, fetch } from 'undici';
+
+const SILENCE_CODES = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
+
+const wentSilent = (error: unknown): boolean => {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (SILENCE_CODES.has((cause as { code?: string }).code ?? '')) {
+      return true;
+    }
+  }
+  return false;
+};
 
 /** This instance has no name, so it cannot sign. */
 export class NoInstanceNameError extends Error {}
@@ -34,23 +48,19 @@ export type PeerRequest = { method: 'GET' | 'POST'; path: string; body?: unknown
 /** Makes signed calls to the federation API of instances on the trusted-instance list. */
 @Injectable()
 export class PeerClient {
-  /** How long a stream may wait on the peer. */
+  /** How long a stream may wait on the peer. Read when the first stream starts. */
   silenceMs = PEER_STREAM_SILENCE_MS;
+  private streamAgent?: Agent;
 
   constructor(private instanceKeyRepository: InstanceKeyRepository) {}
 
   async call<T>(instance: string, request: PeerRequest): Promise<T> {
     const response = await this.send(instance, request, AbortSignal.timeout(PEER_TIMEOUT_MS));
-    let parsed: unknown;
     try {
-      parsed = await response.json();
+      return (await response.json()) as T;
     } catch {
-      // Not JSON: refused below.
-    }
-    if (parsed === undefined) {
       throw new PeerResponseError(`${instance} answered with a body that is not JSON`, response.status);
     }
-    return parsed as T;
   }
 
   /**
@@ -58,98 +68,50 @@ export class PeerClient {
   `silenceMs`, which does not count the time the caller spends between lines.
   */
   async *stream(instance: string, request: PeerRequest, signal?: AbortSignal): AsyncGenerator<unknown> {
-    const controller = new AbortController();
-    let silent = false;
-    let timer: NodeJS.Timeout | undefined;
-    const disarm = () => clearTimeout(timer);
-    const arm = () => {
-      disarm();
-      timer = setTimeout(() => {
-        silent = true;
-        controller.abort();
-      }, this.silenceMs);
-    };
-    const abort = () => controller.abort(signal?.reason);
-    if (signal?.aborted) {
-      abort();
-    }
-    signal?.addEventListener('abort', abort, { once: true });
-
-    const fail = (error: unknown) => {
-      const reason = silent ? 'went silent' : 'could not be read';
-      return new PeerResponseError(`${instance} ${reason}`, undefined, { cause: error });
-    };
-
+    this.streamAgent ??= new Agent({ headersTimeout: this.silenceMs, bodyTimeout: this.silenceMs });
+    let response: Response;
     try {
-      arm();
-      let response: Response;
-      try {
-        response = await this.send(instance, request, controller.signal);
-      } catch (error) {
-        throw silent ? fail(error) : error;
-      } finally {
-        disarm();
+      response = await this.send(instance, request, signal, this.streamAgent);
+    } catch (error) {
+      if (wentSilent(error)) {
+        throw new PeerResponseError(`${instance} went silent`, undefined, { cause: error });
       }
+      throw error;
+    }
 
-      const reader = response.body!.getReader();
-      const decoder = new TextDecoder();
-      let pending: Buffer[] = [];
-      let pendingBytes = 0;
-      const parse = (bytes: Buffer): unknown => {
+    const input = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+    const lines = createInterface({ input, crlfDelay: Infinity });
+    try {
+      for await (const line of lines) {
+        if (line.length === 0) {
+          continue;
+        }
+        let value: unknown;
         try {
-          return JSON.parse(decoder.decode(bytes)) as unknown;
+          value = JSON.parse(line);
         } catch (error) {
           throw new PeerResponseError(`${instance} sent a line that is not JSON`, undefined, { cause: error });
         }
-      };
-
-      for (;;) {
-        let result: ReadableStreamReadResult<Uint8Array>;
-        arm();
-        try {
-          result = await reader.read();
-        } catch (error) {
-          throw fail(error);
-        } finally {
-          disarm();
-        }
-        if (result.done) {
-          break;
-        }
-
-        const chunk = Buffer.from(result.value);
-        let start = 0;
-        for (let end = chunk.indexOf(0x0a); end !== -1; end = chunk.indexOf(0x0a, start)) {
-          if (pendingBytes + end - start > PEER_STREAM_MAX_LINE_BYTES) {
-            throw new PeerResponseError(`${instance} sent a line longer than ${PEER_STREAM_MAX_LINE_BYTES} bytes`);
-          }
-          const line = Buffer.concat([...pending, chunk.subarray(start, end)]);
-          pending = [];
-          pendingBytes = 0;
-          start = end + 1;
-          if (line.length > 0) {
-            yield parse(line);
-          }
-        }
-        pendingBytes += chunk.length - start;
-        if (pendingBytes > PEER_STREAM_MAX_LINE_BYTES) {
-          throw new PeerResponseError(`${instance} sent a line longer than ${PEER_STREAM_MAX_LINE_BYTES} bytes`);
-        }
-        pending.push(chunk.subarray(start));
+        yield value;
       }
-
-      const last = Buffer.concat(pending);
-      if (last.length > 0) {
-        yield parse(last);
+    } catch (error) {
+      if (error instanceof PeerResponseError) {
+        throw error;
       }
+      const reason = wentSilent(error) ? 'went silent' : 'could not be read';
+      throw new PeerResponseError(`${instance} ${reason}`, undefined, { cause: error });
     } finally {
-      disarm();
-      signal?.removeEventListener('abort', abort);
-      controller.abort();
+      lines.close();
+      input.destroy();
     }
   }
 
-  private async send(instance: string, { method, path, body }: PeerRequest, signal: AbortSignal): Promise<Response> {
+  private async send(
+    instance: string,
+    { method, path, body }: PeerRequest,
+    signal?: AbortSignal,
+    dispatcher?: Dispatcher,
+  ): Promise<Response> {
     const settings = parseFedimmichSettings();
     if (!settings.instanceName) {
       throw new NoInstanceNameError('This instance has no name');
@@ -174,6 +136,7 @@ export class PeerClient {
         body: bytes,
         redirect: 'error',
         signal,
+        dispatcher,
       });
     } catch (error) {
       throw new PeerResponseError(`${instance} could not be reached`, undefined, { cause: error });

@@ -18,21 +18,6 @@ export const instances = {
 
 const password = 'password';
 
-/** Runs `check` until it stops throwing, or throws its last error after `timeoutMs`. */
-export const eventually = async <T>(check: () => Promise<T> | T, timeoutMs: number, intervalMs = 500): Promise<T> => {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    try {
-      return await check();
-    } catch (error) {
-      if (Date.now() >= deadline) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, intervalMs));
-    }
-  }
-};
-
 const login = async ({ url }: Instance, email: string, password: string): Promise<Login | undefined> => {
   const { status, body } = await request(url).post('/api/auth/login').send({ email, password });
   return status === 201 ? { userId: body.userId, accessToken: body.accessToken } : undefined;

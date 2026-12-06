@@ -57,24 +57,22 @@ export class PeerPullService implements OnApplicationBootstrap, OnModuleDestroy 
     }
 
     // Losing the lock ends this pull only, so the loop can take the lock again.
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    if (signal.aborted) {
-      abort();
-    }
-    signal.addEventListener('abort', abort, { once: true });
-    const forgetLost = this.lock.onLost(abort);
+    const lost = new AbortController();
+    const forgetLost = this.lock.onLost(() => lost.abort());
 
     try {
       const cursors = await this.cursors.get(peer);
-      const lines = this.client.stream(peer, { method: 'POST', path: '/sync', body: { cursors } }, controller.signal);
+      const lines = this.client.stream(
+        peer,
+        { method: 'POST', path: '/sync', body: { cursors } },
+        AbortSignal.any([signal, lost.signal]),
+      );
       if (!(await this.applier.apply(peer, lines))) {
         throw new Error(`${peer} ended its stream before it was complete`);
       }
       return true;
     } finally {
       forgetLost();
-      signal.removeEventListener('abort', abort);
       await this.lock.release(peer).catch((error: unknown) => {
         this.logger.debug(`Could not release the pull lock for ${peer}: ${messageOf(error)}`);
       });
