@@ -133,6 +133,57 @@ export class ShadowUserRepository {
     return true;
   }
 
+  /** Hard-deletes up to `limit` shadow users of instances not in `trusted` that are in no album and own no asset, and returns their avatar paths. */
+  async deleteUnusedOfUnlisted(trusted: string[], limit: number): Promise<string[]> {
+    const rows = await this.db
+      .deleteFrom('user')
+      .where('user.id', 'in', (eb) =>
+        eb
+          .selectFrom(TABLE)
+          .select(`${TABLE}.userId`)
+          .where(`${TABLE}.instance`, '<>', sql<string>`all(${trusted})`)
+          .where((eb) =>
+            eb.not(
+              eb.exists(
+                eb
+                  .selectFrom('album_user')
+                  .select('album_user.userId')
+                  .whereRef('album_user.userId', '=', `${TABLE}.userId`),
+              ),
+            ),
+          )
+          .where((eb) =>
+            eb.not(
+              eb.exists(eb.selectFrom('asset').select('asset.id').whereRef('asset.ownerId', '=', `${TABLE}.userId`)),
+            ),
+          )
+          .limit(limit),
+      )
+      .returning('profileImagePath')
+      .execute();
+    return rows.map(({ profileImagePath }) => profileImagePath);
+  }
+
+  /** Empties the avatar of every shadow user of an instance not in `trusted`, and returns the old paths. */
+  async clearAvatarsOfUnlisted(trusted: string[]): Promise<string[]> {
+    const rows = await this.db
+      .with('old', (db) =>
+        db
+          .selectFrom('user')
+          .innerJoin(TABLE, `${TABLE}.userId`, 'user.id')
+          .select(['user.id', 'user.profileImagePath as path'])
+          .where(`${TABLE}.instance`, '<>', sql<string>`all(${trusted})`)
+          .where('user.profileImagePath', '<>', ''),
+      )
+      .updateTable('user')
+      .from('old')
+      .set({ profileImagePath: '', profileChangedAt: sql`now()` })
+      .whereRef('user.id', '=', 'old.id')
+      .returning('old.path')
+      .execute();
+    return rows.map(({ path }) => path);
+  }
+
   private async write(trx: FedimmichDB, input: ShadowUserInput): Promise<string> {
     const { instance, remoteId, name } = input;
     const handle = `${remoteId}@${peerHost(instance)}`;

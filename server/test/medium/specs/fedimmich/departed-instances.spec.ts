@@ -4,7 +4,9 @@ import { AssetFileType, AssetType } from 'src/enum.js';
 import { DepartedInstanceSweep } from 'src/fedimmich/departed-instances.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
+import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -27,6 +29,8 @@ const setup = () => {
     db,
     { evict } as unknown as Resolver,
     new RemoteAlbumRepository(),
+    new RemoteAssetRepository(),
+    new ShadowUserRepository(db),
     new PeerCursorRepository(db),
     LoggingRepository.create(),
   );
