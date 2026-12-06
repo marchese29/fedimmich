@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { IncomingMessage, Server, ServerResponse, createServer } from 'node:http';
 import { AddressInfo } from 'node:net';
+import { PEER_STREAM_MAX_LINE_BYTES, PEER_STREAM_SILENCE_MS } from 'src/fedimmich/federation-api.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import {
   InstanceNotTrustedError,
@@ -11,6 +12,22 @@ import {
   PeerVersionError,
 } from 'src/fedimmich/peer-client.js';
 import { verifyRequest } from 'src/fedimmich/signature.js';
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Writes each part in turn, waiting `gapMs` before it, then ends the response. */
+const writes =
+  (parts: (string | Buffer)[], gapMs = 0, end = true) =>
+  async (response: ServerResponse) => {
+    response.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+    for (const part of parts) {
+      await pause(gapMs);
+      response.write(part);
+    }
+    if (end) {
+      response.end();
+    }
+  };
 
 type Received = { method: string; url: string; headers: IncomingMessage['headers']; body: Buffer };
 
@@ -25,7 +42,7 @@ describe(PeerClient.name, () => {
   let server: Server;
   let peer: string;
   let received: Received[];
-  let respond: (response: ServerResponse) => void;
+  let respond: (response: ServerResponse) => void | Promise<void>;
 
   beforeAll(async () => {
     server = createServer((request, response) => {
@@ -40,7 +57,7 @@ describe(PeerClient.name, () => {
           headers: request.headers,
           body: Buffer.concat(chunks),
         });
-        respond(response);
+        void respond(response);
       });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -126,5 +143,138 @@ describe(PeerClient.name, () => {
 
     await expect(client.call(peer, { method: 'GET', path: '/hello' })).rejects.toThrow(NoInstanceNameError);
     expect(received).toEqual([]);
+  });
+
+  describe('stream', () => {
+    const request = { method: 'POST', path: '/sync', body: { cursors: [] } } as const;
+
+    const collect = async (signal?: AbortSignal) => {
+      const values: unknown[] = await Array.fromAsync(client.stream(peer, request, signal));
+      return values;
+    };
+
+    beforeEach(() => {
+      client.silenceMs = 200;
+    });
+
+    afterEach(() => {
+      client.silenceMs = PEER_STREAM_SILENCE_MS;
+    });
+
+    it('yields one value per line', async () => {
+      respond = writes(['{"a":1}\n{"b":2}\n']);
+
+      await expect(collect()).resolves.toEqual([{ a: 1 }, { b: 2 }]);
+      expect(received[0]).toMatchObject({ method: 'POST', url: '/api/federation/v1/sync' });
+    });
+
+    it('joins a line split across chunks, and a last line with no newline', async () => {
+      respond = writes(['{"a":', '1}\n{"b"', ':2}'], 5);
+
+      await expect(collect()).resolves.toEqual([{ a: 1 }, { b: 2 }]);
+    });
+
+    it('joins a multi-byte character split across chunks', async () => {
+      const bytes = Buffer.from('{"name":"héllo €"}\n');
+      const middle = bytes.indexOf(0xc3) + 1;
+      respond = writes([bytes.subarray(0, middle), bytes.subarray(middle)], 5);
+
+      await expect(collect()).resolves.toEqual([{ name: 'héllo €' }]);
+    });
+
+    it('fails when the peer goes silent', async () => {
+      respond = writes(['{"a":1}\n'], 0, false);
+
+      await expect(collect()).rejects.toThrow(/went silent/);
+    });
+
+    it('fails when the peer sends no headers', async () => {
+      respond = () => {};
+
+      await expect(collect()).rejects.toThrow(/went silent/);
+    });
+
+    it('does not count the time the consumer takes', async () => {
+      respond = writes(['{"a":1}\n{"b":2}\n'], 0);
+      const values: unknown[] = [];
+
+      for await (const value of client.stream(peer, request)) {
+        await pause(400);
+        values.push(value);
+      }
+
+      expect(values).toEqual([{ a: 1 }, { b: 2 }]);
+    });
+
+    it('fails on a line over the limit', async () => {
+      respond = writes(['x'.repeat(PEER_STREAM_MAX_LINE_BYTES + 1)]);
+
+      await expect(collect()).rejects.toThrow(/longer than/);
+    });
+
+    it('fails on a line over the limit that ends in the same chunk', async () => {
+      respond = writes([`${'x'.repeat(PEER_STREAM_MAX_LINE_BYTES + 1)}\n`]);
+
+      await expect(collect()).rejects.toThrow(/longer than/);
+    });
+
+    it('fails on a line that is not JSON', async () => {
+      respond = writes(['{"a":1}\nnope\n']);
+
+      const values: unknown[] = [];
+      await expect(
+        (async () => {
+          for await (const value of client.stream(peer, request)) {
+            values.push(value);
+          }
+        })(),
+      ).rejects.toThrow(PeerResponseError);
+      expect(values).toEqual([{ a: 1 }]);
+    });
+
+    it('turns a refusal into a typed error', async () => {
+      respond = reply(403, { message: 'x', code: 'not_listed' });
+
+      await expect(collect()).rejects.toThrow(NotListedByPeerError);
+    });
+
+    it('stops when the caller aborts', async () => {
+      respond = writes(['{"a":1}\n'], 0, false);
+      const controller = new AbortController();
+      const values: unknown[] = [];
+
+      const done = (async () => {
+        for await (const value of client.stream(peer, request, controller.signal)) {
+          values.push(value);
+          controller.abort();
+        }
+      })();
+
+      await expect(done).rejects.toThrow(PeerResponseError);
+      expect(values).toEqual([{ a: 1 }]);
+    });
+
+    it('does not start when the signal is already aborted', async () => {
+      respond = writes(['{"a":1}\n']);
+
+      await expect(collect(AbortSignal.abort())).rejects.toThrow(PeerResponseError);
+    });
+
+    it('closes the request when the consumer stops early', async () => {
+      let closed = false;
+      respond = async (response) => {
+        response.on('close', () => {
+          closed = true;
+        });
+        await writes(['{"a":1}\n'], 0, false)(response);
+      };
+
+      for await (const value of client.stream(peer, request)) {
+        expect(value).toEqual({ a: 1 });
+        break;
+      }
+
+      await vi.waitFor(() => expect(closed).toBe(true));
+    });
   });
 });
