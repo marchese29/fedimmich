@@ -167,6 +167,16 @@ describe(PeerSyncService.name, () => {
       expect(second).toEqual([{ type: 'complete', data: {}, ack: expect.any(String) }]);
     });
 
+    it('sends only complete on the second pull when the only album is empty', async () => {
+      const { newScopeAlbum, pull } = setup();
+      await newScopeAlbum();
+
+      const first = await pull();
+      const second = await pull(cursorsOf(first).values());
+
+      expect(second).toEqual([{ type: 'complete', data: {}, ack: expect.any(String) }]);
+    });
+
     it('sends the lines of a type after the given ack', async () => {
       const { ctx, newScopeAlbum, link, pull } = setup();
       const { album, owner } = await newScopeAlbum();

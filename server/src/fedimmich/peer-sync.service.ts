@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Writable } from 'node:stream';
 import { AlbumUserRole } from 'src/enum.js';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
@@ -14,6 +14,7 @@ import {
   mapUser,
   toAck,
 } from 'src/fedimmich/peer-sync-payload.js';
+import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { ClientDisconnectedError, waitForDrain } from 'src/utils/response.js';
@@ -53,17 +54,18 @@ export class PeerSyncService {
   constructor(
     private repository: PeerSyncRepository,
     private logger: LoggingRepository,
+    @Optional() private waker?: PeerSyncWaker,
   ) {
     this.logger.setContext(PeerSyncService.name);
   }
 
+  /** Holds a response that would carry no line until a change, or `holdMs`, then ends it with `complete`. */
   async stream(peer: string, cursors: PeerCursors, response: Writable): Promise<void> {
     const thisInstance = parseFedimmichSettings().instanceName;
     if (!thisInstance) {
       throw new Error('This instance has no name');
     }
-    const nowId = await this.repository.getNowId();
-    const s: Stream = { peer, thisInstance, nowId, cursors, response, users: new Set(), written: false };
+    const s: Stream = { peer, thisInstance, nowId: '', cursors, response, users: new Set(), written: false };
 
     try {
       await this.streamInternal(s);
@@ -81,19 +83,34 @@ export class PeerSyncService {
   }
 
   private async streamInternal(s: Stream) {
-    const complete = s.cursors.complete;
-    const now = ackTime({ type: 'complete', updateId: s.nowId, extraId: '' });
-    if (complete && now.getTime() - ackTime(complete).getTime() > RESET_AFTER_MS) {
-      await this.write(s, { type: 'reset', data: {} });
-      s.response.end();
-      return;
-    }
+    const deadline = Date.now() + (this.waker?.holdMs ?? 0);
 
-    await this.syncUsers(s);
-    await this.syncAssets(s);
-    await this.syncAlbums(s);
-    await this.syncMembers(s);
-    await this.syncLinks(s);
+    for (;;) {
+      // Taken before the queries, so a change committed during them is not missed.
+      const mark = await this.waker?.mark();
+      s.nowId = await this.repository.getNowId();
+
+      const complete = s.cursors.complete;
+      const now = ackTime({ type: 'complete', updateId: s.nowId, extraId: '' });
+      if (complete && now.getTime() - ackTime(complete).getTime() > RESET_AFTER_MS) {
+        await this.write(s, { type: 'reset', data: {} });
+        s.response.end();
+        return;
+      }
+
+      await this.syncUsers(s);
+      await this.syncAssets(s);
+      await this.syncAlbums(s);
+      await this.syncMembers(s);
+      await this.syncLinks(s);
+
+      if (s.written || !this.waker || mark === undefined || Date.now() >= deadline) {
+        break;
+      }
+      if (!(await this.waker.changed(mark, deadline, s.response))) {
+        break;
+      }
+    }
 
     await this.write(s, { type: 'complete', data: {}, ack: toAck('complete', s.nowId) });
     s.response.end();
@@ -225,8 +242,9 @@ export class PeerSyncService {
     const albums = await this.repository.album.getJoined(s.peer, s.nowId, checkpoint?.updateId);
 
     if (!upTo) {
-      if (albums.length > 0) {
-        await this.writeAck(s, toAck(type, albums.at(-1)!.joinId, 'complete'));
+      const last = albums.at(-1)?.joinId;
+      if (last && !(last === checkpoint?.updateId && checkpoint.extraId === 'complete')) {
+        await this.writeAck(s, toAck(type, last, 'complete'));
       }
       return;
     }
