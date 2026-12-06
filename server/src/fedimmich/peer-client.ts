@@ -1,8 +1,28 @@
 import { Injectable } from '@nestjs/common';
+import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
+import { ReadableStream } from 'node:stream/web';
+import { Agent, Dispatcher, Response, fetch } from 'undici';
 import { instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js';
-import { FEDERATION_PATH, FederationErrorCode, PEER_TIMEOUT_MS } from 'src/fedimmich/federation-api.js';
+import {
+  FEDERATION_PATH,
+  FederationErrorCode,
+  PEER_STREAM_SILENCE_MS,
+  PEER_TIMEOUT_MS,
+} from 'src/fedimmich/federation-api.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { signRequest } from 'src/fedimmich/signature.js';
+
+const SILENCE_CODES = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
+
+const wentSilent = (error: unknown): boolean => {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (SILENCE_CODES.has((cause as { code?: string }).code ?? '')) {
+      return true;
+    }
+  }
+  return false;
+};
 
 /** This instance has no name, so it cannot sign. */
 export class NoInstanceNameError extends Error {}
@@ -28,9 +48,70 @@ export type PeerRequest = { method: 'GET' | 'POST'; path: string; body?: unknown
 /** Makes signed calls to the federation API of instances on the trusted-instance list. */
 @Injectable()
 export class PeerClient {
+  /** How long a stream may wait on the peer. Read when the first stream starts. */
+  silenceMs = PEER_STREAM_SILENCE_MS;
+  private streamAgent?: Agent;
+
   constructor(private instanceKeyRepository: InstanceKeyRepository) {}
 
-  async call<T>(instance: string, { method, path, body }: PeerRequest): Promise<T> {
+  async call<T>(instance: string, request: PeerRequest): Promise<T> {
+    const response = await this.send(instance, request, AbortSignal.timeout(PEER_TIMEOUT_MS));
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new PeerResponseError(`${instance} answered with a body that is not JSON`, response.status);
+    }
+  }
+
+  /**
+  Yields one parsed JSON value per line of the answer. It fails when the peer is silent for
+  `silenceMs`, which does not count the time the caller spends between lines.
+  */
+  async *stream(instance: string, request: PeerRequest, signal?: AbortSignal): AsyncGenerator<unknown> {
+    this.streamAgent ??= new Agent({ headersTimeout: this.silenceMs, bodyTimeout: this.silenceMs });
+    let response: Response;
+    try {
+      response = await this.send(instance, request, signal, this.streamAgent);
+    } catch (error) {
+      if (wentSilent(error)) {
+        throw new PeerResponseError(`${instance} went silent`, undefined, { cause: error });
+      }
+      throw error;
+    }
+
+    const input = Readable.fromWeb(response.body as ReadableStream<Uint8Array>);
+    const lines = createInterface({ input, crlfDelay: Infinity });
+    try {
+      for await (const line of lines) {
+        if (line.length === 0) {
+          continue;
+        }
+        let value: unknown;
+        try {
+          value = JSON.parse(line);
+        } catch (error) {
+          throw new PeerResponseError(`${instance} sent a line that is not JSON`, undefined, { cause: error });
+        }
+        yield value;
+      }
+    } catch (error) {
+      if (error instanceof PeerResponseError) {
+        throw error;
+      }
+      const reason = wentSilent(error) ? 'went silent' : 'could not be read';
+      throw new PeerResponseError(`${instance} ${reason}`, undefined, { cause: error });
+    } finally {
+      lines.close();
+      input.destroy();
+    }
+  }
+
+  private async send(
+    instance: string,
+    { method, path, body }: PeerRequest,
+    signal?: AbortSignal,
+    dispatcher?: Dispatcher,
+  ): Promise<Response> {
     const settings = parseFedimmichSettings();
     if (!settings.instanceName) {
       throw new NoInstanceNameError('This instance has no name');
@@ -54,19 +135,20 @@ export class PeerClient {
         headers,
         body: bytes,
         redirect: 'error',
-        signal: AbortSignal.timeout(PEER_TIMEOUT_MS),
+        signal,
+        dispatcher,
       });
     } catch (error) {
       throw new PeerResponseError(`${instance} could not be reached`, undefined, { cause: error });
     }
 
-    let parsed: unknown;
-    try {
-      parsed = await response.json();
-    } catch {
-      // Not JSON: refused below.
-    }
     if (!response.ok) {
+      let parsed: unknown;
+      try {
+        parsed = await response.json();
+      } catch {
+        // Not JSON: the status alone is reported.
+      }
       const code = (parsed as { code?: unknown } | undefined)?.code;
       if (code === FederationErrorCode.NotListed) {
         throw new NotListedByPeerError(`${instance} does not list this instance`);
@@ -76,9 +158,6 @@ export class PeerClient {
       }
       throw new PeerResponseError(`${instance} answered ${response.status}`, response.status);
     }
-    if (parsed === undefined) {
-      throw new PeerResponseError(`${instance} answered with a body that is not JSON`, response.status);
-    }
-    return parsed as T;
+    return response;
   }
 }

@@ -3,6 +3,8 @@ import { IncomingMessage, ServerResponse } from 'node:http';
 
 export const FEDERATION_PATH = '/api/federation/';
 export const PEER_TIMEOUT_MS = 10_000;
+/** Above the sender's 25 s hold, below nginx's 60 s idle timeout. */
+export const PEER_STREAM_SILENCE_MS = 40_000;
 
 export enum FederationErrorCode {
   NotListed = 'not_listed',
