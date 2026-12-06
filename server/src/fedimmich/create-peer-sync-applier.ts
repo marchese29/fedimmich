@@ -13,7 +13,7 @@ export const createPeerSyncApplier = (
   users: PeerUserHandlers,
   albums: PeerAlbumHandlers,
   assets: PeerAssetHandlers,
-  notifier?: PeerNotifierLike,
+  notifier: PeerNotifierLike,
 ) =>
   new PeerSyncApplier(
     db,

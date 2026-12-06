@@ -2,6 +2,7 @@ import { Kysely, sql } from 'kysely';
 import { randomBytes } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
+import { NullPeerNotifier } from 'src/fedimmich/peer-notifier.js';
 import {
   BATCH_SIZE,
   InvalidLineError,
@@ -70,7 +71,7 @@ const setup = (overrides: LineHandlers = {}) => {
     },
   };
 
-  const sut = new PeerSyncApplier(db, cursors, { link: recordLink, ...overrides });
+  const sut = new PeerSyncApplier(db, cursors, { link: recordLink, ...overrides }, new NullPeerNotifier());
 
   const rows = async () => {
     const { rows } = await sql<{
@@ -156,7 +157,7 @@ describe(PeerSyncApplier.name, () => {
       },
     };
     const { peer, cursors, insert } = setup();
-    const sut = new PeerSyncApplier(db, cursors, { link: noticing }, { begin: () => ({ notify }) });
+    const sut = new PeerSyncApplier(db, cursors, { link: noticing }, { forResponse: () => ({ notify }) });
 
     await sut.apply(peer, streamOf(links(1, 3)));
 
@@ -174,7 +175,7 @@ describe(PeerSyncApplier.name, () => {
       apply: () => Promise.reject(new Error('disk full')),
     };
     const { peer, cursors } = setup();
-    const sut = new PeerSyncApplier(db, cursors, { link: failing }, { begin: () => ({ notify }) });
+    const sut = new PeerSyncApplier(db, cursors, { link: failing }, { forResponse: () => ({ notify }) });
 
     await expect(sut.apply(peer, streamOf(links(1, 2)))).rejects.toThrow('disk full');
 
