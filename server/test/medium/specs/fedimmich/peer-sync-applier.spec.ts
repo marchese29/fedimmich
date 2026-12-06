@@ -144,6 +144,43 @@ describe(PeerSyncApplier.name, () => {
     expect(await cursors.get(peer)).toEqual([toAck('link', idAt(BATCH_SIZE))]);
   });
 
+  it('hands notices to the session only after their batch commits', async () => {
+    const seen: string[][] = [];
+    const notify = vi.fn(async () => {
+      seen.push(await cursors.get(peer));
+    });
+    const noticing: LineHandler<LinkData> = {
+      apply: async (trx, _peer, { assetId: id }) => {
+        await insert(trx, id);
+        return { type: 'assets', albumId: id };
+      },
+    };
+    const { peer, cursors, insert } = setup();
+    const sut = new PeerSyncApplier(db, cursors, { link: noticing }, { begin: () => ({ notify }) });
+
+    await sut.apply(peer, streamOf(links(1, 3)));
+
+    expect(notify).toHaveBeenCalledExactlyOnceWith([
+      { type: 'assets', albumId: assetId(1) },
+      { type: 'assets', albumId: assetId(2) },
+      { type: 'assets', albumId: assetId(3) },
+    ]);
+    expect(seen).toEqual([[toAck('link', idAt(3))]]);
+  });
+
+  it('hands nothing to the session for a rolled-back batch', async () => {
+    const notify = vi.fn();
+    const failing: LineHandler<LinkData> = {
+      apply: () => Promise.reject(new Error('disk full')),
+    };
+    const { peer, cursors } = setup();
+    const sut = new PeerSyncApplier(db, cursors, { link: failing }, { begin: () => ({ notify }) });
+
+    await expect(sut.apply(peer, streamOf(links(1, 2)))).rejects.toThrow('disk full');
+
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it('applies an unacked line with its acked line, and drops it at the end of the stream', async () => {
     const { peer, cursors, rows, apply } = setup();
 

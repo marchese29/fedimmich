@@ -135,8 +135,17 @@ export class RemoteAssetRepository {
     return localId;
   }
 
-  async link(trx: Kysely<DB>, albumId: string, localId: string): Promise<void> {
-    await new AlbumRepository(inTransaction(trx, 'A remote link')).addAssetIds(albumId, [localId]);
+  /** True when the asset was not yet in the album. */
+  async link(trx: Kysely<DB>, albumId: string, localId: string): Promise<boolean> {
+    const db = inTransaction(trx, 'A remote link');
+    const existing = await db
+      .selectFrom('album_asset')
+      .select('assetId')
+      .where('albumId', '=', albumId)
+      .where('assetId', '=', localId)
+      .executeTakeFirst();
+    await new AlbumRepository(db).addAssetIds(albumId, [localId]);
+    return existing === undefined;
   }
 
   async unlink(trx: Kysely<DB>, albumId: string, localId: string): Promise<void> {

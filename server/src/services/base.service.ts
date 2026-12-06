@@ -6,6 +6,7 @@ import { StorageCore } from 'src/cores/storage.core.js';
 import { UserAdmin } from 'src/database.js';
 import { mapLoginResponse } from 'src/dtos/auth.dto.js';
 import { SystemConfig } from 'src/dtos/config.dto.js';
+import { SharedLinkGuard } from 'src/fedimmich/shared-link-guard.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { ActivityRepository } from 'src/repositories/activity.repository.js';
@@ -140,6 +141,7 @@ export const BASE_SERVICE_DEPENDENCIES = [
   WebsocketRepository,
   WorkflowRepository,
   ShadowUserRepository,
+  SharedLinkGuard,
 ] as const;
 
 @Injectable()
@@ -207,6 +209,7 @@ export class BaseService {
     protected websocketRepository: WebsocketRepository,
     protected workflowRepository: WorkflowRepository,
     protected shadowUserRepository: ShadowUserRepository,
+    protected sharedLinkGuard: SharedLinkGuard,
   ) {
     this.logger.setContext(this.constructor.name);
     this.storageCore = StorageCore.create(
@@ -283,6 +286,7 @@ export class BaseService {
       ctx.websocketRepository,
       ctx.workflowRepository,
       ctx.shadowUserRepository,
+      ctx.sharedLinkGuard,
     );
 
     service.logger.setContext(BaseService.name);
