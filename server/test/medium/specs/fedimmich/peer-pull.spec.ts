@@ -22,6 +22,7 @@ import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
+import { NullPeerNotifier } from 'src/fedimmich/peer-notifier.js';
 import { PEER_PULL_LOCK, PeerPullLock } from 'src/fedimmich/peer-pull-lock.js';
 import { PeerPullService } from 'src/fedimmich/peer-pull.service.js';
 import { PeerAck, parseAck, toAck } from 'src/fedimmich/peer-sync-payload.js';
@@ -119,7 +120,7 @@ const newService = (stream: Stream) => {
     logger,
     client,
     cursors,
-    createPeerSyncApplier(db, cursors, users, albums, assets),
+    createPeerSyncApplier(db, cursors, users, albums, assets, new NullPeerNotifier()),
     lock,
   );
   service.backoffBaseMs = 10;

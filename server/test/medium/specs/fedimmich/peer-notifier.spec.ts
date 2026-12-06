@@ -11,6 +11,7 @@ import { toAck } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -36,9 +37,14 @@ beforeEach(() => {
 const setup = async () => {
   const logger = LoggingRepository.create();
   const emit = vi.fn().mockResolvedValue(true);
-  const notifier = new PeerNotifier(db, { emit } as unknown as EventRepository, logger);
   const cursors = new PeerCursorRepository(db);
   const shadowUsers = new ShadowUserRepository(db);
+  const notifier = new PeerNotifier(
+    new AlbumRepository(db),
+    shadowUsers,
+    { emit } as unknown as EventRepository,
+    logger,
+  );
   const albums = new PeerAlbumHandlers(new RemoteAlbumRepository(), new RemoteAssetRepository(), shadowUsers, logger);
   const assets = new PeerAssetHandlers(new RemoteAlbumRepository(), new RemoteAssetRepository(), shadowUsers, logger);
   const applier = createPeerSyncApplier(db, cursors, {} as any, albums, assets, notifier);

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { AssetOrder } from 'src/enum.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
+import { NullPeerNotifier } from 'src/fedimmich/peer-notifier.js';
 import { PeerSyncApplier } from 'src/fedimmich/peer-sync-applier.js';
 import { SyncRequestSchema, UserLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
@@ -224,7 +225,7 @@ describe(PeerUserHandlers.name, () => {
 
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', THIS);
     const handlers = new PeerUserHandlers(new ShadowUserRepository(db));
-    const applier = new PeerSyncApplier(db, new PeerCursorRepository(db), handlers);
+    const applier = new PeerSyncApplier(db, new PeerCursorRepository(db), handlers, new NullPeerNotifier());
     await expect(applier.apply(PEER, Readable.from(lines))).resolves.toBe(true);
 
     expect(await getShadow(PEER, plain.id)).toMatchObject({ name: plain.name, profileImagePath: '' });
