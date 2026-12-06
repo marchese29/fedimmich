@@ -151,7 +151,9 @@ export class PeerAssetHandlers {
       if (!localId) {
         return skip('asset not held');
       }
-      await this.remoteAssets.link(trx, albumId, localId);
+      if (await this.remoteAssets.link(trx, albumId, localId)) {
+        return { type: 'assets', albumId };
+      }
     },
   };
 

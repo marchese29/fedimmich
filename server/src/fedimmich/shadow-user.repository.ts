@@ -80,6 +80,16 @@ export class ShadowUserRepository {
     return row !== undefined;
   }
 
+  /** The IDs in `userIds` that are not shadow users. */
+  async localIds(userIds: string[]): Promise<string[]> {
+    if (userIds.length === 0) {
+      return [];
+    }
+    const shadows = await this.db.selectFrom(TABLE).select('userId').where('userId', 'in', userIds).execute();
+    const shadowIds = new Set(shadows.map(({ userId }) => userId));
+    return userIds.filter((userId) => !shadowIds.has(userId));
+  }
+
   async isShadow(userId: string): Promise<boolean> {
     return (await this.get(userId)) !== undefined;
   }

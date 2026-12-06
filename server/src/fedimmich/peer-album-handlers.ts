@@ -85,7 +85,11 @@ export class PeerAlbumHandlers {
         return skip('owner cannot be demoted');
       }
 
+      const isNew = !(await this.remoteAlbums.hasMember(trx, albumId, userId));
       await this.remoteAlbums.upsertMember(trx, albumId, userId, line.role);
+      if (isNew && (await this.shadowUsers.isLocal(trx, userId))) {
+        return { type: 'invite', albumId, userId };
+      }
     },
   };
 
