@@ -47,6 +47,12 @@ describe('an album shared across three instances', () => {
     return candidates.map(({ name }) => name);
   };
 
+  const notificationTypes = async (instance: Instance, login: Login) => {
+    const { status, body } = await request(instance.url).get('/api/notifications').set(auth(login));
+    expect(status).toBe(200);
+    return (body as { type: string }[]).map(({ type }) => type);
+  };
+
   const upload = async () => {
     const now = new Date().toISOString();
     const { status, body } = await request(a.url)
@@ -116,6 +122,17 @@ describe('an album shared across three instances', () => {
     }
   }, 150_000);
 
+  it('invites Bob on B, and raises no update for what arrived with the invite', async () => {
+    await vi.waitFor(
+      async () => {
+        const types = await notificationTypes(b, bob);
+        expect(types).toContain('AlbumInvite');
+        expect(types).not.toContain('AlbumUpdate');
+      },
+      { timeout: 60_000, interval: 500 },
+    );
+  }, 70_000);
+
   it('does not offer Carol to Bob on B, since she is not a direct peer there', async () => {
     // Bob is a viewer of Dan's album, so he asks on an album of his own; candidates are the same for any album.
     const { status, body } = await request(b.url)
@@ -162,4 +179,14 @@ describe('an album shared across three instances', () => {
       { timeout: 60_000, interval: 500 },
     );
   }, 150_000);
+
+  // Immich queues an album update with a five minute delay.
+  it('tells Bob on B about the second asset', async () => {
+    await vi.waitFor(
+      async () => {
+        expect(await notificationTypes(b, bob)).toContain('AlbumUpdate');
+      },
+      { timeout: 420_000, interval: 5000 },
+    );
+  }, 430_000);
 });

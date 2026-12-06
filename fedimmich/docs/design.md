@@ -656,7 +656,9 @@ remote editors are treated like local ones.
   does not, the remedy is the same as for any misbehaving peer: remove
   its members or delist it, and its grants stop within the hour.
 
-Until this is built, shared links to shadow albums are refused.
+Until this is built, shared links to shadow albums are refused, and so
+are single-asset links to remote assets, which Immich's `AssetShare`
+would otherwise allow for any album member.
 
 ## Transitive access
 

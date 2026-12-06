@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { format } from 'sql-formatter';
 import { GENERATE_SQL_KEY, GenerateSqlQueries } from 'src/decorators.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { SharedLinkGuard } from 'src/fedimmich/shared-link-guard.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { repositories } from 'src/repositories/index.js';
@@ -96,7 +97,7 @@ class SqlGenerator {
         ClsModule.forRoot(cls.config),
         OpenTelemetryModule.forRoot(otel),
       ],
-      providers: [...repositories, ShadowUserRepository, AuthService, SchedulerRegistry],
+      providers: [...repositories, ShadowUserRepository, SharedLinkGuard, AuthService, SchedulerRegistry],
     }).compile();
 
     this.app = await moduleFixture.createNestApplication().init();
