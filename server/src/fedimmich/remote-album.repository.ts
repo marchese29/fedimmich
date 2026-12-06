@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { AlbumUserRole, AssetOrder } from 'src/enum.js';
 import { isChanged } from 'src/fedimmich/compare.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
@@ -79,6 +79,17 @@ export class RemoteAlbumRepository {
     );
     await db.insertInto(TABLE).values({ albumId: id, home, remoteId }).execute();
     return id;
+  }
+
+  /** The albums whose home is not in `trusted`. */
+  async getUnlisted(db: Kysely<DB>, trusted: string[]): Promise<string[]> {
+    const rows = await db
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .select('albumId')
+      .where('home', '<>', sql<string>`all(${trusted})`)
+      .execute();
+    return rows.map(({ albumId }) => albumId);
   }
 
   async hasMember(trx: Kysely<DB>, albumId: string, userId: string): Promise<boolean> {
