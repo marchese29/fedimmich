@@ -9,7 +9,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertRemoteAssetRow, insertShadowUser, wait } from 'test/utils.js';
+import { getKyselyDB, insertRemoteAssetRow, insertShadowUser, newNoHoldWaker, wait } from 'test/utils.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -77,7 +77,7 @@ const setup = () => {
   const { ctx } = newMediumService(BaseService, { database: defaultDatabase, real: [], mock: [LoggingRepository] });
   const db = defaultDatabase;
   const repository = new PeerSyncRepository(db);
-  const sut = new PeerSyncService(repository, LoggingRepository.create());
+  const sut = new PeerSyncService(repository, LoggingRepository.create(), newNoHoldWaker());
   const n = ++instances;
   const peer = `p${n}.sync.example`;
   const other = `c${n}.sync.example`;

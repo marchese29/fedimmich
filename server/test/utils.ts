@@ -15,6 +15,7 @@ import { Duplex, Readable, Writable } from 'node:stream';
 import { PNG } from 'pngjs';
 import { Mock, Mocked, assert, vitest } from 'vitest';
 import { UploadFieldName } from 'src/dtos/asset-media.dto.js';
+import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { ShadowUserInput, ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AssetUploadInterceptor } from 'src/middleware/asset-upload.interceptor.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
@@ -516,6 +517,14 @@ export const getKyselyDB = async (suffix?: string): Promise<Kysely<DB>> => {
 
   return new Kysely<DB>(getKyselyConfig({ connectionType: 'url', url: withDatabase(testUrl, dbName) }));
 };
+
+/** A waker that never holds, so a sync response is answered at once. */
+export const newNoHoldWaker = () =>
+  ({
+    holdMs: 0,
+    mark: () => Promise.resolve(0),
+    waitForChange: () => Promise.resolve(false),
+  }) as unknown as PeerSyncWaker;
 
 /** Creates a shadow user in a transaction of its own, with a random remote ID unless one is given. */
 export const insertShadowUser = (

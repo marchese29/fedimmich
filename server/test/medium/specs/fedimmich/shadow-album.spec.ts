@@ -25,7 +25,7 @@ import { BaseService } from 'src/services/base.service.js';
 import { TimelineService } from 'src/services/timeline.service.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
-import { getKyselyDB, insertShadowUser, wait } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, newNoHoldWaker, wait } from 'test/utils.js';
 
 const THIS = 'a.example';
 const PEER = 'b.example';
@@ -90,7 +90,7 @@ const newPeerAlbum = async (aliceId: string) => {
       chunks.push(chunk);
     });
     const { cursors } = SyncRequestSchema.parse({ cursors: acks });
-    const service = new PeerSyncService(new PeerSyncRepository(sender), LoggingRepository.create());
+    const service = new PeerSyncService(new PeerSyncRepository(sender), LoggingRepository.create(), newNoHoldWaker());
     await service.stream(THIS, cursors, response);
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', THIS);
 

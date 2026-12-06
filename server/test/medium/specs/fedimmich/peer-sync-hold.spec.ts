@@ -50,10 +50,10 @@ const cursorsOf = (lines: PeerSyncLine[]) => {
 /** Resolves once the next stream starts holding its response. */
 const holding = () =>
   new Promise<void>((resolve) => {
-    const changed = waker.changed.bind(waker);
-    vi.spyOn(waker, 'changed').mockImplementationOnce((...args) => {
+    const waitForChange = waker.waitForChange.bind(waker);
+    vi.spyOn(waker, 'waitForChange').mockImplementationOnce((...args) => {
       resolve();
-      return changed(...args);
+      return waitForChange(...args);
     });
   });
 
