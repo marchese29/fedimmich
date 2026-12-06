@@ -15,6 +15,7 @@ import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js'
 import { InstanceNotTrustedError, PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncLine } from 'src/fedimmich/peer-sync-payload.js';
+import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { signRequest } from 'src/fedimmich/signature.js';
@@ -24,7 +25,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { AuthService } from 'src/services/auth.service.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, newNoHoldWaker } from 'test/utils.js';
 
 const readLines = async (response: Response) => {
   const text = await response.text();
@@ -63,6 +64,7 @@ describe('federation loopback', () => {
         { provide: InstanceKeyRepository, useValue: instanceKeys },
         { provide: PeerKeyRepository, useValue: new PeerKeyRepository(db) },
         { provide: PeerSyncRepository, useValue: new PeerSyncRepository(db) },
+        { provide: PeerSyncWaker, useValue: newNoHoldWaker() },
         PeerSyncService,
         FederationGuard,
         PeerClient,

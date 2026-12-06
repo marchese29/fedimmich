@@ -35,7 +35,8 @@ export class PeerSyncWaker implements OnModuleDestroy {
     return this.count;
   }
 
-  async changed(mark: number, deadline: number, response: Writable): Promise<boolean> {
+  /** Resolves `true` after a notification later than `mark`, `false` at the deadline. */
+  async waitForChange(mark: number, deadline: number, response: Writable): Promise<boolean> {
     const woken = await new Promise<boolean>((resolve, reject) => {
       const done = () => {
         clearTimeout(timer);

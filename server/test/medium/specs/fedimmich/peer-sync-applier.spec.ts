@@ -18,7 +18,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser, wait } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, newNoHoldWaker, wait } from 'test/utils.js';
 
 type LinkData = { albumId: string; assetId: string };
 
@@ -207,7 +207,7 @@ describe(PeerSyncApplier.name, () => {
       linkDelete: record,
     };
     const { peer, cursors, apply } = setup(handlers);
-    const service = new PeerSyncService(new PeerSyncRepository(db), LoggingRepository.create());
+    const service = new PeerSyncService(new PeerSyncRepository(db), LoggingRepository.create(), newNoHoldWaker());
 
     const { user: owner } = await ctx.newUser();
     const { album } = await ctx.newAlbum({ ownerId: owner.id });

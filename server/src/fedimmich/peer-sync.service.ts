@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Writable } from 'node:stream';
 import { AlbumUserRole } from 'src/enum.js';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
@@ -54,7 +54,7 @@ export class PeerSyncService {
   constructor(
     private repository: PeerSyncRepository,
     private logger: LoggingRepository,
-    @Optional() private waker?: PeerSyncWaker,
+    private waker: PeerSyncWaker,
   ) {
     this.logger.setContext(PeerSyncService.name);
   }
@@ -83,11 +83,11 @@ export class PeerSyncService {
   }
 
   private async streamInternal(s: Stream) {
-    const deadline = Date.now() + (this.waker?.holdMs ?? 0);
+    const deadline = Date.now() + this.waker.holdMs;
 
     for (;;) {
       // Taken before the queries, so a change committed during them is not missed.
-      const mark = await this.waker?.mark();
+      const mark = await this.waker.mark();
       s.nowId = await this.repository.getNowId();
 
       const complete = s.cursors.complete;
@@ -104,10 +104,12 @@ export class PeerSyncService {
       await this.syncMembers(s);
       await this.syncLinks(s);
 
-      if (s.written || !this.waker || mark === undefined || Date.now() >= deadline) {
+      if (s.written || Date.now() >= deadline) {
         break;
       }
-      if (!(await this.waker.changed(mark, deadline, s.response))) {
+      // Blocks until a notification after `mark`, or the deadline.
+      const woken = await this.waker.waitForChange(mark, deadline, s.response);
+      if (!woken) {
         break;
       }
     }

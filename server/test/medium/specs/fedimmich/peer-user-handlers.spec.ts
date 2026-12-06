@@ -14,7 +14,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, newNoHoldWaker } from 'test/utils.js';
 
 const THIS = 'a.example';
 const PEER = 'b.example';
@@ -210,7 +210,7 @@ describe(PeerUserHandlers.name, () => {
       chunks.push(chunk);
     });
     const { cursors } = SyncRequestSchema.parse({ cursors: [] });
-    await new PeerSyncService(new PeerSyncRepository(sender), LoggingRepository.create()).stream(
+    await new PeerSyncService(new PeerSyncRepository(sender), LoggingRepository.create(), newNoHoldWaker()).stream(
       THIS,
       cursors,
       response,
