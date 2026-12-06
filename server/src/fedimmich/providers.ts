@@ -31,9 +31,9 @@ import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js'
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
-import { SharedLinkGuard } from 'src/fedimmich/shared-link-guard.js';
 import { ShareCandidatesController } from 'src/fedimmich/share-candidates.controller.js';
 import { ShareCandidatesService } from 'src/fedimmich/share-candidates.service.js';
+import { SharedLinkGuard } from 'src/fedimmich/shared-link-guard.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { detectMediaLocation } from 'src/utils/storage.js';
