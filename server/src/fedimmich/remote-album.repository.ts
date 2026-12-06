@@ -81,6 +81,16 @@ export class RemoteAlbumRepository {
     return id;
   }
 
+  async hasMember(trx: Kysely<DB>, albumId: string, userId: string): Promise<boolean> {
+    const row = await trx
+      .selectFrom('album_user')
+      .select('userId')
+      .where('albumId', '=', albumId)
+      .where('userId', '=', userId)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
   async upsertMember(trx: Kysely<DB>, albumId: string, userId: string, role: AlbumUserRole): Promise<void> {
     await new AlbumUserRepository(inTransaction(trx, 'A remote album member')).upsert({ albumId, userId, role });
   }

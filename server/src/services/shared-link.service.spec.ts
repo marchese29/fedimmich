@@ -21,6 +21,7 @@ describe(SharedLinkService.name, () => {
 
   beforeEach(() => {
     ({ sut, mocks } = newTestService(SharedLinkService));
+    mocks.sharedLinkGuard.remoteAssetIds.mockResolvedValue(new Set());
   });
 
   it('should work', () => {

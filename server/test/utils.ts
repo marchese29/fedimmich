@@ -19,6 +19,7 @@ import { UploadFieldName } from 'src/dtos/asset-media.dto.js';
 import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { ShadowUserInput, ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { SharedLinkGuard } from 'src/fedimmich/shared-link-guard.js';
 import { AssetUploadInterceptor } from 'src/middleware/asset-upload.interceptor.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { FileUploadInterceptor } from 'src/middleware/file-upload.interceptor.js';
@@ -316,6 +317,7 @@ export type ServiceOverrides = {
   websocket: WebsocketRepository;
   workflow: WorkflowRepository;
   shadowUser: ShadowUserRepository;
+  sharedLinkGuard: SharedLinkGuard;
 };
 
 type As<T> = T extends RepositoryInterface<infer U> ? U : never;
@@ -415,6 +417,7 @@ export const getMocks = () => {
     websocket: automock(WebsocketRepository, { args: [, loggerMock], strict: false }),
     workflow: automock(WorkflowRepository, { strict: true }),
     shadowUser: automock(ShadowUserRepository, { args: [{ withTables: () => ({}) }], strict: false }),
+    sharedLinkGuard: automock(SharedLinkGuard, { args: [{ withTables: () => ({}) }], strict: false }),
   };
 
   // every new user gets a cluster group, which is incidental to most tests
@@ -505,6 +508,7 @@ export const newTestService = <T extends BaseService>(
     overrides.websocket || (mocks.websocket as As<WebsocketRepository>),
     overrides.workflow || (mocks.workflow as As<WorkflowRepository>),
     overrides.shadowUser || (mocks.shadowUser as As<ShadowUserRepository>),
+    overrides.sharedLinkGuard || (mocks.sharedLinkGuard as As<SharedLinkGuard>),
   );
 
   return {

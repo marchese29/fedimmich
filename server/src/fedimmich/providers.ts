@@ -17,6 +17,7 @@ import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
+import { PeerNotifier } from 'src/fedimmich/peer-notifier.js';
 import { PeerPullLock } from 'src/fedimmich/peer-pull-lock.js';
 import { PeerPullService } from 'src/fedimmich/peer-pull.service.js';
 import { PeerSyncApplier } from 'src/fedimmich/peer-sync-applier.js';
@@ -30,6 +31,7 @@ import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js'
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { SharedLinkGuard } from 'src/fedimmich/shared-link-guard.js';
 import { ShareCandidatesController } from 'src/fedimmich/share-candidates.controller.js';
 import { ShareCandidatesService } from 'src/fedimmich/share-candidates.service.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
@@ -82,6 +84,7 @@ export const fedimmichProviders: Provider[] = [
   PeerUserHandlers,
   PeerAlbumHandlers,
   PeerAssetHandlers,
+  PeerNotifier,
   {
     provide: PeerSyncApplier,
     inject: [
@@ -90,6 +93,7 @@ export const fedimmichProviders: Provider[] = [
       PeerUserHandlers,
       PeerAlbumHandlers,
       PeerAssetHandlers,
+      PeerNotifier,
     ],
     useFactory: createPeerSyncApplier,
   },
@@ -99,6 +103,7 @@ export const fedimmichProviders: Provider[] = [
   RemoteAlbumRepository,
   RemoteAssetRepository,
   ShadowUserRepository,
+  SharedLinkGuard,
   ShareCandidatesService,
   CacheDirectoryCheck,
 ];
