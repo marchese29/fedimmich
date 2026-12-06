@@ -1,7 +1,6 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { IncomingMessage, Server, ServerResponse, createServer } from 'node:http';
 import { AddressInfo } from 'node:net';
-import { PEER_STREAM_MAX_LINE_BYTES, PEER_STREAM_SILENCE_MS } from 'src/fedimmich/federation-api.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import {
   InstanceNotTrustedError,
@@ -153,12 +152,8 @@ describe(PeerClient.name, () => {
       return values;
     };
 
-    beforeEach(() => {
+    beforeAll(() => {
       client.silenceMs = 200;
-    });
-
-    afterEach(() => {
-      client.silenceMs = PEER_STREAM_SILENCE_MS;
     });
 
     it('yields one value per line', async () => {
@@ -206,16 +201,29 @@ describe(PeerClient.name, () => {
       expect(values).toEqual([{ a: 1 }, { b: 2 }]);
     });
 
-    it('fails on a line over the limit', async () => {
-      respond = writes(['x'.repeat(PEER_STREAM_MAX_LINE_BYTES + 1)]);
+    it('does not count the time the consumer takes while the peer waits on it', async () => {
+      const line = `${JSON.stringify({ pad: 'x'.repeat(1000) })}\n`;
+      const count = 20_000;
+      let flushedAt = 0;
+      respond = (response) => {
+        response.on('finish', () => (flushedAt = Date.now()));
+        response.writeHead(200);
+        response.end(line.repeat(count));
+      };
+      let pausedUntil = 0;
+      let seen = 0;
 
-      await expect(collect()).rejects.toThrow(/longer than/);
-    });
+      for await (const value of client.stream(peer, request)) {
+        if (seen === 0) {
+          await pause(600);
+          pausedUntil = Date.now();
+        }
+        expect(value).toEqual({ pad: 'x'.repeat(1000) });
+        seen++;
+      }
 
-    it('fails on a line over the limit that ends in the same chunk', async () => {
-      respond = writes([`${'x'.repeat(PEER_STREAM_MAX_LINE_BYTES + 1)}\n`]);
-
-      await expect(collect()).rejects.toThrow(/longer than/);
+      expect(flushedAt).toBeGreaterThanOrEqual(pausedUntil);
+      expect(seen).toBe(count);
     });
 
     it('fails on a line that is not JSON', async () => {

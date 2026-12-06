@@ -1,7 +1,7 @@
-import { eventually, Instance, instances, Login, seed } from 'src/fedimmich/instances.js';
+import { Instance, instances, Login, seed } from 'src/fedimmich/instances.js';
 import { makeRandomImage } from 'src/generators.js';
 import request from 'supertest';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 const { a, b, c } = instances;
 
@@ -72,9 +72,12 @@ describe('an album shared across three instances', () => {
     albumId = body.id;
 
     // The loops start in backoff while the stack boots.
-    await eventually(async () => {
-      expect(await candidateNames(a, dan, albumId)).toEqual(expect.arrayContaining([b.user.name, c.user.name]));
-    }, 120_000);
+    await vi.waitFor(
+      async () => {
+        expect(await candidateNames(a, dan, albumId)).toEqual(expect.arrayContaining([b.user.name, c.user.name]));
+      },
+      { timeout: 120_000, interval: 500 },
+    );
   }, 130_000);
 
   it('shows Bob and Carol the album with its members and asset', async () => {
@@ -102,11 +105,14 @@ describe('an album shared across three instances', () => {
       [b, bob],
       [c, carol],
     ] as const) {
-      await eventually(async () => {
-        const album = await findAlbum(instance, login, title);
-        expect(album.assetCount).toBe(1);
-        expect(album.albumUsers.map(({ user }) => user.name).toSorted(byName)).toEqual(members);
-      }, 60_000);
+      await vi.waitFor(
+        async () => {
+          const album = await findAlbum(instance, login, title);
+          expect(album.assetCount).toBe(1);
+          expect(album.albumUsers.map(({ user }) => user.name).toSorted(byName)).toEqual(members);
+        },
+        { timeout: 60_000, interval: 500 },
+      );
     }
   }, 150_000);
 
@@ -137,17 +143,23 @@ describe('an album shared across three instances', () => {
       .expect(200);
     await request(a.url).delete(`/api/albums/${albumId}/user/${carolOnA.id}`).set(auth(dan)).expect(204);
 
-    await eventually(async () => {
-      const album = await findAlbum(b, bob, renamed);
-      expect(album.assetCount).toBe(2);
-      expect(album.albumUsers.map(({ user }) => user.name)).not.toContain(c.user.name);
-    }, 60_000);
+    await vi.waitFor(
+      async () => {
+        const album = await findAlbum(b, bob, renamed);
+        expect(album.assetCount).toBe(2);
+        expect(album.albumUsers.map(({ user }) => user.name)).not.toContain(c.user.name);
+      },
+      { timeout: 60_000, interval: 500 },
+    );
 
-    await eventually(async () => {
-      const albums = await listAlbums(c, carol);
-      const names = albums.map(({ albumName }) => albumName);
-      expect(names).not.toContain(title);
-      expect(names).not.toContain(renamed);
-    }, 60_000);
+    await vi.waitFor(
+      async () => {
+        const albums = await listAlbums(c, carol);
+        const names = albums.map(({ albumName }) => albumName);
+        expect(names).not.toContain(title);
+        expect(names).not.toContain(renamed);
+      },
+      { timeout: 60_000, interval: 500 },
+    );
   }, 150_000);
 });
