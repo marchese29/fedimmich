@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { checkCacheDirectory } from 'src/fedimmich/cache-directory.js';
 import { FedimmichSettings, parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
 import { createPeerSyncApplier } from 'src/fedimmich/create-peer-sync-applier.js';
+import { DepartedInstanceSweep } from 'src/fedimmich/departed-instances.js';
 import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
 import { FederationAdminController } from 'src/fedimmich/federation-admin.controller.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
@@ -98,6 +99,7 @@ export const fedimmichProviders: Provider[] = [
     useFactory: createPeerSyncApplier,
   },
   PeerPullLock,
+  DepartedInstanceSweep,
   PeerPullService,
   FederationGuard,
   RemoteAlbumRepository,
