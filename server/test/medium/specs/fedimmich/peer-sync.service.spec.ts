@@ -9,7 +9,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertRemoteAssetRow, insertShadowUser, wait } from 'test/utils.js';
+import { getKyselyDB, insertRemoteAssetRow, insertShadowUser, newNoHoldWaker, wait } from 'test/utils.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -77,7 +77,7 @@ const setup = () => {
   const { ctx } = newMediumService(BaseService, { database: defaultDatabase, real: [], mock: [LoggingRepository] });
   const db = defaultDatabase;
   const repository = new PeerSyncRepository(db);
-  const sut = new PeerSyncService(repository, LoggingRepository.create());
+  const sut = new PeerSyncService(repository, LoggingRepository.create(), newNoHoldWaker());
   const n = ++instances;
   const peer = `p${n}.sync.example`;
   const other = `c${n}.sync.example`;
@@ -160,6 +160,16 @@ describe(PeerSyncService.name, () => {
       const { album, owner } = await newScopeAlbum();
       const { asset } = await ctx.newAsset({ ownerId: owner.id });
       await link(album.id, asset.id);
+
+      const first = await pull();
+      const second = await pull(cursorsOf(first).values());
+
+      expect(second).toEqual([{ type: 'complete', data: {}, ack: expect.any(String) }]);
+    });
+
+    it('sends only complete on the second pull when the only album is empty', async () => {
+      const { newScopeAlbum, pull } = setup();
+      await newScopeAlbum();
 
       const first = await pull();
       const second = await pull(cursorsOf(first).values());
