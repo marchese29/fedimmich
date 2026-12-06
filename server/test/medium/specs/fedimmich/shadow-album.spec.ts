@@ -2,10 +2,10 @@ import { Kysely } from 'kysely';
 import { randomBytes } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { AlbumUserRole, AssetFileType, AssetType, AssetVisibility } from 'src/enum.js';
+import { createPeerSyncApplier } from 'src/fedimmich/create-peer-sync-applier.js';
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
-import { PeerSyncApplier } from 'src/fedimmich/peer-sync-applier.js';
 import { SyncRequestSchema } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
@@ -113,17 +113,7 @@ const apply = (lines: unknown[]) => {
   const users = new PeerUserHandlers(shadowUsers);
   const albums = new PeerAlbumHandlers(remoteAlbums, remoteAssets, shadowUsers, logger);
   const assets = new PeerAssetHandlers(remoteAlbums, remoteAssets, shadowUsers, logger);
-  const applier = new PeerSyncApplier(db, new PeerCursorRepository(db), {
-    user: users.user,
-    userDelete: users.userDelete,
-    album: albums.album,
-    albumDelete: albums.albumDelete,
-    member: albums.member,
-    memberDelete: albums.memberDelete,
-    asset: assets.asset,
-    link: assets.link,
-    linkDelete: assets.linkDelete,
-  });
+  const applier = createPeerSyncApplier(db, new PeerCursorRepository(db), users, albums, assets);
   return applier.apply(PEER, Readable.from(lines));
 };
 

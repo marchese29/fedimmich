@@ -4,6 +4,7 @@ import { KYSELY_MODULE_CONNECTION_TOKEN } from 'nestjs-kysely';
 import { existsSync } from 'node:fs';
 import { checkCacheDirectory } from 'src/fedimmich/cache-directory.js';
 import { FedimmichSettings, parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
+import { createPeerSyncApplier } from 'src/fedimmich/create-peer-sync-applier.js';
 import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
 import { FederationAdminController } from 'src/fedimmich/federation-admin.controller.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
@@ -16,6 +17,9 @@ import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
+import { PeerPullLock } from 'src/fedimmich/peer-pull-lock.js';
+import { PeerPullService } from 'src/fedimmich/peer-pull.service.js';
+import { PeerSyncApplier } from 'src/fedimmich/peer-sync-applier.js';
 import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
@@ -78,6 +82,19 @@ export const fedimmichProviders: Provider[] = [
   PeerUserHandlers,
   PeerAlbumHandlers,
   PeerAssetHandlers,
+  {
+    provide: PeerSyncApplier,
+    inject: [
+      KYSELY_MODULE_CONNECTION_TOKEN(),
+      PeerCursorRepository,
+      PeerUserHandlers,
+      PeerAlbumHandlers,
+      PeerAssetHandlers,
+    ],
+    useFactory: createPeerSyncApplier,
+  },
+  PeerPullLock,
+  PeerPullService,
   FederationGuard,
   RemoteAlbumRepository,
   RemoteAssetRepository,
