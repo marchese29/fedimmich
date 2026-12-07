@@ -1,15 +1,22 @@
 import { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { AlbumUserRole, AssetOrder } from 'src/enum.js';
+import { AlbumUserRole, AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import { createPeerSyncApplier } from 'src/fedimmich/create-peer-sync-applier.js';
+import type { RemoteFetcher } from 'src/fedimmich/fetch.js';
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
-import { PeerNotifier } from 'src/fedimmich/peer-notifier.js';
-import { toAck } from 'src/fedimmich/peer-sync-payload.js';
+import { PeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
+import { AssetLine, toAck } from 'src/fedimmich/peer-sync-payload.js';
+import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-content-cache-index.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
+import { Resolver } from 'src/fedimmich/resolver.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
@@ -34,23 +41,34 @@ beforeEach(() => {
   vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', PEER);
 });
 
-const setup = async () => {
+const setup = async (stubResolver?: Pick<Resolver, 'evict'>) => {
   const logger = LoggingRepository.create();
   const emit = vi.fn().mockResolvedValue(true);
   const cursors = new PeerCursorRepository(db);
   const shadowUsers = new ShadowUserRepository(db);
-  const notifier = new PeerNotifier(
+  const index = new PostgresRemoteContentCacheIndex(db);
+  const fetcher = {} as RemoteFetcher;
+  const cache = new RemoteContentCache({
+    dir: await mkdtemp(join(tmpdir(), 'peer-effect-runner-')),
+    index,
+    fetcher,
+    maxBytes: 1024 * 1024,
+    logger,
+  });
+  const resolver = (stubResolver as Resolver | undefined) ?? new Resolver(cache, fetcher);
+  const effects = new PeerEffectRunner(
     new AlbumRepository(db),
     shadowUsers,
     { emit } as unknown as EventRepository,
+    resolver,
     logger,
   );
   const albums = new PeerAlbumHandlers(new RemoteAlbumRepository(), new RemoteAssetRepository(), shadowUsers, logger);
   const assets = new PeerAssetHandlers(new RemoteAlbumRepository(), new RemoteAssetRepository(), shadowUsers, logger);
-  const applier = createPeerSyncApplier(db, cursors, {} as any, albums, assets, notifier);
+  const applier = createPeerSyncApplier(db, cursors, {} as any, albums, assets, effects);
   const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
 
-  const peer = `p${randomUUID()}.notifier.example`;
+  const peer = `p${randomUUID()}.effects.example`;
   const ownerRemoteId = randomUUID();
   await insertShadowUser(db, { instance: peer, remoteId: ownerRemoteId, name: 'Bob' });
   const albumId = randomUUID();
@@ -85,6 +103,44 @@ const setup = async () => {
     ack: toAck('link', randomUUID()),
   });
 
+  const remoteAssetId = randomUUID();
+  const assetChecksum = Buffer.from(randomUUID()).subarray(0, 20).toString('base64');
+  const fileAt = (type: AssetFileType, name: string) => ({
+    type,
+    isEdited: false,
+    isProgressive: false,
+    isTransparent: false,
+    path: `fedimmich://${peer}/${remoteAssetId}/${name}`,
+  });
+  const assetLine = (files: AssetLine['files']) => {
+    const data: AssetLine = {
+      id: remoteAssetId,
+      ownerId: ownerRemoteId,
+      ownerInstance: peer,
+      type: AssetType.Image,
+      originalPath: `fedimmich://${peer}/${remoteAssetId}/original.jpg`,
+      originalFileName: 'beach.jpg',
+      checksum: assetChecksum,
+      checksumAlgorithm: ChecksumAlgorithm.sha1File,
+      thumbhash: null,
+      fileCreatedAt: '2026-01-01T00:00:00.000Z',
+      fileModifiedAt: '2026-01-02T00:00:00.000Z',
+      localDateTime: '2026-01-01T00:00:00.000Z',
+      createdAt: '2026-01-03T00:00:00.000Z',
+      duration: null,
+      width: 10,
+      height: 20,
+      visibility: AssetVisibility.Timeline,
+      deletedAt: null,
+      livePhotoVideoId: null,
+      isEdited: false,
+      files,
+      exif: null,
+      edits: [],
+    };
+    return { type: 'asset', data, ack: toAck('assetCreate', randomUUID()) };
+  };
+
   const apply = (lines: unknown[]) => applier.apply(peer, Readable.from(lines));
   const newLocalUser = async () => {
     const { user } = await ctx.newUser();
@@ -92,10 +148,23 @@ const setup = async () => {
   };
   const localAlbumId = async () => (await new RemoteAlbumRepository().find(db, peer, albumId))!;
 
-  return { emit, apply, albumLine, memberLine, linkLine, asset, second, newLocalUser, localAlbumId };
+  return {
+    emit,
+    apply,
+    albumLine,
+    memberLine,
+    linkLine,
+    asset,
+    second,
+    newLocalUser,
+    localAlbumId,
+    index,
+    fileAt,
+    assetLine,
+  };
 };
 
-describe(PeerNotifier.name, () => {
+describe(PeerEffectRunner.name, () => {
   it('invites a local user and sends no update for links in the same response', async () => {
     const { emit, apply, albumLine, memberLine, linkLine, asset, newLocalUser, localAlbumId } = await setup();
     const userId = await newLocalUser();
@@ -167,5 +236,33 @@ describe(PeerNotifier.name, () => {
     const userId = await newLocalUser();
 
     await expect(apply([albumLine, memberLine(userId)])).resolves.toBe(false);
+  });
+
+  it('evicts the old URI of a renamed file once the batch commits', async () => {
+    const { apply, index, fileAt, assetLine } = await setup();
+    const old = fileAt(AssetFileType.Preview, 'preview-1796500000000.jpg');
+    await apply([assetLine([old])]);
+    const id = randomUUID();
+    await index.claim(id, old.path);
+    await index.markReady(old.path, id, 10);
+
+    await apply([assetLine([fileAt(AssetFileType.Preview, 'preview-1796500000001.jpg')])]);
+
+    await expect(index.find(old.path)).resolves.toBeUndefined();
+  });
+
+  it('does not fail the pull when a path cannot be evicted, and evicts the others', async () => {
+    const evict = vi.fn().mockRejectedValueOnce(new Error('disk gone')).mockResolvedValue(undefined);
+    const { apply, fileAt, assetLine } = await setup({ evict });
+    const files = [
+      fileAt(AssetFileType.Preview, 'preview-1796500000000.jpg'),
+      fileAt(AssetFileType.Thumbnail, 'thumbnail-1796500000000.webp'),
+    ];
+    await apply([assetLine(files)]);
+
+    await expect(apply([assetLine([])])).resolves.toBe(false);
+
+    expect(evict).toHaveBeenCalledTimes(2);
+    expect(new Set(evict.mock.calls.map(([path]) => path))).toEqual(new Set(files.map(({ path }) => path)));
   });
 });

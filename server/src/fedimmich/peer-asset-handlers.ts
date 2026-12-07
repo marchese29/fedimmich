@@ -131,7 +131,10 @@ export class PeerAssetHandlers {
       // The video half is sent just before its still; if it was skipped, the still has none.
       const videoLocalId =
         line.livePhotoVideoId && (await this.remoteAssets.find(trx, ownerInstance, line.livePhotoVideoId));
-      await this.remoteAssets.upsert(trx, toInput(line, owner.userId, videoLocalId || null));
+      const { stalePaths } = await this.remoteAssets.upsert(trx, toInput(line, owner.userId, videoLocalId || null));
+      if (stalePaths.length > 0) {
+        return { type: 'evict', paths: stalePaths };
+      }
     },
   };
 

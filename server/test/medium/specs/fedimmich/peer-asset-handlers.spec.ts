@@ -336,6 +336,32 @@ describe(PeerAssetHandlers.name, () => {
 
       expect(await updateIds()).toEqual(before);
     });
+
+    it('asks to evict the old URI of a renamed file', async () => {
+      const { asset, newAsset } = setup();
+      const { line } = await newAsset(PEER);
+      const preview = { ...line.files[0], path: `fedimmich://${PEER}/${line.id}/preview-1796500000000.jpg` };
+
+      await expect(asset({ ...line, files: [preview] })).resolves.toEqual({
+        type: 'evict',
+        paths: [line.files[0].path],
+      });
+    });
+
+    it('asks to evict the URI of a dropped file', async () => {
+      const { asset, newAsset } = setup();
+      const { line } = await newAsset(PEER);
+
+      await expect(asset({ ...line, files: [] })).resolves.toEqual({ type: 'evict', paths: [line.files[0].path] });
+    });
+
+    it('asks for nothing for an unchanged line, or a change that keeps the files', async () => {
+      const { asset, newAsset } = setup();
+      const { line } = await newAsset(PEER);
+
+      await expect(asset(line)).resolves.toBeUndefined();
+      await expect(asset({ ...line, originalFileName: 'renamed.jpg' })).resolves.toBeUndefined();
+    });
   });
 
   describe('link', () => {

@@ -195,8 +195,14 @@ const withExtension = (base: string, path: string): string | undefined => {
   return ext === undefined ? undefined : `${base}.${ext}`;
 };
 
-export const remoteFileName = (type: AssetFileType, isEdited: boolean, path: string): string | undefined =>
-  withExtension(`${FILE_NAMES[type]}${isEdited ? '-edited' : ''}`, path);
+/** The name carries the row's update time, so a regenerated file gets a new URI. */
+export const remoteFileName = (
+  type: AssetFileType,
+  isEdited: boolean,
+  path: string,
+  updatedAt: string,
+): string | undefined =>
+  withExtension(`${FILE_NAMES[type]}${isEdited ? '-edited' : ''}-${Date.parse(updatedAt)}`, path);
 
 export const originalFileName = (path: string): string | undefined => withExtension('original', path);
 
@@ -259,7 +265,7 @@ export type AssetRow = {
   deletedAt: DateLike | null;
   livePhotoVideoId: string | null;
   isEdited: boolean;
-  files: AssetFileLine[];
+  files: (AssetFileLine & { updatedAt: string })[];
   exif: (Omit<ExifLine, DateExifKey> & { [K in DateExifKey]: DateLike | null }) | null;
   edits: AssetEditLine[];
   /** Set for an asset whose owner is a user of another instance. */
@@ -278,7 +284,8 @@ export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undef
 
   const files: AssetFileLine[] = [];
   for (const file of row.files) {
-    const path = toRemotePath(thisInstance, row.id, file.path, remoteFileName(file.type, file.isEdited, file.path));
+    const name = remoteFileName(file.type, file.isEdited, file.path, file.updatedAt);
+    const path = toRemotePath(thisInstance, row.id, file.path, name);
     if (path !== undefined) {
       files.push({
         type: file.type,

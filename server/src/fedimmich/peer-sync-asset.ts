@@ -66,6 +66,7 @@ export const assetFields = (eb: AssetBuilder) =>
           'asset_file.isProgressive',
           'asset_file.isTransparent',
           'asset_file.path',
+          'asset_file.updatedAt',
         ])
         .whereRef('asset_file.assetId', '=', 'asset.id')
         .orderBy('asset_file.type')

@@ -6,7 +6,7 @@ import { createPeerSyncApplier } from 'src/fedimmich/create-peer-sync-applier.js
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
-import { NullPeerNotifier } from 'src/fedimmich/peer-notifier.js';
+import { NullPeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
 import { SyncRequestSchema } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
@@ -120,7 +120,7 @@ const apply = (lines: unknown[]) => {
     users,
     albums,
     assets,
-    new NullPeerNotifier(),
+    new NullPeerEffectRunner(),
   );
   return applier.apply(PEER, Readable.from(lines));
 };

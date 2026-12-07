@@ -795,22 +795,14 @@ export class MediaService extends BaseService {
         toDelete.delete(existingFile);
       }
 
-      // upsert new file path
-      // eslint-disable-next-line unicorn/prefer-continue
-      if (
-        existingFile?.path !== newFile.path ||
-        existingFile.isProgressive !== newFile.isProgressive ||
-        existingFile.isTransparent !== newFile.isTransparent
-      ) {
-        toUpsert.push(newFile);
+      // upsert every generated file, so its updatedAt moves
+      toUpsert.push(newFile);
 
-        // delete old file from disk
-        if (existingFile && existingFile.path !== newFile.path) {
-          this.logger.debug(
-            `Deleting old ${newFile.type} image for asset ${newFile.assetId} in favor of a replacement`,
-          );
-          pathsToDelete.push(existingFile.path);
-        }
+      // delete old file from disk
+      // eslint-disable-next-line unicorn/prefer-continue
+      if (existingFile && existingFile.path !== newFile.path) {
+        this.logger.debug(`Deleting old ${newFile.type} image for asset ${newFile.assetId} in favor of a replacement`);
+        pathsToDelete.push(existingFile.path);
       }
     }
 

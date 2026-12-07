@@ -285,7 +285,14 @@ describe(PeerSyncRepository.name, () => {
         const byId = new Map(rows.map((row) => [row.id, row]));
         const row = byId.get(still.id)!;
         expect(row.files).toEqual([
-          { type: 'preview', isEdited: false, isProgressive: false, isTransparent: false, path: '/data/preview.jpg' },
+          {
+            type: 'preview',
+            isEdited: false,
+            isProgressive: false,
+            isTransparent: false,
+            path: '/data/preview.jpg',
+            updatedAt: expect.any(String),
+          },
         ]);
         expect(row.exif).toEqual(expect.objectContaining({ make: 'Canon' }));
         expect(row.exif).not.toHaveProperty('assetId');
@@ -308,6 +315,27 @@ describe(PeerSyncRepository.name, () => {
       );
       expect(line?.livePhotoVideoId).toBe(video.id);
       expect(line?.exif?.make).toBe('Canon');
+    });
+
+    it('names a file upserted again at the same path differently', async () => {
+      const { ctx, sut, peer, nowId, newScopeAlbum } = setup();
+      const { album, owner } = await newScopeAlbum();
+      const { asset } = await ctx.newAsset({ ownerId: owner.id });
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
+      const preview = { assetId: asset.id, type: AssetFileType.Preview, path: '/data/preview.jpg' };
+      const previewPath = async () => {
+        const rows = await collect(sut.asset.getCreates(peer, { nowId: await nowId() }));
+        const row = rows.find(({ id }) => id === asset.id)!;
+        return mapAsset(row, 'a.example')!.files[0].path;
+      };
+
+      await ctx.newAssetFile(preview);
+      const before = await previewPath();
+      await wait(2);
+      await ctx.newAssetFile(preview);
+
+      expect(before).toMatch(new RegExp(String.raw`/preview-\d+\.jpg$`));
+      expect(await previewPath()).not.toBe(before);
     });
   });
 
