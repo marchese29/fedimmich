@@ -91,7 +91,11 @@ const setup = async () => {
   const sut = new RemoteAssetRepository();
   const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
   const ownerId = await insertShadowUser(db, { instance: OWNER, name: 'Carol' });
-  const upsert = (value: RemoteAssetInput) => db.transaction().execute((trx) => sut.upsert(trx, value));
+  const write = (value: RemoteAssetInput) => db.transaction().execute((trx) => sut.upsert(trx, value));
+  const upsert = async (value: RemoteAssetInput) => {
+    const { localId } = await write(value);
+    return localId;
+  };
 
   /** Every updateId of the asset and its parts. */
   const getUpdateIds = async (assetId: string) => ({
@@ -126,7 +130,7 @@ const setup = async () => {
   const getAsset = (assetId: string) =>
     db.selectFrom('asset').selectAll().where('id', '=', assetId).executeTakeFirstOrThrow();
 
-  return { sut, ctx, ownerId, upsert, getUpdateIds, getFiles, getEdits, getAsset };
+  return { sut, ctx, ownerId, write, upsert, getUpdateIds, getFiles, getEdits, getAsset };
 };
 
 describe(RemoteAssetRepository.name, () => {
@@ -154,14 +158,21 @@ describe(RemoteAssetRepository.name, () => {
     });
 
     it('keeps every updateId when nothing changed', async () => {
-      const { ownerId, upsert, getUpdateIds } = await setup();
+      const { ownerId, write, upsert, getUpdateIds } = await setup();
       const value = input(ownerId);
       const assetId = await upsert(value);
       const before = await getUpdateIds(assetId);
 
-      await upsert({ ...value, row: { ...value.row, checksum: Buffer.from(value.row.checksum) } });
+      const result = await write({ ...value, row: { ...value.row, checksum: Buffer.from(value.row.checksum) } });
 
+      expect(result).toEqual({ localId: assetId, stalePaths: [] });
       expect(await getUpdateIds(assetId)).toEqual(before);
+    });
+
+    it('returns no stale paths for a new asset', async () => {
+      const { ownerId, write } = await setup();
+
+      await expect(write(input(ownerId))).resolves.toEqual({ localId: expect.any(String), stalePaths: [] });
     });
 
     it('writes a changed asset and EXIF', async () => {
@@ -192,18 +203,29 @@ describe(RemoteAssetRepository.name, () => {
       expect(await db.selectFrom('asset_exif').select('assetId').where('assetId', '=', assetId).execute()).toEqual([]);
     });
 
-    it("replaces the files with the line's", async () => {
-      const { ownerId, upsert, getFiles } = await setup();
+    it("replaces the files with the line's, and returns the replaced and dropped paths as stale", async () => {
+      const { ownerId, upsert, write, getFiles } = await setup();
       const value = input(ownerId);
       const assetId = await upsert(value);
       const preview = { ...value.files[0], path: `fedimmich://${OWNER}/${value.remoteId}/preview.webp` };
       const edited = file(AssetFileType.Thumbnail, value.remoteId, true);
 
-      await upsert({ ...value, files: [preview, edited] });
+      const { stalePaths } = await write({ ...value, files: [preview, edited] });
 
       expect(await getFiles(assetId)).toEqual(
         [preview, edited].map(({ type, isEdited, path }) => ({ type, isEdited, path })),
       );
+      expect(stalePaths.toSorted()).toEqual(value.files.map(({ path }) => path).toSorted());
+    });
+
+    it('keeps a path that the new line still has out of the stale paths', async () => {
+      const { ownerId, upsert, write } = await setup();
+      const value = input(ownerId);
+      await upsert(value);
+
+      const { stalePaths } = await write({ ...value, files: [value.files[0]] });
+
+      expect(stalePaths).toEqual([value.files[1].path]);
     });
 
     it('replaces changed edits, and clears isEdited when there are none', async () => {

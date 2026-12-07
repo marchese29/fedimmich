@@ -23,6 +23,8 @@ const VIDEO = '22222222-2222-7333-8444-555555555555';
 const REMOTE = '33333333-2222-7333-8444-555555555555';
 const REMOTE_OWNER = '44444444-2222-7333-8444-555555555555';
 const REMOTE_VIDEO = '55555555-2222-7333-8444-555555555555';
+const UPDATED = '2026-12-06T21:15:00.123456+00:00';
+const VERSION = 1_796_591_700_123;
 
 const asset = (overrides: Partial<AssetRow> = {}): AssetRow => ({
   id: ID,
@@ -52,6 +54,15 @@ const asset = (overrides: Partial<AssetRow> = {}): AssetRow => ({
   ownerInstance: null,
   livePhotoVideoRemoteId: null,
   ...overrides,
+});
+
+const file = (type: AssetFileType, isEdited = false): AssetRow['files'][number] => ({
+  type,
+  isEdited,
+  isProgressive: false,
+  isTransparent: false,
+  path: '/f.jpg',
+  updatedAt: UPDATED,
 });
 
 const album = (overrides: Partial<AlbumRow> = {}): AlbumRow => ({
@@ -130,18 +141,18 @@ describe('acks', () => {
 
 describe('file names', () => {
   it.each([
-    [AssetFileType.FullSize, false, 'fullsize.jpg'],
-    [AssetFileType.FullSize, true, 'fullsize-edited.jpg'],
-    [AssetFileType.Preview, false, 'preview.jpg'],
-    [AssetFileType.Preview, true, 'preview-edited.jpg'],
-    [AssetFileType.Thumbnail, false, 'thumbnail.jpg'],
-    [AssetFileType.Thumbnail, true, 'thumbnail-edited.jpg'],
-    [AssetFileType.Sidecar, false, 'sidecar.jpg'],
-    [AssetFileType.Sidecar, true, 'sidecar-edited.jpg'],
-    [AssetFileType.EncodedVideo, false, 'encoded-video.jpg'],
-    [AssetFileType.EncodedVideo, true, 'encoded-video-edited.jpg'],
+    [AssetFileType.FullSize, false, `fullsize-${VERSION}.jpg`],
+    [AssetFileType.FullSize, true, `fullsize-edited-${VERSION}.jpg`],
+    [AssetFileType.Preview, false, `preview-${VERSION}.jpg`],
+    [AssetFileType.Preview, true, `preview-edited-${VERSION}.jpg`],
+    [AssetFileType.Thumbnail, false, `thumbnail-${VERSION}.jpg`],
+    [AssetFileType.Thumbnail, true, `thumbnail-edited-${VERSION}.jpg`],
+    [AssetFileType.Sidecar, false, `sidecar-${VERSION}.jpg`],
+    [AssetFileType.Sidecar, true, `sidecar-edited-${VERSION}.jpg`],
+    [AssetFileType.EncodedVideo, false, `encoded-video-${VERSION}.jpg`],
+    [AssetFileType.EncodedVideo, true, `encoded-video-edited-${VERSION}.jpg`],
   ])('names %s (edited: %s) as %s', (type, isEdited, name) => {
-    expect(remoteFileName(type, isEdited, '/data/thumbs/x.JPG')).toBe(name);
+    expect(remoteFileName(type, isEdited, '/data/thumbs/x.JPG', UPDATED)).toBe(name);
   });
 
   it('names the original', () => {
@@ -150,7 +161,7 @@ describe('file names', () => {
 
   it('names nothing without an extension', () => {
     expect(originalFileName('/data/upload/x')).toBeUndefined();
-    expect(remoteFileName(AssetFileType.Preview, false, '/data/thumbs/x')).toBeUndefined();
+    expect(remoteFileName(AssetFileType.Preview, false, '/data/thumbs/x', UPDATED)).toBeUndefined();
   });
 });
 
@@ -158,14 +169,20 @@ describe(mapAsset.name, () => {
   it('maps local paths to remote URIs', () => {
     const line = mapAsset(
       asset({
-        files: [
-          { type: AssetFileType.Preview, isEdited: true, isProgressive: false, isTransparent: false, path: '/p.webp' },
-        ],
+        files: [{ ...file(AssetFileType.Preview, true), path: '/p.webp' }],
       }),
       HERE,
     );
     expect(line?.originalPath).toBe(`fedimmich://${HERE}/${ID}/original.jpg`);
-    expect(line?.files).toEqual([expect.objectContaining({ path: `fedimmich://${HERE}/${ID}/preview-edited.webp` })]);
+    expect(line?.files).toEqual([
+      {
+        type: AssetFileType.Preview,
+        isEdited: true,
+        isProgressive: false,
+        isTransparent: false,
+        path: `fedimmich://${HERE}/${ID}/preview-edited-${VERSION}.webp`,
+      },
+    ]);
   });
 
   it('sends remote paths unchanged', () => {
@@ -173,7 +190,7 @@ describe(mapAsset.name, () => {
     const line = mapAsset(
       asset({
         originalPath: path,
-        files: [{ type: AssetFileType.Thumbnail, isEdited: false, isProgressive: false, isTransparent: false, path }],
+        files: [{ ...file(AssetFileType.Thumbnail), path }],
       }),
       HERE,
     );
@@ -185,15 +202,9 @@ describe(mapAsset.name, () => {
     const line = mapAsset(
       asset({
         files: [
-          { type: AssetFileType.Sidecar, isEdited: false, isProgressive: false, isTransparent: false, path: '/x' },
-          { type: AssetFileType.Preview, isEdited: false, isProgressive: false, isTransparent: false, path: '/x.é' },
-          {
-            type: AssetFileType.Thumbnail,
-            isEdited: false,
-            isProgressive: false,
-            isTransparent: false,
-            path: '/t.jpg',
-          },
+          { ...file(AssetFileType.Sidecar), path: '/x' },
+          { ...file(AssetFileType.Preview), path: '/x.é' },
+          { ...file(AssetFileType.Thumbnail), path: '/t.jpg' },
         ],
       }),
       HERE,

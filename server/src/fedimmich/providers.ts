@@ -17,8 +17,8 @@ import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
+import { PeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
-import { PeerNotifier } from 'src/fedimmich/peer-notifier.js';
 import { PeerPullLock } from 'src/fedimmich/peer-pull-lock.js';
 import { PeerPullService } from 'src/fedimmich/peer-pull.service.js';
 import { PeerSyncApplier } from 'src/fedimmich/peer-sync-applier.js';
@@ -85,7 +85,7 @@ export const fedimmichProviders: Provider[] = [
   PeerUserHandlers,
   PeerAlbumHandlers,
   PeerAssetHandlers,
-  PeerNotifier,
+  PeerEffectRunner,
   {
     provide: PeerSyncApplier,
     inject: [
@@ -94,7 +94,7 @@ export const fedimmichProviders: Provider[] = [
       PeerUserHandlers,
       PeerAlbumHandlers,
       PeerAssetHandlers,
-      PeerNotifier,
+      PeerEffectRunner,
     ],
     useFactory: createPeerSyncApplier,
   },

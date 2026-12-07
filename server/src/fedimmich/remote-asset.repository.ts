@@ -87,8 +87,8 @@ export class RemoteAssetRepository {
     return row !== undefined;
   }
 
-  /** Creates or rewrites the asset with its EXIF, files and edits, and returns its local ID. An input matching the last one applied writes nothing. */
-  async upsert(trx: Kysely<DB>, input: RemoteAssetInput): Promise<string> {
+  /** Creates or rewrites the asset with its EXIF, files and edits. Returns its local ID, and the old file paths the input no longer has. An input matching the last one applied writes nothing. */
+  async upsert(trx: Kysely<DB>, input: RemoteAssetInput): Promise<{ localId: string; stalePaths: string[] }> {
     const db = inTransaction<Tables>(trx, 'A remote asset');
     const assets = new AssetRepository(trx);
     const { instance, remoteId, row, exif, files, edits } = input;
@@ -101,7 +101,7 @@ export class RemoteAssetRepository {
       .where('remoteId', '=', remoteId)
       .executeTakeFirst();
     if (current?.lineHash === lineHash) {
-      return current.assetId;
+      return { localId: current.assetId, stalePaths: [] };
     }
 
     let localId: string;
@@ -120,8 +120,10 @@ export class RemoteAssetRepository {
       await db.deleteFrom('asset_exif').where('assetId', '=', localId).execute();
     }
 
-    await db.deleteFrom('asset_file').where('assetId', '=', localId).execute();
+    const oldFiles = await db.deleteFrom('asset_file').where('assetId', '=', localId).returning('path').execute();
     await assets.upsertFiles(files.map((file) => ({ assetId: localId, ...file })));
+    const newPaths = new Set(files.map(({ path }) => path));
+    const stalePaths = oldFiles.map(({ path }) => path).filter((path) => !newPaths.has(path));
 
     // Immich's own replaceAll opens a transaction, which cannot nest in this one. Its triggers keep `isEdited`.
     await db.deleteFrom('asset_edit').where('assetId', '=', localId).execute();
@@ -132,7 +134,7 @@ export class RemoteAssetRepository {
         .execute();
     }
 
-    return localId;
+    return { localId, stalePaths };
   }
 
   /** Up to `limit` assets of instances not in `trusted` that no album holds, directly or as the video half of a still. */

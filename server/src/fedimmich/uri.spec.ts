@@ -58,6 +58,8 @@ describe('parseRemoteUri', () => {
     asset('b.example', 'original.JPG'),
     asset('b.example', 'my_file-1.jpg'),
     asset('b.example', 'a.tar.gz'),
+    asset('b.example', 'thumbnail-1796500000000.webp'),
+    asset('b.example', 'preview-edited-1796500000000.jpeg'),
     asset('b.example', `${'a'.repeat(MAX_FILE_LENGTH - 4)}.jpg`),
     asset(peerOfLength(MAX_PEER_LENGTH), 'a.jpg'),
     avatar('b.example:2283', '1764371000000.webp'),
