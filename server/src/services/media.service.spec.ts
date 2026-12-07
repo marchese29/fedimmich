@@ -4225,7 +4225,7 @@ describe(MediaService.name, () => {
       });
     });
 
-    it('should not make changes when file paths already match', async () => {
+    it('should upsert unchanged files without deleting anything', async () => {
       const asset = {
         id: 'asset-id',
         files: [
@@ -4269,7 +4269,24 @@ describe(MediaService.name, () => {
         },
       ]);
 
-      expect(mocks.asset.upsertFiles).not.toHaveBeenCalled();
+      expect(mocks.asset.upsertFiles).toHaveBeenCalledWith([
+        {
+          assetId: 'asset-id',
+          type: AssetFileType.Preview,
+          path: '/same/preview.jpg',
+          isEdited: false,
+          isProgressive: false,
+          isTransparent: false,
+        },
+        {
+          assetId: 'asset-id',
+          type: AssetFileType.Thumbnail,
+          path: '/same/thumbnail.jpg',
+          isEdited: false,
+          isProgressive: false,
+          isTransparent: false,
+        },
+      ]);
       expect(mocks.asset.deleteFiles).not.toHaveBeenCalled();
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });
@@ -4453,6 +4470,14 @@ describe(MediaService.name, () => {
           type: AssetFileType.Preview,
           isEdited: false,
           isProgressive: true,
+          isTransparent: false,
+        },
+        {
+          assetId: 'asset-id',
+          path: '/old/thumbnail.jpg',
+          type: AssetFileType.Thumbnail,
+          isEdited: false,
+          isProgressive: false,
           isTransparent: false,
         },
       ]);

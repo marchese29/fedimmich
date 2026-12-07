@@ -1,7 +1,7 @@
 import { Kysely } from 'kysely';
 import z from 'zod';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
-import type { PeerNotice, PeerNotifierLike, ResponseNotifier } from 'src/fedimmich/peer-notifier.js';
+import type { PeerEffect, PeerEffectRunnerLike, ResponseEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
 import { LINE_DATA_SCHEMAS, LineEnvelopeSchema, LineType, isLineType } from 'src/fedimmich/peer-sync-line.schema.js';
 import { CursorType, PeerAck, PeerSyncLine } from 'src/fedimmich/peer-sync-payload.js';
 import { DB } from 'src/schema/index.js';
@@ -13,7 +13,7 @@ const CONTROL_TYPES = new Set<string>(['ack', 'reset', 'complete']);
 
 type DataLine = Exclude<PeerSyncLine, { type: 'ack' | 'reset' | 'complete' }>;
 
-export type LineHandler<T> = { apply(trx: Kysely<DB>, peer: string, data: T): Promise<PeerNotice | void> };
+export type LineHandler<T> = { apply(trx: Kysely<DB>, peer: string, data: T): Promise<PeerEffect | void> };
 
 export type LineHandlers = { [L in DataLine as L['type']]?: LineHandler<L['data']> };
 
@@ -32,12 +32,12 @@ export class PeerSyncApplier {
     private db: Kysely<DB>,
     private cursors: PeerCursorRepository,
     private handlers: LineHandlers,
-    private notifier: PeerNotifierLike,
+    private effects: PeerEffectRunnerLike,
   ) {}
 
   /** True when the stream reached `complete` or `reset`. */
   async apply(peer: string, lines: AsyncIterable<unknown>): Promise<boolean> {
-    const notifier = this.notifier.forResponse();
+    const runner = this.effects.forResponse();
     let batch: Line[] = [];
     let unacked = 0;
     let lastAcked = -1;
@@ -46,7 +46,7 @@ export class PeerSyncApplier {
       const line = this.parse(peer, raw);
 
       if (line.type === 'reset') {
-        await this.applyBatch(peer, batch.slice(0, lastAcked + 1), true, notifier);
+        await this.applyBatch(peer, batch.slice(0, lastAcked + 1), true, runner);
         return true;
       }
 
@@ -61,18 +61,18 @@ export class PeerSyncApplier {
       unacked = 0;
       lastAcked = batch.length - 1;
       if (line.type === 'complete') {
-        await this.applyBatch(peer, batch, false, notifier);
+        await this.applyBatch(peer, batch, false, runner);
         return true;
       }
       if (batch.length < BATCH_SIZE) {
         continue;
       }
-      await this.applyBatch(peer, batch, false, notifier);
+      await this.applyBatch(peer, batch, false, runner);
       batch = [];
       lastAcked = -1;
     }
 
-    await this.applyBatch(peer, batch.slice(0, lastAcked + 1), false, notifier);
+    await this.applyBatch(peer, batch.slice(0, lastAcked + 1), false, runner);
     return false;
   }
 
@@ -92,18 +92,18 @@ export class PeerSyncApplier {
     return { type, data: result.data, ack };
   }
 
-  private async applyBatch(peer: string, lines: Line[], reset: boolean, notifier: ResponseNotifier) {
+  private async applyBatch(peer: string, lines: Line[], reset: boolean, runner: ResponseEffectRunner) {
     if (lines.length === 0 && !reset) {
       return;
     }
-    const notices: PeerNotice[] = [];
+    const effects: PeerEffect[] = [];
     await this.db.transaction().execute(async (trx) => {
       const acks = new Map<CursorType, PeerAck>();
       for (const { type, data, ack } of lines) {
         if (!CONTROL_TYPES.has(type)) {
-          const notice = await this.handlerFor(type).apply(trx, peer, data);
-          if (notice) {
-            notices.push(notice);
+          const effect = await this.handlerFor(type).apply(trx, peer, data);
+          if (effect) {
+            effects.push(effect);
           }
         }
         if (ack) {
@@ -112,7 +112,7 @@ export class PeerSyncApplier {
       }
       await (reset ? this.cursors.clear(trx, peer) : this.cursors.save(trx, peer, acks.values().toArray()));
     });
-    await notifier.notify(notices);
+    await runner.run(effects);
   }
 
   private handlerFor(type: LineType) {

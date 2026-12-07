@@ -2,7 +2,7 @@ import { Kysely, sql } from 'kysely';
 import { randomBytes } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
-import { NullPeerNotifier } from 'src/fedimmich/peer-notifier.js';
+import { NullPeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
 import {
   BATCH_SIZE,
   InvalidLineError,
@@ -71,7 +71,7 @@ const setup = (overrides: LineHandlers = {}) => {
     },
   };
 
-  const sut = new PeerSyncApplier(db, cursors, { link: recordLink, ...overrides }, new NullPeerNotifier());
+  const sut = new PeerSyncApplier(db, cursors, { link: recordLink, ...overrides }, new NullPeerEffectRunner());
 
   const rows = async () => {
     const { rows } = await sql<{
@@ -145,23 +145,23 @@ describe(PeerSyncApplier.name, () => {
     expect(await cursors.get(peer)).toEqual([toAck('link', idAt(BATCH_SIZE))]);
   });
 
-  it('hands notices to the session only after their batch commits', async () => {
+  it('hands effects to the session only after their batch commits', async () => {
     const seen: string[][] = [];
-    const notify = vi.fn(async () => {
+    const run = vi.fn(async () => {
       seen.push(await cursors.get(peer));
     });
-    const noticing: LineHandler<LinkData> = {
+    const affecting: LineHandler<LinkData> = {
       apply: async (trx, _peer, { assetId: id }) => {
         await insert(trx, id);
         return { type: 'assets', albumId: id };
       },
     };
     const { peer, cursors, insert } = setup();
-    const sut = new PeerSyncApplier(db, cursors, { link: noticing }, { forResponse: () => ({ notify }) });
+    const sut = new PeerSyncApplier(db, cursors, { link: affecting }, { forResponse: () => ({ run }) });
 
     await sut.apply(peer, streamOf(links(1, 3)));
 
-    expect(notify).toHaveBeenCalledExactlyOnceWith([
+    expect(run).toHaveBeenCalledExactlyOnceWith([
       { type: 'assets', albumId: assetId(1) },
       { type: 'assets', albumId: assetId(2) },
       { type: 'assets', albumId: assetId(3) },
@@ -170,16 +170,16 @@ describe(PeerSyncApplier.name, () => {
   });
 
   it('hands nothing to the session for a rolled-back batch', async () => {
-    const notify = vi.fn();
+    const run = vi.fn();
     const failing: LineHandler<LinkData> = {
       apply: () => Promise.reject(new Error('disk full')),
     };
     const { peer, cursors } = setup();
-    const sut = new PeerSyncApplier(db, cursors, { link: failing }, { forResponse: () => ({ notify }) });
+    const sut = new PeerSyncApplier(db, cursors, { link: failing }, { forResponse: () => ({ run }) });
 
     await expect(sut.apply(peer, streamOf(links(1, 2)))).rejects.toThrow('disk full');
 
-    expect(notify).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('applies an unacked line with its acked line, and drops it at the end of the stream', async () => {

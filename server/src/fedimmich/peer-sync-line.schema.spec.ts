@@ -57,7 +57,14 @@ const row: AssetRow = {
   livePhotoVideoId: null,
   isEdited: true,
   files: [
-    { type: AssetFileType.Preview, isEdited: false, isProgressive: false, isTransparent: false, path: '/p/a.jpeg' },
+    {
+      type: AssetFileType.Preview,
+      isEdited: false,
+      isProgressive: false,
+      isTransparent: false,
+      path: '/p/a.jpeg',
+      updatedAt: '2026-01-04T00:00:00.000Z',
+    },
   ],
   exif,
   edits: [
