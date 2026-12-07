@@ -286,6 +286,20 @@ kept at the end. A shadow user's avatar uses a second form,
 `fedimmich://peer/user/user-id/changed-at.jpg`. Both carry the ID on the
 peer, not the local one.
 
+**A derived file's name carries the time its file row last changed,**
+such as `thumbnail-1796500000000.webp`, as an avatar's does. The origin
+may regenerate a thumbnail or apply a new edit, and the cache is keyed
+by URI, so a name that stayed the same would keep serving the old
+bytes. A new version is a new URI and a new cache entry. The receiver
+evicts the old one once the new path is stored; if that fails, the
+size cap removes it in time. An original's bytes never change, so its
+name is `original.<ext>`.
+
+Immich rewrites a thumbnail in place without touching its file row
+(verified, `syncFiles` in `services/media.service.ts`). The fork makes
+it update the row on every regeneration, after the file is written, so
+the change time is a true version.
+
 ### Resolver
 
 One function turns a stored path into a local path. Local paths pass
@@ -691,10 +705,10 @@ stream; its path is `fedimmich://b.example/<asset-id>/original.jpg`.
    `GET /api/assets/<id>/thumbnail`. C runs the ordinary access check.
 2. **Resolver on C.** Remote path, cache miss. If C holds an unexpired
    grant for the album it skips to step 4.
-3. **C to A.** C asks for a grant for album X, acting as Carol's shadow
-   user, signed with C's key. A runs its normal `AlbumRead` check as that
-   user and returns a grant signed by A: issuer A, audience B, holder C,
-   album X, valid for one hour.
+3. **C to A.** C asks for a grant for album X to use at B, signed with
+   C's key. The request names no user. A checks that album X has a
+   member who is a user of C, and returns a grant signed by A: issuer A,
+   audience B, holder C, album X, valid for one hour.
 4. **C to B.** `GET /federation/assets/<id>/<file>`, for the original or
    any derived file (see Derived files), carrying the grant and signed
    with C's key. `Range` headers pass through. Real-time streaming
@@ -712,7 +726,29 @@ stream; its path is `fedimmich://b.example/<asset-id>/original.jpg`.
 
 Grants cover a whole album: permissions do not vary per asset, and B's
 membership check keeps the grant inside the album. One grant call per
-album per hour covers every fetch.
+album and origin per hour covers every fetch.
+
+**The grant request names no user.** A could not verify one: it sees
+only C's signature, and C would name whichever member passes. Which of
+C's users may see the album is C's to enforce, in step 1, before the
+resolver is reached. The grant and C's cache are per instance either
+way.
+
+**Every fetch of an asset uses a grant,** including when the origin is
+the album's home, which then issues a grant with itself as audience,
+and when the origin and the reader are peers. The origin could instead
+check the membership in its own replica, since only the home writes an
+album's members. That was rejected:
+
+- A new member's instance learns of the album from the home before the
+  origin has pulled the member line, and would be refused until it had.
+  A grant comes from the home's own records.
+- A removed member would keep access for as long as the origin cannot
+  reach the home. A grant expires within the hour.
+- The reader would choose between two paths per fetch.
+
+**An asset in several albums** is fetched under any one of them that
+the reader holds.
 
 ### Who trusts whom
 
