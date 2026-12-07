@@ -47,12 +47,12 @@ export class PeerSyncBase {
       .where('fedimmich_shadow_user.instance', '=', peer);
   }
 
-  /** Memberships of the peer's users, before `nowId`, in albums whose owner is local. */
-  protected peerMembers(peer: string, nowId: string) {
+  /** Memberships of the peer's users, before `nowId` if given, in albums whose owner is local. */
+  protected peerMembers(peer: string, nowId?: string) {
     return this.db
       .selectFrom('album_user as member')
       .where('member.userId', 'in', this.peerUsers(peer))
-      .where('member.createId', '<', nowId)
+      .$if(!!nowId, (qb) => qb.where('member.createId', '<', nowId!))
       .where((eb) =>
         eb.exists(
           eb
