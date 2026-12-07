@@ -1,10 +1,13 @@
-import { BadRequestException, Controller, Get, Param } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
+import { GrantRequestSchema } from 'src/fedimmich/grant.js';
 import {
   InstanceNotTrustedError,
+  NoGrantByPeerError,
   NoInstanceNameError,
   NotListedByPeerError,
   PeerClient,
+  PeerRequest,
   PeerResponseError,
   PeerVersionError,
 } from 'src/fedimmich/peer-client.js';
@@ -15,6 +18,7 @@ const PEER_ERRORS = [
   NoInstanceNameError,
   InstanceNotTrustedError,
   NotListedByPeerError,
+  NoGrantByPeerError,
   PeerVersionError,
   PeerResponseError,
 ];
@@ -27,12 +31,32 @@ export class FederationAdminController {
   @ApiExcludeEndpoint()
   @Get('hello/:instance')
   @Authenticated({ admin: true })
-  async hello(@Param('instance') instance: string): Promise<{ name: string; peer: string }> {
+  hello(@Param('instance') instance: string): Promise<{ name: string; peer: string }> {
+    return this.callPeer(instance, { method: 'GET', path: '/hello' });
+  }
+
+  /** Asks another instance for a grant to one of its albums, given by its ID there. */
+  @ApiExcludeEndpoint()
+  @Get('grant/:instance')
+  @Authenticated({ admin: true })
+  grant(
+    @Param('instance') instance: string,
+    @Query('album') album: string,
+    @Query('audience') audience: string,
+  ): Promise<{ grant: string; expiresAt: string }> {
+    const body = GrantRequestSchema.safeParse({ album, audience });
+    if (!body.success) {
+      throw new BadRequestException('Not an album ID and an instance name');
+    }
+    return this.callPeer(instance, { method: 'POST', path: '/grants', body: body.data });
+  }
+
+  private async callPeer<T>(instance: string, request: PeerRequest): Promise<T> {
     if (!isValidPeer(instance)) {
       throw new BadRequestException('Not an instance name');
     }
     try {
-      return await this.peerClient.call(instance, { method: 'GET', path: '/hello' });
+      return await this.peerClient.call<T>(instance, request);
     } catch (error) {
       if (PEER_ERRORS.some((type) => error instanceof type)) {
         throw new BadRequestException((error as Error).message);

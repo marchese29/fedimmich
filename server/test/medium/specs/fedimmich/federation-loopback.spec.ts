@@ -5,14 +5,17 @@ import { json } from 'body-parser';
 import { Kysely, sql } from 'kysely';
 import { ClsService } from 'nestjs-cls';
 import { ZodValidationPipe } from 'nestjs-zod';
+import { randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 import { excludePaths } from 'src/constants.js';
 import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
+import { GRANT_LIFETIME_MS, verifyGrant } from 'src/fedimmich/grant.js';
+import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
-import { InstanceNotTrustedError, PeerClient } from 'src/fedimmich/peer-client.js';
+import { InstanceNotTrustedError, NoGrantByPeerError, PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
@@ -41,13 +44,29 @@ describe('federation loopback', () => {
   let name: string;
   let client: PeerClient;
 
-  const sync = async (cursors: unknown[]) => {
-    const url = `http://${name}/api/federation/v1/sync`;
-    const body = JSON.stringify({ cursors });
+  const post = async (path: string, payload: unknown) => {
+    const url = `http://${name}/api/federation/v1/${path}`;
+    const body = JSON.stringify(payload);
     const { privateKey } = await app.get(InstanceKeyRepository).getOrCreate();
     const headers = await signRequest({ method: 'POST', url, body: Buffer.from(body) }, { name, privateKey });
     return fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body });
   };
+
+  const sync = (cursors: unknown[]) => post('sync', { cursors });
+
+  const newAlbum = async (owner?: string) => {
+    const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
+    const { user } = await ctx.newUser();
+    const { album } = await ctx.newAlbum({ ownerId: owner ?? user.id });
+    return { ctx, album };
+  };
+
+  const askForGrant = (album: string) =>
+    client.call<{ grant: string; expiresAt: string }>(name, {
+      method: 'POST',
+      path: '/grants',
+      body: { album, audience: name },
+    });
 
   beforeAll(async () => {
     db = await getKyselyDB();
@@ -66,6 +85,7 @@ describe('federation loopback', () => {
         { provide: PeerSyncRepository, useValue: new PeerSyncRepository(db) },
         { provide: PeerSyncWaker, useValue: newNoHoldWaker() },
         PeerSyncService,
+        GrantService,
         FederationGuard,
         PeerClient,
       ],
@@ -146,6 +166,47 @@ describe('federation loopback', () => {
       const response = await sync(['user|nope|']);
 
       expect(response.status).toBe(400);
+    });
+  });
+
+  describe('grants', () => {
+    it('issues a grant that verifies to an instance with a member', async () => {
+      const { ctx, album } = await newAlbum();
+      await ctx.newAlbumUser({ albumId: album.id, userId: await insertShadowUser(db, { instance: name, name: 'M' }) });
+
+      const before = Date.now();
+      const { grant, expiresAt } = await askForGrant(album.id);
+
+      const { publicKey } = await app.get(InstanceKeyRepository).getOrCreate();
+      const verified = await verifyGrant(grant, publicKey, { issuer: name, audience: name });
+      expect(verified).toMatchObject({ holder: name, album: album.id });
+      expect(verified.expiresAt.toISOString()).toBe(expiresAt);
+      expect(verified.expiresAt.getTime() - before).toBeGreaterThan(GRANT_LIFETIME_MS - 2000);
+      expect(verified.expiresAt.getTime() - before).toBeLessThanOrEqual(GRANT_LIFETIME_MS + 1000);
+    });
+
+    it('refuses an album whose only remote member is from another instance', async () => {
+      const { ctx, album } = await newAlbum();
+      await ctx.newAlbumUser({
+        albumId: album.id,
+        userId: await insertShadowUser(db, { instance: 'c.example', name: 'C' }),
+      });
+
+      await expect(askForGrant(album.id)).rejects.toThrow(NoGrantByPeerError);
+    });
+
+    it('refuses an unknown album', async () => {
+      await expect(askForGrant(randomUUID())).rejects.toThrow(NoGrantByPeerError);
+    });
+
+    it('refuses an album owned by a shadow user', async () => {
+      const owner = await insertShadowUser(db, { instance: 'c.example', name: 'Owner' });
+      const { ctx, album } = await newAlbum(owner);
+      await ctx.newAlbumUser({ albumId: album.id, userId: await insertShadowUser(db, { instance: name, name: 'M' }) });
+
+      const response = await post('grants', { album: album.id, audience: name });
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ code: 'no_grant' });
     });
   });
 

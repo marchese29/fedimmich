@@ -4,6 +4,7 @@ import { AddressInfo } from 'node:net';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import {
   InstanceNotTrustedError,
+  NoGrantByPeerError,
   NoInstanceNameError,
   NotListedByPeerError,
   PeerClient,
@@ -109,6 +110,7 @@ describe(PeerClient.name, () => {
   it.each([
     [reply(403, { message: 'x', code: 'not_listed' }), NotListedByPeerError],
     [reply(400, { message: 'x', code: 'unsupported_version' }), PeerVersionError],
+    [reply(403, { message: 'x', code: 'no_grant' }), NoGrantByPeerError],
     [reply(401, { message: 'x', code: 'bad_signature' }), PeerResponseError],
     [reply(500, { message: 'x' }), PeerResponseError],
     [(response: ServerResponse) => response.writeHead(200).end('not json'), PeerResponseError],

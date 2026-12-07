@@ -2,6 +2,7 @@ import request from 'supertest';
 import { FederationAdminController } from 'src/fedimmich/federation-admin.controller.js';
 import {
   InstanceNotTrustedError,
+  NoGrantByPeerError,
   NoInstanceNameError,
   NotListedByPeerError,
   PeerClient,
@@ -13,6 +14,9 @@ import { ControllerContext, controllerSetup } from 'test/utils.js';
 describe(FederationAdminController.name, () => {
   let ctx: ControllerContext;
   const peerClient = { call: vi.fn() };
+
+  const grant = (query: Record<string, string>, instance = 'b.example') =>
+    request(ctx.getHttpServer()).get(`/admin/fedimmich/grant/${instance}`).query(query);
 
   beforeAll(async () => {
     ctx = await controllerSetup(FederationAdminController, [{ provide: PeerClient, useValue: peerClient }]);
@@ -55,6 +59,50 @@ describe(FederationAdminController.name, () => {
       peerClient.call.mockRejectedValue(error);
 
       const { status, body } = await request(ctx.getHttpServer()).get('/admin/fedimmich/hello/b.example');
+
+      expect(status).toBe(400);
+      expect(body).toEqual({ message: error.message });
+    });
+  });
+
+  describe('GET /admin/fedimmich/grant/:instance', () => {
+    const ALBUM = '0b6a8bd5-6c7a-4a43-9a4c-1a1f5e0c2f11';
+
+    it('asks the peer for a grant and returns its answer to an admin', async () => {
+      const issued = { grant: 'token', expiresAt: '2026-12-06T13:00:00.000Z' };
+      peerClient.call.mockResolvedValue(issued);
+
+      const { status, body } = await grant({ album: ALBUM, audience: 'c.example:2283' });
+
+      expect(status).toBe(200);
+      expect(body).toEqual(issued);
+      expect(peerClient.call).toHaveBeenCalledWith('b.example', {
+        method: 'POST',
+        path: '/grants',
+        body: { album: ALBUM, audience: 'c.example:2283' },
+      });
+      expect(ctx.authenticate).toHaveBeenCalledWith(
+        expect.objectContaining({ metadata: expect.objectContaining({ adminRoute: true }) }),
+      );
+    });
+
+    it.each([
+      [{ album: 'nope', audience: 'c.example' }, 'b.example'],
+      [{ album: ALBUM, audience: 'C.example' }, 'b.example'],
+      [{ audience: 'c.example' }, 'b.example'],
+      [{ album: ALBUM, audience: 'c.example' }, 'B.example'],
+    ])('refuses a malformed request (%#)', async (query, instance) => {
+      const { status } = await grant(query, instance);
+
+      expect(status).toBe(400);
+      expect(peerClient.call).not.toHaveBeenCalled();
+    });
+
+    it('answers 400 when the peer issues no grant', async () => {
+      const error = new NoGrantByPeerError('b.example issued no grant (no_grant)');
+      peerClient.call.mockRejectedValue(error);
+
+      const { status, body } = await grant({ album: ALBUM, audience: 'c.example' });
 
       expect(status).toBe(400);
       expect(body).toEqual({ message: error.message });

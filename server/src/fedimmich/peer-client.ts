@@ -30,6 +30,8 @@ export class NoInstanceNameError extends Error {}
 export class InstanceNotTrustedError extends Error {}
 /** The peer does not list this instance. */
 export class NotListedByPeerError extends Error {}
+/** The peer refused to issue a grant for the album. */
+export class NoGrantByPeerError extends Error {}
 /** The peer does not speak this API version. */
 export class PeerVersionError extends Error {}
 /** The peer could not be reached, or answered with an error or a body that is not JSON. */
@@ -155,6 +157,9 @@ export class PeerClient {
       }
       if (code === FederationErrorCode.UnsupportedVersion) {
         throw new PeerVersionError(`${instance} does not support federation API v1`);
+      }
+      if (code === FederationErrorCode.NoGrant) {
+        throw new NoGrantByPeerError(`${instance} issued no grant (no_grant)`);
       }
       throw new PeerResponseError(`${instance} answered ${response.status}`, response.status);
     }
