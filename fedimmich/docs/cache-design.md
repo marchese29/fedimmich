@@ -13,7 +13,7 @@ A remote asset's stored path is a URI such as
 `fedimmich://peer/asset-id/original.jpg`. Immich serves files by local
 path (`res.sendFile` in `utils/file.ts`). The cache holds local copies of
 remote files so that the resolver can swap the URI for a local path at
-read time. The stored path never changes.
+read time. Caching a file never changes the stored path.
 
 ## Requirements
 
@@ -100,7 +100,7 @@ For example:
 
 ```
 files/b.example/3f/a2/3fa2b1c4-…-original.jpg
-files/b.example/9c/01/9c01e7d2-…-thumbnail.webp
+files/b.example/9c/01/9c01e7d2-…-thumbnail-1796500000000.webp
 files/b.example/5d/77/5d77a0f3-…-avatar.jpg
 ```
 
@@ -112,7 +112,7 @@ looking at the disk:
   the peers content is held from, and `du` on one directory gives a
   peer's share of the cache.
 - `<file>` is the last segment of an asset URI (`original.jpg`,
-  `thumbnail.webp`), or `avatar.<ext>` for an avatar URI.
+  `thumbnail-1796500000000.webp`), or `avatar.<ext>` for an avatar URI.
 
 Rules for the readable parts:
 
@@ -217,7 +217,9 @@ bytes still held by pins.
 ### Explicit eviction
 
 `evict(uri)` deletes the row and unlinks the file. The write guards
-(roadmap, epic 1 task 7) call it where Immich would delete a file.
+(roadmap, epic 1 task 7) call it where Immich would delete a file. The
+peer sync stream calls it for a derived file's old URI when a new
+version arrives (design, under Remote assets).
 
 ### After a crash
 

@@ -195,7 +195,7 @@ This is the current phase; its cycles are under Cycles.
 |---|---|---|---|
 | 0 | Test setup | Docker Compose with three instances (A, B, C) and seed users. Every later epic is tested against it. Its first spec has A call B through the admin hello trigger. | 1–2 days |
 | 4 | Peer sync stream | Own payload types. User directory and albums. A cursor per line type, held by the puller. Long polling, backfill. Applying pulled lines under the design's authority rule. Building shadow albums. Raising Immich's album invite and album update events for local members of a shadow album. Skipping and logging duplicate-checksum assets. Refusing shared links to shadow albums until epic 9. | About 3 weeks |
-| 5 | Serving bytes and grants | `/federation/assets/<id>/<file>`. Issuing and checking album-scoped grants, including the issuer-is-home check. The real fetch behind the resolver. Live-photo video halves. Edited and original files. `/federation/users/<id>/avatar`: open to peers only. | 4–6 days |
+| 5 | Serving bytes and grants | A version in each derived file's name. `/federation/assets/<id>/<file>`. Issuing and checking album-scoped grants, including the issuer-is-home check. The real fetch behind the resolver. Live-photo video halves. Edited and original files. `/federation/users/<id>/avatar`: open to peers only. | About 7½ days |
 
 Milestone 1: two admins list each other. Dan on A shares an album with
 Bob on B, and Bob browses it in the unmodified mobile app.
@@ -343,6 +343,86 @@ Notes:
   arrive; thumbnails fail until epic 5 puts the real fetch behind the
   resolver.
 
+### Epic 5 tasks
+
+About 7½ days. All new files, apart from task 1, which changes epic
+4's payload mapping and asset handler, and one condition in Immich
+code (`services/media.service.ts`, relative to `server/src/`). Order:
+1 to 10 in sequence. Decisions are in the design, under Remote assets and
+Transitive access.
+
+| # | Task | Contents | Size |
+|---|---|---|---|
+| 1 | Versioned file names | On the sending side, a derived file's name carries the time its file row last changed, in milliseconds: `thumbnail-<time>.webp`, `preview-edited-<time>.jpeg`. An original stays `original.<ext>`. `syncFiles` in `services/media.service.ts` upserts every generated file's row, changed or not. On the pulling side, a file row whose path changed or that is gone has its old URI evicted from the cache, after the batch commits. Medium tests. | 1 day |
+| 2 | Grant format | Functions with no I/O. Sign a grant with the instance key and verify one against a given key: issuer, audience, holder, album, expiry. Unit tests, including an expired grant and each wrong field. | ½ day |
+| 3 | Grant route | `POST /api/federation/v1/grants`, behind the existing guard. The request names an album and an audience, and no user. The album has a local owner and a member who is a shadow user of the caller, or the fixed refusal. The grant is valid for one hour. Medium tests. | ½ day |
+| 4 | Grant guard | A second guard, for routes that take a grant. In order: the issuer is on the trusted-instance list or is this instance; the grant verifies against the issuer's key; the audience is this instance and it has not expired; the request is signed by the holder, whose key is fetched from its well-known URL. The holder need not be on the list. The handler gets the holder, the issuer and the album. Tests with a holder that is not listed. | 1 day |
+| 5 | Asset route | `GET /api/federation/v1/assets/<id>/<file>`, behind the grant guard. The issuer is the album's home in this instance's records. The asset is owned by a local user, and is in the album or is the video half of a live photo that is. The file name is mapped back to the original or a file row. `Range` passes through. Medium tests per check. | 1 day |
+| 6 | Byte calls in the peer client | A call that returns a byte stream, with a range. Its limit is on a stalled transfer, not on total time. A call to an instance that is not on the trusted-instance list is allowed when it carries a grant. | ½ day |
+| 7 | Holding grants | Ask an album's home for a grant, and keep it per home, album and origin until shortly before it expires. One request in flight per key. | ½ day |
+| 8 | Fetcher | The real `RemoteFetcher`, used when the instance has a name. An asset URI is found through the remote-asset table, then an album that holds the asset or the still it is the video half of, then a grant, then the fetch. A missing file and a bad range become the errors the interface names. A whole original is checked against the asset's checksum as it downloads. Tests with an instance that calls itself. | 1 day |
+| 9 | Avatars | `GET /api/federation/v1/users/<id>/avatar`, behind the existing guard, for local users only. The fetcher's avatar form is a signed call to the URI's instance, with no grant, refused when that instance is not on the list. | ½ day |
+| 10 | Three-instance spec | B and C load a thumbnail and the original of Dan's asset through Immich's own endpoints, the original with a `Range`. A shows Bob's avatar. | 1 day |
+
+Notes:
+
+- **Task 1 changes the names epic 4 task 1 fixed.**
+- **The version is `asset_file.updatedAt`, and task 1 makes Immich
+  move it on every regeneration.** Today `syncFiles` upserts a
+  thumbnail, preview or full-size row only when its path or flags
+  changed, so a file rewritten in place, as after a second edit, leaves
+  the row alone (verified). Task 1 drops that condition. An encoded
+  video's row is already upserted every time. In both places the file
+  is written before the row.
+- **The `syncFiles` edit changes nothing a client sees.** Its two
+  callers are generation jobs. Nothing in Immich reads the row's
+  `updatedAt` or `updateId`, and `asset_file` is not in Immich's sync
+  stream (verified). Its unit tests in `media.service.spec.ts` assert
+  that an unchanged file is not upserted, and change with it.
+- **Regenerating every thumbnail resends every shared asset's line.**
+  Peers fetch the new files when they are next viewed. The bytes did
+  change, and the cursors make the resend resumable.
+- **The thumbhash was rejected as the version.** It needs no Immich
+  edit, but a regeneration that leaves it the same is missed, and
+  encoded videos would need a second source.
+- **Rows already pulled under the old names are left alone.** No
+  instance has fetched a byte through them, and the origin serves the
+  current file whatever version is asked for.
+- **Task 1's eviction is best effort.** A reader that still holds the
+  old path may download it again. That copy is correct for its URI, and
+  the size cap removes it.
+- **Task 5 serves the current file whatever version is asked for.**
+  Refusing a stale version would fail reads until the reader's pull
+  catches up. Serving it caches new bytes under the old URI until task
+  1 evicts it.
+- **Every fetch uses a grant,** including from the album's home, which
+  issues one with itself as audience. So the two-instance flow runs
+  tasks 2 to 8 end to end.
+- **A holder that is not on the list has no real flow until epic 6.**
+  Until members contribute, every asset's origin is its album's home,
+  and the reader is the home's peer. Task 4's tests use an instance
+  with a second key; the three-party spec is epic 6's.
+- **Task 4 verifies the grant before it fetches the holder's key.** No
+  key is fetched for a caller without a valid grant.
+- **A grant is a signed token through `jose`,** already a dependency,
+  which checks issuer, audience and expiry. The request's signature
+  does not cover the header that carries it: the grant names its
+  holder, and the signed target URI fixes the asset.
+- **Task 6's limit must not grow with the file.** The peer client's
+  10 s limit covers a whole body, and the stream's 40 s limit is sized
+  to outlast the sync route's hold. A byte call gets its own, shorter
+  limit on silence.
+- **Task 7 holds grants in memory.** Each process asks for its own and
+  a restart asks again: one small call per process, album and hour. A
+  table would add a migration and cleanup to save it.
+- **Task 8 checks originals only.** A derived file has no checksum in
+  the stream. Bulk reads stream past the cache and are not checked: the
+  bytes have reached the client before the last one is hashed.
+- **An asset no held album contains cannot be fetched.** There is no
+  album to ask a grant for. This is epic 4's unlinked-asset gap;
+  nobody can see such an asset.
+- **The fake peer stays** for tests that set its directory.
+
 ## Phase 3: Collaboration
 
 | # | Epic | Contents | Size |
@@ -363,6 +443,11 @@ Notes for when these epics are broken down:
   every album write. Review it as closely as the read path in epic 1.
 - **Epic 8 caches video segments,** and neither remote URI form has a
   place for a segment. It needs a third form or a cache of its own.
+- **Epic 6 is the first real flow for a three-party fetch.** Once a
+  member contributes, an asset's origin is no longer its album's home.
+  A reader then calls an origin it does not list, and the home fetches
+  a contribution under a grant it issues to itself, with no call.
+  Epic 5 builds both; epic 6 adds the three-instance spec for them.
 
 ## Phase 4: Running the fork
 
@@ -441,6 +526,17 @@ path of every file read.
 The design's authority rule, under Applying a pulled stream, is the
 thing to review most closely. It decides which rows another instance
 may write. Cycles 16 to 18 build it line by line and add nothing to it.
+
+| # | Scope | Immich code | Ends when | Size |
+|---|---|---|---|---|
+| 22 | Epic 5 task 1: versioned file names, and evicting the old version. | One condition dropped in `syncFiles`, and its unit tests | Medium tests: a regenerated file is sent under a new name, and the old URI leaves the cache | 1 day |
+| 23 | Epic 5 tasks 2–3: grant format, grant route. | None | An instance that lists itself is issued a grant that verifies, and an album with no member from the caller is refused, in tests | 1 day |
+| 24 | Epic 5 tasks 4–5: grant guard, asset route. | None | A test per check, including a holder that is not on the list | 2 days |
+| 25 | Epic 5 tasks 6–8: byte calls, holding grants, the fetcher. | None | An instance that lists itself serves its own asset through the resolver and the cache, in tests | 2 days |
+| 26 | Epic 5 tasks 9–10: avatars, three-instance spec. | None | B and C load Dan's thumbnail and original, and A shows Bob's avatar, in a spec | 1½ days |
+
+Cycle 24 is the one to review most closely. Its guard and route decide
+who is handed a file's bytes.
 
 ## Later
 
