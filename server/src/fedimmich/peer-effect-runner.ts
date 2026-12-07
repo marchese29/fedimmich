@@ -12,6 +12,8 @@ export type PeerEffect =
   | { type: 'assets'; albumId: string }
   | { type: 'evict'; paths: string[] };
 
+type EffectCollectors = { [T in PeerEffect['type']]: (effect: Extract<PeerEffect, { type: T }>) => void };
+
 /** Runs the effects of one pulled response. */
 export type ResponseEffectRunner = { run(effects: PeerEffect[]): Promise<void> };
 
@@ -43,17 +45,18 @@ export class PeerEffectRunner implements PeerEffectRunnerLike {
         const invites: Promise<void>[] = [];
         const albums = new Set<string>();
         const stalePaths: string[] = [];
+        const collect: EffectCollectors = {
+          invite: ({ albumId, userId }) => {
+            invited.add(`${albumId}/${userId}`);
+            invites.push(this.logAndSkipErrors('raise a notification', () => this.invite(albumId, userId)));
+          },
+          assets: ({ albumId }) => albums.add(albumId),
+          evict: ({ paths }) => {
+            stalePaths.push(...paths);
+          },
+        };
         for (const effect of effects) {
-          if (effect.type === 'invite') {
-            invited.add(`${effect.albumId}/${effect.userId}`);
-            invites.push(
-              this.logAndSkipErrors('raise a notification', () => this.invite(effect.albumId, effect.userId)),
-            );
-          } else if (effect.type === 'assets') {
-            albums.add(effect.albumId);
-          } else {
-            stalePaths.push(...effect.paths);
-          }
+          (collect[effect.type] as (effect: PeerEffect) => void)(effect);
         }
         const updates = [...albums].map((albumId) =>
           this.logAndSkipErrors('raise a notification', () => this.assets(albumId, invited)),
