@@ -154,6 +154,21 @@ describe(PeerSyncRepository.name, () => {
     });
   });
 
+  describe('album.inScope', () => {
+    it('holds an album with a local owner and a member from the peer, joined just now', async () => {
+      const { ctx, sut, peer, other, newShadowUser, newScopeAlbum } = setup();
+      const { album } = await newScopeAlbum();
+      const { album: otherPeer } = await newScopeAlbum(await newShadowUser(other));
+      const { album: shadowOwned } = await ctx.newAlbum({ ownerId: await newShadowUser(other) });
+      await ctx.newAlbumUser({ albumId: shadowOwned.id, userId: await newShadowUser() });
+
+      await expect(sut.album.inScope(peer, album.id)).resolves.toBe(true);
+      await expect(sut.album.inScope(peer, otherPeer.id)).resolves.toBe(false);
+      await expect(sut.album.inScope(peer, shadowOwned.id)).resolves.toBe(false);
+      await expect(sut.album.inScope(peer, randomUUID())).resolves.toBe(false);
+    });
+  });
+
   describe('album.getJoined', () => {
     it('takes the first join from the peer, orders by it, and starts at fromJoinId inclusive', async () => {
       const { ctx, sut, peer, newShadowUser, nowId, newScopeAlbum, createId } = setup();

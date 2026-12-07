@@ -86,6 +86,15 @@ class PeerUserSync extends PeerSyncBase {
 }
 
 class PeerAlbumSync extends PeerSyncBase {
+  async inScope(peer: string, albumId: string): Promise<boolean> {
+    const row = await this.peerMembers(peer)
+      .select('member.albumId')
+      .where('member.albumId', '=', albumId)
+      .limit(1)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
   /** Scope albums with the first time one of the peer's users joined each. */
   getJoined(peer: string, nowId: string, fromJoinId?: string) {
     const joined = this.peerMembers(peer, nowId)

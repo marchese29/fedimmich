@@ -530,8 +530,8 @@ may write. Cycles 16 to 18 build it line by line and add nothing to it.
 | # | Scope | Immich code | Ends when | Size |
 |---|---|---|---|---|
 | 22 | Epic 5 task 1: versioned file names, and evicting the old version. | One condition dropped in `syncFiles`, and its unit tests | Medium tests: a regenerated file is sent under a new name, and the old URI leaves the cache | 1 day |
-| 23 | Epic 5 tasks 2–3: grant format, grant route. | None | An instance that lists itself is issued a grant that verifies, and an album with no member from the caller is refused, in tests | 1 day |
-| 24 | Epic 5 tasks 4–5: grant guard, asset route. | None | A test per check, including a holder that is not on the list | 2 days |
+| 23 | Epic 5 tasks 2–3: grant format, grant route. | None | An instance that lists itself is issued a grant that verifies, and an album with no member from the caller is refused, in tests; and B is issued a grant by A in a spec | 1½ days |
+| 24 | Epic 5 tasks 4–5: grant guard, asset route. | None | A test per check, including a holder that is not on the list; and C presents A's grant to B in a spec | 2 days |
 | 25 | Epic 5 tasks 6–8: byte calls, holding grants, the fetcher. | None | An instance that lists itself serves its own asset through the resolver and the cache, in tests | 2 days |
 | 26 | Epic 5 tasks 9–10: avatars, three-instance spec. | None | B and C load Dan's thumbnail and original, and A shows Bob's avatar, in a spec | 1½ days |
 

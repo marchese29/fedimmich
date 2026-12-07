@@ -10,6 +10,7 @@ export enum FederationErrorCode {
   NotListed = 'not_listed',
   BadSignature = 'bad_signature',
   UnsupportedVersion = 'unsupported_version',
+  NoGrant = 'no_grant',
 }
 
 /** A body-parser `verify` hook: keeps the raw bytes of federation requests, which signatures cover. */
@@ -23,6 +24,15 @@ export class NotListedException extends HttpException {
   constructor() {
     super(
       { message: 'This instance does not accept requests from the caller', code: FederationErrorCode.NotListed },
+      HttpStatus.FORBIDDEN,
+    );
+  }
+}
+
+export class NoGrantException extends HttpException {
+  constructor() {
+    super(
+      { message: 'No grant for this album is issued to the caller', code: FederationErrorCode.NoGrant },
       HttpStatus.FORBIDDEN,
     );
   }

@@ -3,6 +3,7 @@ import { Writable } from 'node:stream';
 import request from 'supertest';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
+import { GrantService } from 'src/fedimmich/grant.service.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { signRequest } from 'src/fedimmich/signature.js';
@@ -16,6 +17,7 @@ describe(FederationController.name, () => {
   const otherKey = generateKeyPairSync('ed25519');
   const peerKeys = { get: vi.fn(), refresh: vi.fn() };
   const peerSync = { stream: vi.fn() };
+  const grants = { issue: vi.fn() };
 
   const signed = async (
     method: 'GET' | 'POST',
@@ -31,6 +33,7 @@ describe(FederationController.name, () => {
       FederationGuard,
       { provide: PeerKeyRepository, useValue: peerKeys },
       { provide: PeerSyncService, useValue: peerSync },
+      { provide: GrantService, useValue: grants },
     ]);
     return () => ctx.close();
   });
@@ -39,6 +42,7 @@ describe(FederationController.name, () => {
     peerKeys.get.mockReset().mockResolvedValue(key.publicKey);
     peerKeys.refresh.mockReset().mockResolvedValue(key.publicKey);
     peerSync.stream.mockReset();
+    grants.issue.mockReset();
     ctx.reset();
     vi.unstubAllEnvs();
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
@@ -212,6 +216,56 @@ describe(FederationController.name, () => {
 
       expect(status).toBe(401);
       expect(peerSync.stream).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /federation/v1/grants', () => {
+    const GRANTS = '/federation/v1/grants';
+    const ALBUM = '0b6a8bd5-6c7a-4a43-9a4c-1a1f5e0c2f11';
+
+    const post = async (payload: string, { sign = true } = {}) => {
+      const req = request(ctx.getHttpServer()).post(GRANTS).set('Content-Type', 'application/json');
+      if (sign) {
+        req.set(
+          await signRequest(
+            { method: 'POST', url: `https://a.example${GRANTS}`, body: Buffer.from(payload) },
+            { name: 'b.example', privateKey: key.privateKey },
+          ),
+        );
+      }
+      return req.send(payload);
+    };
+
+    it('issues a grant to the caller', async () => {
+      const issued = { grant: 'token', expiresAt: '2026-12-06T13:00:00.000Z' };
+      grants.issue.mockResolvedValue(issued);
+
+      const { status, body } = await post(JSON.stringify({ album: ALBUM, audience: 'c.example:8443' }));
+
+      expect(status).toBe(200);
+      expect(body).toEqual(issued);
+      expect(grants.issue).toHaveBeenCalledWith('b.example', { album: ALBUM, audience: 'c.example:8443' });
+    });
+
+    it('refuses an album that is not a UUID', async () => {
+      const { status } = await post(JSON.stringify({ album: 'nope', audience: 'c.example' }));
+
+      expect(status).toBe(400);
+      expect(grants.issue).not.toHaveBeenCalled();
+    });
+
+    it('refuses an audience that is not an instance name', async () => {
+      const { status } = await post(JSON.stringify({ album: ALBUM, audience: 'https://c.example/' }));
+
+      expect(status).toBe(400);
+      expect(grants.issue).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unsigned request', async () => {
+      const { status } = await post(JSON.stringify({ album: ALBUM, audience: 'c.example' }), { sign: false });
+
+      expect(status).toBe(401);
+      expect(grants.issue).not.toHaveBeenCalled();
     });
   });
 
