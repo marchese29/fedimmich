@@ -15,7 +15,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser, newNoHoldWaker } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, newNoHoldWaker, wait } from 'test/utils.js';
 
 const THIS = 'a.example';
 const PEER = 'b.example';
@@ -203,6 +203,8 @@ describe(PeerUserHandlers.name, () => {
       .set({ profileImagePath: `/data/profile/${pictured.id}/face.png`, profileChangedAt: changedAt })
       .where('id', '=', pictured.id)
       .execute();
+    // The stream leaves out changes from its last millisecond.
+    await wait(2);
 
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', PEER);
     const response = new PassThrough();
