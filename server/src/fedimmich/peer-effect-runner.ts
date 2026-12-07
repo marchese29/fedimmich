@@ -46,7 +46,9 @@ export class PeerEffectRunner implements PeerEffectRunnerLike {
         for (const effect of effects) {
           if (effect.type === 'invite') {
             invited.add(`${effect.albumId}/${effect.userId}`);
-            invites.push(this.logAndSkipErrors('raise a notification', () => this.invite(effect.albumId, effect.userId)));
+            invites.push(
+              this.logAndSkipErrors('raise a notification', () => this.invite(effect.albumId, effect.userId)),
+            );
           } else if (effect.type === 'assets') {
             albums.add(effect.albumId);
           } else {

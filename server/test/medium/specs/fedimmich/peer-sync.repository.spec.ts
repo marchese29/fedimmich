@@ -325,7 +325,8 @@ describe(PeerSyncRepository.name, () => {
       const preview = { assetId: asset.id, type: AssetFileType.Preview, path: '/data/preview.jpg' };
       const previewPath = async () => {
         const rows = await collect(sut.asset.getCreates(peer, { nowId: await nowId() }));
-        return mapAsset(rows.find((row) => row.id === asset.id)!, 'a.example')!.files[0].path;
+        const row = rows.find(({ id }) => id === asset.id)!;
+        return mapAsset(row, 'a.example')!.files[0].path;
       };
 
       await ctx.newAssetFile(preview);
