@@ -204,6 +204,17 @@ export const remoteFileName = (
 ): string | undefined =>
   withExtension(`${FILE_NAMES[type]}${isEdited ? '-edited' : ''}-${Date.parse(updatedAt)}`, path);
 
+const FILE_TYPES = new Map(Object.entries(FILE_NAMES).map(([type, name]) => [name, type as AssetFileType]));
+
+const REMOTE_FILE_NAME_RE = /^([a-z-]+?)(-edited)?-[0-9]+\.[a-z0-9]+$/;
+
+/** The type of a name made by `remoteFileName`. The time and the extension are not checked. */
+export const parseRemoteFileName = (name: string): { type: AssetFileType; isEdited: boolean } | undefined => {
+  const match = REMOTE_FILE_NAME_RE.exec(name);
+  const type = match ? FILE_TYPES.get(match[1]) : undefined;
+  return type === undefined ? undefined : { type, isEdited: match![2] !== undefined };
+};
+
 export const originalFileName = (path: string): string | undefined => withExtension('original', path);
 
 const toRemotePath = (thisInstance: string, assetId: string, path: string, file: string | undefined) => {

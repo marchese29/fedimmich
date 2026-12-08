@@ -21,6 +21,7 @@ import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
+import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
@@ -429,6 +430,10 @@ describe(PeerPullService.name, () => {
           { provide: PeerKeyRepository, useValue: new PeerKeyRepository(db) },
           { provide: PeerSyncRepository, useValue: new PeerSyncRepository(db) },
           { provide: PeerSyncWaker, useValue: waker },
+          {
+            provide: PeerAssetFileService,
+            useValue: new PeerAssetFileService(db, new RemoteAlbumRepository(), LoggingRepository.create()),
+          },
           PeerSyncService,
           GrantService,
           FederationGuard,

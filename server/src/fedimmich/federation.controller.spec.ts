@@ -1,15 +1,22 @@
 import { KeyObject, generateKeyPairSync } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import request from 'supertest';
+import { CacheControl } from 'src/enum.js';
+import { NoFileException } from 'src/fedimmich/federation-api.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
 import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { signGrant } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
+import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { signRequest } from 'src/fedimmich/signature.js';
+import { ImmichFileResponse } from 'src/utils/file.js';
 import { ControllerContext, controllerSetup } from 'test/utils.js';
 
 const HELLO = '/federation/v1/hello';
@@ -22,6 +29,7 @@ describe(FederationController.name, () => {
   const peerSync = { stream: vi.fn() };
   const grants = { issue: vi.fn() };
   const instanceKeys = { getOrCreate: vi.fn() };
+  const assetFiles = { find: vi.fn() };
 
   const signed = async (
     method: 'GET' | 'POST',
@@ -40,6 +48,7 @@ describe(FederationController.name, () => {
       { provide: InstanceKeyRepository, useValue: instanceKeys },
       { provide: PeerSyncService, useValue: peerSync },
       { provide: GrantService, useValue: grants },
+      { provide: PeerAssetFileService, useValue: assetFiles },
     ]);
     return () => ctx.close();
   });
@@ -419,6 +428,92 @@ describe(FederationController.name, () => {
       const { status } = await get(await issue());
 
       expect(status).toBe(404);
+    });
+  });
+
+  describe('GET /federation/v1/assets/:id/:file', () => {
+    const ASSET = '6f0c3a52-2b1e-4d8e-9a77-0c5b1d2e3f40';
+    const ALBUM = '0b6a8bd5-6c7a-4a43-9a4c-1a1f5e0c2f11';
+    const path = `/federation/v1/assets/${ASSET}/thumbnail-1.webp`;
+    const own = generateKeyPairSync('ed25519');
+    const holderKey = generateKeyPairSync('ed25519');
+    let dir: string;
+
+    const get = async ({ grant = true } = {}) => {
+      const req = request(ctx.getHttpServer())
+        .get(path)
+        .set(
+          await signRequest(
+            { method: 'GET', url: `https://a.example${path}` },
+            { name: 'c.example', privateKey: holderKey.privateKey },
+          ),
+        );
+      if (!grant) {
+        return req;
+      }
+      const { token } = await signGrant(
+        { issuer: 'a.example', audience: 'a.example', holder: 'c.example', album: ALBUM },
+        own.privateKey,
+      );
+      return req.set('Fedimmich-Grant', token);
+    };
+
+    beforeAll(async () => {
+      dir = await mkdtemp(join(tmpdir(), 'federation-asset-'));
+      return () => rm(dir, { recursive: true });
+    });
+
+    beforeEach(() => {
+      instanceKeys.getOrCreate.mockResolvedValue(own);
+      peerKeys.get.mockResolvedValue(holderKey.publicKey);
+      assetFiles.find.mockReset();
+    });
+
+    it('sends the file the service finds for the grant', async () => {
+      const file = join(dir, 'thumb.webp');
+      await writeFile(file, 'bytes');
+      assetFiles.find.mockResolvedValue(
+        new ImmichFileResponse({ path: file, contentType: 'image/webp', cacheControl: CacheControl.None }),
+      );
+
+      const { status, headers, body } = await get();
+
+      expect(status).toBe(200);
+      expect(headers['content-type']).toBe('image/webp');
+      expect(body.toString()).toBe('bytes');
+      expect(assetFiles.find).toHaveBeenCalledWith(
+        { holder: 'c.example', issuer: 'a.example', album: ALBUM },
+        ASSET,
+        'thumbnail-1.webp',
+      );
+    });
+
+    it('answers no_file when the service refuses', async () => {
+      assetFiles.find.mockRejectedValue(new NoFileException());
+
+      const { status, body } = await get();
+
+      expect(status).toBe(404);
+      expect(body).toEqual({ message: expect.any(String), code: 'no_file' });
+    });
+
+    it('answers no_file when the file is not on disk', async () => {
+      assetFiles.find.mockResolvedValue(
+        new ImmichFileResponse({ path: join(dir, 'gone'), contentType: 'image/webp', cacheControl: CacheControl.None }),
+      );
+
+      const { status, body } = await get();
+
+      expect(status).toBe(404);
+      expect(body.code).toBe('no_file');
+    });
+
+    it('refuses a request without a grant before asking the service', async () => {
+      const { status, body } = await get({ grant: false });
+
+      expect(status).toBe(401);
+      expect(body.code).toBe('bad_grant');
+      expect(assetFiles.find).not.toHaveBeenCalled();
     });
   });
 
