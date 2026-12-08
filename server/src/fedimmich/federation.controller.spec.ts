@@ -9,7 +9,6 @@ import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
-import { RequestVerifier } from 'src/fedimmich/request-verifier.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 import { ControllerContext, controllerSetup } from 'test/utils.js';
 
@@ -19,7 +18,7 @@ describe(FederationController.name, () => {
   let ctx: ControllerContext;
   const key = generateKeyPairSync('ed25519');
   const otherKey = generateKeyPairSync('ed25519');
-  const peerKeys = { get: vi.fn(), refresh: vi.fn() };
+  const peerKeys = { get: vi.fn(), refresh: vi.fn(), withKey: PeerKeyRepository.prototype.withKey };
   const peerSync = { stream: vi.fn() };
   const grants = { issue: vi.fn() };
   const instanceKeys = { getOrCreate: vi.fn() };
@@ -35,7 +34,6 @@ describe(FederationController.name, () => {
 
   beforeAll(async () => {
     ctx = await controllerSetup(FederationController, [
-      RequestVerifier,
       FederationGuard,
       GrantGuard,
       { provide: PeerKeyRepository, useValue: peerKeys },

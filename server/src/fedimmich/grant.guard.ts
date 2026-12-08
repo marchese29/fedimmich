@@ -11,11 +11,11 @@ import {
 import { Request } from 'express';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
 import { BadGrantException, BadSignatureException, GRANT_HEADER } from 'src/fedimmich/federation-api.js';
+import { receivedRequest } from 'src/fedimmich/federation.guard.js';
 import { Grant, GrantError, GrantSignatureError, readGrantIssuer, verifyGrant } from 'src/fedimmich/grant.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
-import { RequestVerifier } from 'src/fedimmich/request-verifier.js';
-import { ReceivedRequest, SignatureError, readKeyId } from 'src/fedimmich/signature.js';
+import { ReceivedRequest, SignatureError, readKeyId, verifyRequest } from 'src/fedimmich/signature.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
@@ -32,7 +32,6 @@ export class GrantGuard implements CanActivate {
   constructor(
     private instanceKeys: InstanceKeyRepository,
     private peerKeys: PeerKeyRepository,
-    private verifier: RequestVerifier,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(GrantGuard.name);
@@ -41,8 +40,8 @@ export class GrantGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<GrantRequest>();
     const settings = parseFedimmichSettings();
-    const name = settings.instanceName;
-    if (!name) {
+    const instanceName = settings.instanceName;
+    if (!instanceName) {
       throw new NotFoundException();
     }
 
@@ -51,14 +50,14 @@ export class GrantGuard implements CanActivate {
       throw new BadGrantException();
     }
     const issuer = readGrantIssuer(token);
-    if (!issuer || (issuer !== name && !settings.trustedInstances.includes(issuer))) {
+    if (!issuer || (issuer !== instanceName && !settings.trustedInstances.includes(issuer))) {
       this.logger.warn(`Refused a grant from ${issuer ?? 'no issuer'}: not on the list`);
       throw new BadGrantException();
     }
 
     let grant: Grant;
     try {
-      grant = await this.verifyGrant(token, issuer, name);
+      grant = await this.verifyWithIssuerKey(token, issuer, instanceName);
     } catch (error) {
       if (error instanceof GrantError || error instanceof PeerKeyError) {
         this.logger.warn(`Refused a grant from ${issuer}: ${error.message}`);
@@ -73,7 +72,12 @@ export class GrantGuard implements CanActivate {
       throw new BadSignatureException();
     }
     try {
-      await this.verifier.verify(grant.holder, this.verifier.received(request, settings, name));
+      const received = receivedRequest(request, settings, instanceName);
+      await this.peerKeys.withKey(
+        grant.holder,
+        (key) => verifyRequest(received, key),
+        (error) => error instanceof SignatureError,
+      );
     } catch (error) {
       if (error instanceof PeerKeyError || error instanceof SignatureError) {
         this.logger.warn(`Refused a request from ${grant.holder}: ${error.message}`);
@@ -86,27 +90,18 @@ export class GrantGuard implements CanActivate {
     return true;
   }
 
-  /** A peer issuer's key is refetched once if the signature fails, as a request's is. */
-  private async verifyGrant(token: string, issuer: string, name: string): Promise<Grant> {
-    const expected = { issuer, audience: name };
-    if (issuer === name) {
+  private async verifyWithIssuerKey(token: string, issuer: string, instanceName: string): Promise<Grant> {
+    const expected = { issuer, audience: instanceName };
+    // This instance issued the grant, so its own key verifies it.
+    if (issuer === instanceName) {
       const { publicKey } = await this.instanceKeys.getOrCreate();
       return verifyGrant(token, publicKey, expected);
     }
-
-    const key = await this.peerKeys.get(issuer);
-    try {
-      return await verifyGrant(token, key, expected);
-    } catch (error) {
-      if (!(error instanceof GrantSignatureError)) {
-        throw error;
-      }
-      const fresh = await this.peerKeys.refresh(issuer);
-      if (fresh.equals(key)) {
-        throw error;
-      }
-      return verifyGrant(token, fresh, expected);
-    }
+    return this.peerKeys.withKey(
+      issuer,
+      (key) => verifyGrant(token, key, expected),
+      (error) => error instanceof GrantSignatureError,
+    );
   }
 }
 

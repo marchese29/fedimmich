@@ -35,7 +35,6 @@ import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { PeerUserHandlers } from 'src/fedimmich/peer-user-handlers.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
-import { RequestVerifier } from 'src/fedimmich/request-verifier.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
@@ -432,7 +431,6 @@ describe(PeerPullService.name, () => {
           { provide: PeerSyncWaker, useValue: waker },
           PeerSyncService,
           GrantService,
-          RequestVerifier,
           FederationGuard,
           GrantGuard,
           PeerClient,
