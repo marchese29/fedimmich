@@ -29,7 +29,7 @@ describe(FederationController.name, () => {
   const peerSync = { stream: vi.fn() };
   const grants = { issue: vi.fn() };
   const instanceKeys = { getOrCreate: vi.fn() };
-  const assetFiles = { find: vi.fn() };
+  const assetFiles = { getFileForGrant: vi.fn() };
 
   const signed = async (
     method: 'GET' | 'POST',
@@ -466,13 +466,13 @@ describe(FederationController.name, () => {
     beforeEach(() => {
       instanceKeys.getOrCreate.mockResolvedValue(own);
       peerKeys.get.mockResolvedValue(holderKey.publicKey);
-      assetFiles.find.mockReset();
+      assetFiles.getFileForGrant.mockReset();
     });
 
     it('sends the file the service finds for the grant', async () => {
       const file = join(dir, 'thumb.webp');
       await writeFile(file, 'bytes');
-      assetFiles.find.mockResolvedValue(
+      assetFiles.getFileForGrant.mockResolvedValue(
         new ImmichFileResponse({ path: file, contentType: 'image/webp', cacheControl: CacheControl.None }),
       );
 
@@ -481,7 +481,7 @@ describe(FederationController.name, () => {
       expect(status).toBe(200);
       expect(headers['content-type']).toBe('image/webp');
       expect(body.toString()).toBe('bytes');
-      expect(assetFiles.find).toHaveBeenCalledWith(
+      expect(assetFiles.getFileForGrant).toHaveBeenCalledWith(
         { holder: 'c.example', issuer: 'a.example', album: ALBUM },
         ASSET,
         'thumbnail-1.webp',
@@ -489,7 +489,7 @@ describe(FederationController.name, () => {
     });
 
     it('answers no_file when the service refuses', async () => {
-      assetFiles.find.mockRejectedValue(new NoFileException());
+      assetFiles.getFileForGrant.mockRejectedValue(new NoFileException());
 
       const { status, body } = await get();
 
@@ -498,7 +498,7 @@ describe(FederationController.name, () => {
     });
 
     it('answers no_file when the file is not on disk', async () => {
-      assetFiles.find.mockResolvedValue(
+      assetFiles.getFileForGrant.mockResolvedValue(
         new ImmichFileResponse({ path: join(dir, 'gone'), contentType: 'image/webp', cacheControl: CacheControl.None }),
       );
 
@@ -513,7 +513,7 @@ describe(FederationController.name, () => {
 
       expect(status).toBe(401);
       expect(body.code).toBe('bad_grant');
-      expect(assetFiles.find).not.toHaveBeenCalled();
+      expect(assetFiles.getFileForGrant).not.toHaveBeenCalled();
     });
   });
 
