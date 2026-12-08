@@ -1,11 +1,15 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { KeyObject, generateKeyPairSync } from 'node:crypto';
 import { Writable } from 'node:stream';
 import request from 'supertest';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
+import { GrantGuard } from 'src/fedimmich/grant.guard.js';
+import { signGrant } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
+import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
+import { RequestVerifier } from 'src/fedimmich/request-verifier.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 import { ControllerContext, controllerSetup } from 'test/utils.js';
 
@@ -18,6 +22,7 @@ describe(FederationController.name, () => {
   const peerKeys = { get: vi.fn(), refresh: vi.fn() };
   const peerSync = { stream: vi.fn() };
   const grants = { issue: vi.fn() };
+  const instanceKeys = { getOrCreate: vi.fn() };
 
   const signed = async (
     method: 'GET' | 'POST',
@@ -30,8 +35,11 @@ describe(FederationController.name, () => {
 
   beforeAll(async () => {
     ctx = await controllerSetup(FederationController, [
+      RequestVerifier,
       FederationGuard,
+      GrantGuard,
       { provide: PeerKeyRepository, useValue: peerKeys },
+      { provide: InstanceKeyRepository, useValue: instanceKeys },
       { provide: PeerSyncService, useValue: peerSync },
       { provide: GrantService, useValue: grants },
     ]);
@@ -43,6 +51,7 @@ describe(FederationController.name, () => {
     peerKeys.refresh.mockReset().mockResolvedValue(key.publicKey);
     peerSync.stream.mockReset();
     grants.issue.mockReset();
+    instanceKeys.getOrCreate.mockReset();
     ctx.reset();
     vi.unstubAllEnvs();
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
@@ -266,6 +275,152 @@ describe(FederationController.name, () => {
 
       expect(status).toBe(401);
       expect(grants.issue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('GET /federation/v1/hello/grant', () => {
+    const HELLO_GRANT = '/federation/v1/hello/grant';
+    const ALBUM = '0b6a8bd5-6c7a-4a43-9a4c-1a1f5e0c2f11';
+    const issuerKey = generateKeyPairSync('ed25519');
+    const holderKey = generateKeyPairSync('ed25519');
+    const keys: Record<string, KeyObject> = { 'b.example': issuerKey.publicKey, 'c.example': holderKey.publicKey };
+
+    const issue = (
+      overrides: Partial<{ issuer: string; audience: string; holder: string; now: Date }> = {},
+      privateKey = issuerKey.privateKey,
+    ) =>
+      signGrant(
+        { issuer: 'b.example', audience: 'a.example', holder: 'c.example', album: ALBUM, ...overrides },
+        privateKey,
+        overrides.now,
+      ).then(({ token }) => token);
+
+    const get = async (grant?: string, { signer = 'c.example', privateKey = holderKey.privateKey } = {}) => {
+      const req = request(ctx.getHttpServer())
+        .get(HELLO_GRANT)
+        .set(
+          await signRequest({ method: 'GET', url: `https://a.example${HELLO_GRANT}` }, { name: signer, privateKey }),
+        );
+      return grant === undefined ? req : req.set('Fedimmich-Grant', grant);
+    };
+
+    beforeEach(() => {
+      peerKeys.get.mockImplementation((instance: string) => Promise.resolve(keys[instance]));
+      peerKeys.refresh.mockImplementation((instance: string) => Promise.resolve(keys[instance]));
+    });
+
+    it('admits the holder, which is not on the list', async () => {
+      const { status, body } = await get(await issue());
+
+      expect(status).toBe(200);
+      expect(body).toEqual({ name: 'a.example', holder: 'c.example', issuer: 'b.example', album: ALBUM });
+      expect(peerKeys.get).toHaveBeenCalledWith('b.example');
+      expect(peerKeys.get).toHaveBeenCalledWith('c.example');
+      expect(ctx.authenticate).not.toHaveBeenCalled();
+    });
+
+    it('refuses a request without a grant', async () => {
+      const { status, body } = await get();
+
+      expect(status).toBe(401);
+      expect(body).toEqual({ message: expect.any(String), code: 'bad_grant' });
+      expect(peerKeys.get).not.toHaveBeenCalled();
+    });
+
+    it('refuses a grant that is not a JWT', async () => {
+      const { status, body } = await get('nope');
+
+      expect(status).toBe(401);
+      expect(body.code).toBe('bad_grant');
+      expect(peerKeys.get).not.toHaveBeenCalled();
+    });
+
+    it('refuses an issuer off the list without reading a key', async () => {
+      const { status, body } = await get(await issue({ issuer: 'x.example' }));
+
+      expect(status).toBe(401);
+      expect(body.code).toBe('bad_grant');
+      expect(peerKeys.get).not.toHaveBeenCalled();
+      expect(peerKeys.refresh).not.toHaveBeenCalled();
+    });
+
+    it('refuses a grant that does not verify', async () => {
+      const { status, body } = await get(await issue({}, otherKey.privateKey));
+
+      expect(status).toBe(401);
+      expect(body.code).toBe('bad_grant');
+      expect(peerKeys.refresh).toHaveBeenCalledWith('b.example');
+      expect(peerKeys.get).not.toHaveBeenCalledWith('c.example');
+    });
+
+    it('accepts a grant that verifies with a refetched issuer key', async () => {
+      peerKeys.get.mockImplementation((instance: string) =>
+        Promise.resolve(instance === 'b.example' ? otherKey.publicKey : keys[instance]),
+      );
+
+      const { status } = await get(await issue());
+
+      expect(status).toBe(200);
+      expect(peerKeys.refresh).toHaveBeenCalledWith('b.example');
+    });
+
+    it('refuses a grant for another audience without a refetch', async () => {
+      const { status, body } = await get(await issue({ audience: 'x.example' }));
+
+      expect(status).toBe(401);
+      expect(body.code).toBe('bad_grant');
+      expect(peerKeys.refresh).not.toHaveBeenCalled();
+    });
+
+    it('refuses an expired grant', async () => {
+      const { status, body } = await get(await issue({ now: new Date(Date.now() - 2 * 60 * 60 * 1000) }));
+
+      expect(status).toBe(401);
+      expect(body.code).toBe('bad_grant');
+    });
+
+    it('refuses when the issuer key cannot be fetched', async () => {
+      peerKeys.get.mockRejectedValue(new PeerKeyError('unreachable'));
+
+      const { status, body } = await get(await issue());
+
+      expect(status).toBe(401);
+      expect(body.code).toBe('bad_grant');
+    });
+
+    it('refuses a request not signed as the holder without reading its key', async () => {
+      const { status, body } = await get(await issue(), { signer: 'b.example', privateKey: issuerKey.privateKey });
+
+      expect(status).toBe(401);
+      expect(body.code).toBe('bad_signature');
+      expect(peerKeys.get).not.toHaveBeenCalledWith('c.example');
+    });
+
+    it('refuses a request signature that does not verify', async () => {
+      const { status, body } = await get(await issue(), { privateKey: otherKey.privateKey });
+
+      expect(status).toBe(401);
+      expect(body.code).toBe('bad_signature');
+      expect(peerKeys.refresh).toHaveBeenCalledWith('c.example');
+    });
+
+    it('verifies its own grant with its own key', async () => {
+      const own = generateKeyPairSync('ed25519');
+      instanceKeys.getOrCreate.mockResolvedValue(own);
+
+      const { status, body } = await get(await issue({ issuer: 'a.example' }, own.privateKey));
+
+      expect(status).toBe(200);
+      expect(body.issuer).toBe('a.example');
+      expect(peerKeys.get).not.toHaveBeenCalledWith('a.example');
+    });
+
+    it('is not found when the instance has no name', async () => {
+      vi.stubEnv('FEDIMMICH_INSTANCE_NAME', undefined);
+
+      const { status } = await get(await issue());
+
+      expect(status).toBe(404);
     });
   });
 

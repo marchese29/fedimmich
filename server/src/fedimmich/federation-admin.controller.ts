@@ -51,6 +51,20 @@ export class FederationAdminController {
     return this.callPeer(instance, { method: 'POST', path: '/grants', body: body.data });
   }
 
+  /** Presents a grant to another instance's grant hello route, to check that it is honoured. */
+  @ApiExcludeEndpoint()
+  @Get('hello-grant/:instance')
+  @Authenticated({ admin: true })
+  helloGrant(
+    @Param('instance') instance: string,
+    @Query('grant') grant: string,
+  ): Promise<{ name: string; holder: string; issuer: string; album: string }> {
+    if (typeof grant !== 'string' || grant.length === 0) {
+      throw new BadRequestException('No grant');
+    }
+    return this.callPeer(instance, { method: 'GET', path: '/hello/grant', grant });
+  }
+
   private async callPeer<T>(instance: string, request: PeerRequest): Promise<T> {
     if (!isValidPeer(instance)) {
       throw new BadRequestException('Not an instance name');

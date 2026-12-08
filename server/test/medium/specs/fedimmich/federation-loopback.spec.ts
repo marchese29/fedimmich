@@ -11,6 +11,7 @@ import { excludePaths } from 'src/constants.js';
 import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
+import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { GRANT_LIFETIME_MS, verifyGrant } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
@@ -21,6 +22,7 @@ import { PeerSyncLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
+import { RequestVerifier } from 'src/fedimmich/request-verifier.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
@@ -86,7 +88,9 @@ describe('federation loopback', () => {
         { provide: PeerSyncWaker, useValue: newNoHoldWaker() },
         PeerSyncService,
         GrantService,
+        RequestVerifier,
         FederationGuard,
+        GrantGuard,
         PeerClient,
       ],
     }).compile();

@@ -3,6 +3,8 @@ import { IncomingMessage, ServerResponse } from 'node:http';
 
 export const FEDERATION_PATH = '/api/federation/';
 export const PEER_TIMEOUT_MS = 10_000;
+/** Carries a grant. The request signature does not cover it. */
+export const GRANT_HEADER = 'Fedimmich-Grant';
 /** Above the sender's 25 s hold, below nginx's 60 s idle timeout. */
 export const PEER_STREAM_SILENCE_MS = 40_000;
 
@@ -11,6 +13,8 @@ export enum FederationErrorCode {
   BadSignature = 'bad_signature',
   UnsupportedVersion = 'unsupported_version',
   NoGrant = 'no_grant',
+  BadGrant = 'bad_grant',
+  NoFile = 'no_file',
 }
 
 /** A body-parser `verify` hook: keeps the raw bytes of federation requests, which signatures cover. */
@@ -44,6 +48,19 @@ export class BadSignatureException extends HttpException {
       { message: 'The request signature was not accepted', code: FederationErrorCode.BadSignature },
       HttpStatus.UNAUTHORIZED,
     );
+  }
+}
+
+export class BadGrantException extends HttpException {
+  constructor() {
+    super({ message: 'The grant was not accepted', code: FederationErrorCode.BadGrant }, HttpStatus.UNAUTHORIZED);
+  }
+}
+
+/** One answer for every refusal, so it does not tell which assets exist. */
+export class NoFileException extends HttpException {
+  constructor() {
+    super({ message: 'No such file', code: FederationErrorCode.NoFile }, HttpStatus.NOT_FOUND);
   }
 }
 

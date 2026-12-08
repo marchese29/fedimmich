@@ -18,6 +18,9 @@ describe(FederationAdminController.name, () => {
   const grant = (query: Record<string, string>, instance = 'b.example') =>
     request(ctx.getHttpServer()).get(`/admin/fedimmich/grant/${instance}`).query(query);
 
+  const helloGrant = (query: Record<string, string>, instance = 'b.example') =>
+    request(ctx.getHttpServer()).get(`/admin/fedimmich/hello-grant/${instance}`).query(query);
+
   beforeAll(async () => {
     ctx = await controllerSetup(FederationAdminController, [{ provide: PeerClient, useValue: peerClient }]);
     return () => ctx.close();
@@ -106,6 +109,36 @@ describe(FederationAdminController.name, () => {
 
       expect(status).toBe(400);
       expect(body).toEqual({ message: error.message });
+    });
+  });
+
+  describe('GET /admin/fedimmich/hello-grant/:instance', () => {
+    it('presents the grant and returns the peer answer to an admin', async () => {
+      const answer = { name: 'b.example', holder: 'c.example', issuer: 'a.example', album: 'x' };
+      peerClient.call.mockResolvedValue(answer);
+
+      const { status, body } = await helloGrant({ grant: 'token' });
+
+      expect(status).toBe(200);
+      expect(body).toEqual(answer);
+      expect(peerClient.call).toHaveBeenCalledWith('b.example', {
+        method: 'GET',
+        path: '/hello/grant',
+        grant: 'token',
+      });
+      expect(ctx.authenticate).toHaveBeenCalledWith(
+        expect.objectContaining({ metadata: expect.objectContaining({ adminRoute: true }) }),
+      );
+    });
+
+    it.each([
+      [{}, 'b.example'],
+      [{ grant: 'token' }, 'B.example'],
+    ])('refuses a malformed request (%#)', async (query, instance) => {
+      const { status } = await helloGrant(query, instance);
+
+      expect(status).toBe(400);
+      expect(peerClient.call).not.toHaveBeenCalled();
     });
   });
 });

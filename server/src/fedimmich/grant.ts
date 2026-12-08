@@ -1,4 +1,4 @@
-import { SignJWT, jwtVerify } from 'jose';
+import { SignJWT, decodeJwt, errors, jwtVerify } from 'jose';
 import { createZodDto } from 'nestjs-zod';
 import { KeyObject } from 'node:crypto';
 import z from 'zod';
@@ -13,6 +13,8 @@ const TYP = 'fedimmich-grant+jwt';
 export type Grant = { issuer: string; audience: string; holder: string; album: string; expiresAt: Date };
 
 export class GrantError extends Error {}
+/** The grant's signature does not verify, which a replaced issuer key can explain. */
+export class GrantSignatureError extends GrantError {}
 
 const PeerSchema = z.string().refine(isValidPeer, 'Not an instance name');
 
@@ -23,6 +25,16 @@ export const GrantRequestSchema = z.object({ album: z.uuid(), audience: PeerSche
 export class GrantRequestDto extends createZodDto(GrantRequestSchema) {}
 
 const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
+
+/** The token's issuer, without verifying anything. */
+export const readGrantIssuer = (token: string): string | undefined => {
+  try {
+    const { iss } = decodeJwt(token);
+    return iss;
+  } catch {
+    return undefined;
+  }
+};
 
 export const signGrant = async (
   { issuer, audience, holder, album }: Omit<Grant, 'expiresAt'>,
@@ -59,6 +71,9 @@ export const verifyGrant = async (
       requiredClaims: ['exp', 'sub'],
     }));
   } catch (error) {
+    if (error instanceof errors.JWSSignatureVerificationFailed) {
+      throw new GrantSignatureError(error.message);
+    }
     throw new GrantError((error as Error).message);
   }
 
