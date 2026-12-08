@@ -1,0 +1,84 @@
+import { Kysely } from 'kysely';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { text } from 'node:stream/consumers';
+import { ChecksumAlgorithm } from 'src/enum.js';
+import { GrantHolder } from 'src/fedimmich/grant-holder.js';
+import { BadGrantByPeerError, PeerClient } from 'src/fedimmich/peer-client.js';
+import { PeerFetcher } from 'src/fedimmich/peer-fetcher.js';
+import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { DB } from 'src/schema/index.js';
+
+const ASSET = '0a1b2c3d-4e5f-6789-abcd-ef0123456789';
+const ALBUM = 'f0e1d2c3-b4a5-4968-8776-655443322110';
+const ORIGINAL = `fedimmich://b.example/${ASSET}/original.jpg`;
+const THUMBNAIL = `fedimmich://b.example/${ASSET}/thumbnail-1.webp`;
+const BYTES = 'original bytes';
+const sha1 = (value: string) => createHash('sha1').update(value).digest();
+
+describe(PeerFetcher.name, () => {
+  let grants: { get: ReturnType<typeof vi.fn>; forget: ReturnType<typeof vi.fn> };
+  let bytes: ReturnType<typeof vi.fn>;
+  let warn: ReturnType<typeof vi.fn>;
+
+  const setup = (checksum = sha1(BYTES), checksumAlgorithm = ChecksumAlgorithm.sha1File) => {
+    const remoteAssets = {
+      findForFetch: vi
+        .fn()
+        .mockResolvedValue({ localId: 'local', originalPath: ORIGINAL, checksum, checksumAlgorithm }),
+      getRemoteAlbums: vi.fn().mockResolvedValue([{ home: 'a.example', remoteId: ALBUM }]),
+    };
+    return new PeerFetcher(
+      {} as Kysely<DB>,
+      remoteAssets as unknown as RemoteAssetRepository,
+      grants as unknown as GrantHolder,
+      { bytes } as unknown as PeerClient,
+      { setContext: vi.fn(), warn } as unknown as LoggingRepository,
+    );
+  };
+
+  beforeEach(() => {
+    grants = { get: vi.fn().mockResolvedValue('grant'), forget: vi.fn() };
+    bytes = vi.fn(() => Promise.resolve({ stream: Readable.from([Buffer.from(BYTES)]), length: BYTES.length }));
+    warn = vi.fn();
+  });
+
+  it('serves an original that matches its checksum', async () => {
+    const { stream, length } = await setup().fetch(ORIGINAL);
+
+    await expect(text(stream)).resolves.toBe(BYTES);
+    expect(length).toBe(BYTES.length);
+    expect(bytes).toHaveBeenCalledWith('b.example', {
+      method: 'GET',
+      path: `/assets/${ASSET}/original.jpg`,
+      grant: 'grant',
+    });
+  });
+
+  it('fails the stream at its end when the original does not match', async () => {
+    const { stream } = await setup(sha1('other bytes')).fetch(ORIGINAL);
+
+    await expect(text(stream)).rejects.toThrow('does not match its checksum');
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it('does not hash an original whose checksum is of its path', async () => {
+    const { stream } = await setup(sha1('other bytes'), ChecksumAlgorithm.sha1Path).fetch(ORIGINAL);
+
+    await expect(text(stream)).resolves.toBe(BYTES);
+  });
+
+  it('does not hash a derived file', async () => {
+    const { stream } = await setup(sha1('other bytes')).fetch(THUMBNAIL);
+
+    await expect(text(stream)).resolves.toBe(BYTES);
+  });
+
+  it('forgets a grant the origin did not accept', async () => {
+    bytes.mockRejectedValueOnce(new BadGrantByPeerError('bad grant'));
+
+    await expect(setup().fetch(ORIGINAL)).rejects.toThrow(BadGrantByPeerError);
+    expect(grants.forget).toHaveBeenCalledWith('a.example', ALBUM, 'b.example');
+  });
+});

@@ -314,6 +314,65 @@ describe(RemoteAssetRepository.name, () => {
     });
   });
 
+  describe('findForFetch', () => {
+    it('finds the original and checksum by the ID on the instance', async () => {
+      const { sut, ownerId, upsert } = await setup();
+      const value = input(ownerId);
+      const localId = await upsert(value);
+
+      await expect(sut.findForFetch(db, OWNER, value.remoteId)).resolves.toEqual({
+        localId,
+        originalPath: value.row.originalPath,
+        checksum: value.row.checksum,
+        checksumAlgorithm: ChecksumAlgorithm.sha1File,
+      });
+      await expect(sut.findForFetch(db, 'b.example', value.remoteId)).resolves.toBeUndefined();
+      await expect(sut.findForFetch(db, OWNER, randomUUID())).resolves.toBeUndefined();
+    });
+  });
+
+  describe('getRemoteAlbums', () => {
+    it('returns each remote album holding the asset or its still, by album ID', async () => {
+      const { sut, ctx, ownerId, upsert } = await setup();
+      const videoValue = input(ownerId);
+      const video = await upsert({ ...videoValue, row: { ...videoValue.row, type: AssetType.Video } });
+      const stillValue = input(ownerId);
+      const still = await upsert({ ...stillValue, row: { ...stillValue.row, livePhotoVideoId: video } });
+      const { user } = await ctx.newUser();
+      const { album: local } = await ctx.newAlbum({ ownerId: user.id });
+      const remoteAlbum = async (home: string) => {
+        const remoteId = randomUUID();
+        const albumId = await db.transaction().execute((trx) =>
+          new RemoteAlbumRepository().upsert(trx, home, {
+            remoteId,
+            ownerId: user.id,
+            albumName: 'Trip',
+            description: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            albumThumbnailAssetId: null,
+            isActivityEnabled: true,
+            order: AssetOrder.Desc,
+          }),
+        );
+        return { albumId, home, remoteId };
+      };
+      const first = await remoteAlbum('b.example');
+      const second = await remoteAlbum('d.example');
+      await expect(sut.getRemoteAlbums(db, video)).resolves.toEqual([]);
+
+      await ctx.newAlbumAsset({ albumId: local.id, assetId: video });
+      await db.transaction().execute((trx) => sut.link(trx, first.albumId, video));
+      await db.transaction().execute((trx) => sut.link(trx, first.albumId, still));
+      await db.transaction().execute((trx) => sut.link(trx, second.albumId, still));
+
+      const expected = [first, second]
+        .toSorted((a, b) => a.albumId.localeCompare(b.albumId))
+        .map(({ home, remoteId }) => ({ home, remoteId }));
+      await expect(sut.getRemoteAlbums(db, video)).resolves.toEqual(expected);
+    });
+  });
+
   describe('hasChecksum', () => {
     it("finds another of the owner's assets with the checksum", async () => {
       const { sut, ctx, ownerId, upsert } = await setup();
