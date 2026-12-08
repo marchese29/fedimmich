@@ -11,6 +11,7 @@ import { excludePaths } from 'src/constants.js';
 import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
+import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { GRANT_LIFETIME_MS, verifyGrant } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
@@ -87,6 +88,7 @@ describe('federation loopback', () => {
         PeerSyncService,
         GrantService,
         FederationGuard,
+        GrantGuard,
         PeerClient,
       ],
     }).compile();

@@ -16,6 +16,7 @@ import type { Response } from 'express';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
 import { UnsupportedVersionException } from 'src/fedimmich/federation-api.js';
 import { FederationRoute, Peer } from 'src/fedimmich/federation.guard.js';
+import { GrantRoute, Granted, type GrantedAccess } from 'src/fedimmich/grant.guard.js';
 import { GrantRequestDto } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { SyncRequestDto } from 'src/fedimmich/peer-sync-payload.js';
@@ -41,6 +42,12 @@ export class FederationController {
   @FederationRoute()
   echo(@Peer() peer: string, @Body() body: unknown) {
     return { name: parseFedimmichSettings().instanceName, peer, echo: body };
+  }
+
+  @Get('v1/hello/grant')
+  @GrantRoute()
+  helloGrant(@Granted() grant: GrantedAccess) {
+    return { name: parseFedimmichSettings().instanceName, ...grant };
   }
 
   @Post('v1/sync')

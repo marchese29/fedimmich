@@ -54,6 +54,30 @@ export class PeerKeyRepository {
     return stored;
   }
 
+  /**
+  Runs `use` with the instance's key. When it fails with an error `isStale` accepts, retries once
+  with a refetched key, which is how a replaced key is picked up.
+  */
+  async withKey<T>(
+    instance: string,
+    use: (key: KeyObject) => Promise<T>,
+    isStale: (error: unknown) => boolean,
+  ): Promise<T> {
+    const key = await this.get(instance);
+    try {
+      return await use(key);
+    } catch (error) {
+      if (!isStale(error)) {
+        throw error;
+      }
+      const fresh = await this.refresh(instance);
+      if (fresh.equals(key)) {
+        throw error;
+      }
+      return use(fresh);
+    }
+  }
+
   private async read(instance: string): Promise<KeyObject | undefined> {
     const row = await this.db.selectFrom(TABLE).select('publicKey').where('instance', '=', instance).executeTakeFirst();
     return row?.publicKey ? createPublicKey(row.publicKey) : undefined;

@@ -9,7 +9,7 @@ import {
   createParamDecorator,
 } from '@nestjs/common';
 import { Request } from 'express';
-import { instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { FedimmichSettings, instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js';
 import { BadSignatureException, NotListedException } from 'src/fedimmich/federation-api.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { ReceivedRequest, SignatureError, readKeyId, verifyRequest } from 'src/fedimmich/signature.js';
@@ -17,6 +17,18 @@ import { Authenticated } from 'src/middleware/auth.guard.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
 type FederationRequest = RawBodyRequest<Request> & { federationPeer?: string };
+
+/** The target URI is built from this instance's name, not from the Host header. */
+export const receivedRequest = (
+  request: RawBodyRequest<Request>,
+  settings: FedimmichSettings,
+  instanceName: string,
+): ReceivedRequest => ({
+  method: request.method,
+  targetUri: instanceOrigin(settings, instanceName) + request.originalUrl,
+  headers: request.headers as ReceivedRequest['headers'],
+  body: request.rawBody,
+});
 
 /** Admits a request signed by an instance on the trusted-instance list, and records that instance as the peer. */
 @Injectable()
@@ -43,14 +55,13 @@ export class FederationGuard implements CanActivate {
       throw new NotListedException();
     }
 
-    const received: ReceivedRequest = {
-      method: request.method,
-      targetUri: instanceOrigin(settings, settings.instanceName) + request.originalUrl,
-      headers: request.headers as ReceivedRequest['headers'],
-      body: request.rawBody,
-    };
     try {
-      await this.verify(caller, received);
+      const received = receivedRequest(request, settings, settings.instanceName);
+      await this.peerKeys.withKey(
+        caller,
+        (key) => verifyRequest(received, key),
+        (error) => error instanceof SignatureError,
+      );
     } catch (error) {
       if (error instanceof PeerKeyError || error instanceof SignatureError) {
         this.logger.warn(`Refused a request from ${caller}: ${error.message}`);
@@ -61,23 +72,6 @@ export class FederationGuard implements CanActivate {
 
     request.federationPeer = caller;
     return true;
-  }
-
-  /** On failure, retries once with a refetched key, which is how a replaced key is picked up. */
-  private async verify(caller: string, received: ReceivedRequest) {
-    const key = await this.peerKeys.get(caller);
-    try {
-      await verifyRequest(received, key);
-    } catch (error) {
-      if (!(error instanceof SignatureError)) {
-        throw error;
-      }
-      const fresh = await this.peerKeys.refresh(caller);
-      if (fresh.equals(key)) {
-        throw error;
-      }
-      await verifyRequest(received, fresh);
-    }
   }
 }
 

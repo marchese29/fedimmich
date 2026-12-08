@@ -7,6 +7,7 @@ import { instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js'
 import {
   FEDERATION_PATH,
   FederationErrorCode,
+  GRANT_HEADER,
   PEER_STREAM_SILENCE_MS,
   PEER_TIMEOUT_MS,
 } from 'src/fedimmich/federation-api.js';
@@ -45,9 +46,10 @@ export class PeerResponseError extends Error {
   }
 }
 
-export type PeerRequest = { method: 'GET' | 'POST'; path: string; body?: unknown };
+/** With a `grant`, the instance need not be on the trusted-instance list. */
+export type PeerRequest = { method: 'GET' | 'POST'; path: string; body?: unknown; grant?: string };
 
-/** Makes signed calls to the federation API of instances on the trusted-instance list. */
+/** Makes signed calls to the federation API of other instances. */
 @Injectable()
 export class PeerClient {
   /** How long a stream may wait on the peer. Read when the first stream starts. */
@@ -110,7 +112,7 @@ export class PeerClient {
 
   private async send(
     instance: string,
-    { method, path, body }: PeerRequest,
+    { method, path, body, grant }: PeerRequest,
     signal?: AbortSignal,
     dispatcher?: Dispatcher,
   ): Promise<Response> {
@@ -118,7 +120,7 @@ export class PeerClient {
     if (!settings.instanceName) {
       throw new NoInstanceNameError('This instance has no name');
     }
-    if (!settings.trustedInstances.includes(instance)) {
+    if (grant === undefined && !settings.trustedInstances.includes(instance)) {
       throw new InstanceNotTrustedError(`${instance} is not on the trusted-instance list`);
     }
 
@@ -128,6 +130,9 @@ export class PeerClient {
     const headers = await signRequest({ method, url, body: bytes }, { name: settings.instanceName, privateKey });
     if (bytes) {
       headers['Content-Type'] = 'application/json';
+    }
+    if (grant !== undefined) {
+      headers[GRANT_HEADER] = grant;
     }
 
     let response: Response;

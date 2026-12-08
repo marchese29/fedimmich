@@ -139,6 +139,17 @@ describe(PeerClient.name, () => {
     expect(received).toEqual([]);
   });
 
+  it('calls an instance off the list with a grant, in its header', async () => {
+    vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', 'c.example');
+
+    await expect(client.call(peer, { method: 'GET', path: '/hello/grant', grant: 'token' })).resolves.toEqual({
+      ok: true,
+    });
+
+    const request = await verifyReceived();
+    expect(request.headers['fedimmich-grant']).toBe('token');
+  });
+
   it('does not call anyone without an instance name', async () => {
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', undefined);
 

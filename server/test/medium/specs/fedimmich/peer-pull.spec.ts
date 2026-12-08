@@ -16,6 +16,7 @@ import { DepartedInstanceSweep } from 'src/fedimmich/departed-instances.js';
 import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
+import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
@@ -431,6 +432,7 @@ describe(PeerPullService.name, () => {
           PeerSyncService,
           GrantService,
           FederationGuard,
+          GrantGuard,
           PeerClient,
         ],
       }).compile();
