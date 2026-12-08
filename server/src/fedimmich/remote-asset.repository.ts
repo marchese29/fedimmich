@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { Insertable, Kysely, sql } from 'kysely';
+import { ExpressionBuilder, Insertable, Kysely, sql } from 'kysely';
 import { createHash } from 'node:crypto';
+import { ChecksumAlgorithm } from 'src/enum.js';
 import { notRemote } from 'src/fedimmich/not-remote.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
@@ -24,6 +25,16 @@ export type RemoteAssetInput = {
   files: Omit<Insertable<DB['asset_file']>, 'assetId'>[];
   edits: Omit<Insertable<DB['asset_edit']>, 'assetId'>[];
 };
+
+const holdsAsset = (eb: ExpressionBuilder<DB, 'album_asset'>, localId: string) =>
+  eb.or([
+    eb('album_asset.assetId', '=', localId),
+    eb(
+      'album_asset.assetId',
+      'in',
+      eb.selectFrom('asset').select('asset.id').where('asset.livePhotoVideoId', '=', localId),
+    ),
+  ]);
 
 const hashOf = (input: RemoteAssetInput) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 
@@ -60,18 +71,41 @@ export class RemoteAssetRepository {
       .leftJoin(REMOTE_ALBUM, `${REMOTE_ALBUM}.albumId`, 'album_asset.albumId')
       .select(`${REMOTE_ALBUM}.home`)
       .distinct()
-      .where((eb) =>
-        eb.or([
-          eb('album_asset.assetId', '=', localId),
-          eb(
-            'album_asset.assetId',
-            'in',
-            eb.selectFrom('asset').select('asset.id').where('asset.livePhotoVideoId', '=', localId),
-          ),
-        ]),
-      )
+      .where((eb) => holdsAsset(eb, localId))
       .execute();
     return rows.map(({ home }) => home);
+  }
+
+  /** The asset's original and checksum, by its ID on `instance`. */
+  async findForFetch(
+    db: Kysely<DB>,
+    instance: string,
+    remoteId: string,
+  ): Promise<
+    { localId: string; originalPath: string; checksum: Buffer; checksumAlgorithm: ChecksumAlgorithm } | undefined
+  > {
+    return db
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .innerJoin('asset', 'asset.id', `${TABLE}.assetId`)
+      .select(['asset.id as localId', 'asset.originalPath', 'asset.checksum', 'asset.checksumAlgorithm'])
+      .where(`${TABLE}.instance`, '=', instance)
+      .where(`${TABLE}.remoteId`, '=', remoteId)
+      .executeTakeFirst();
+  }
+
+  /** Each remote album that contains the asset, or the still it is the video half of, by album ID. */
+  async getRemoteAlbums(db: Kysely<DB>, localId: string): Promise<{ home: string; remoteId: string }[]> {
+    const rows = await db
+      .withTables<Tables>()
+      .selectFrom('album_asset')
+      .innerJoin(REMOTE_ALBUM, `${REMOTE_ALBUM}.albumId`, 'album_asset.albumId')
+      .select([`${REMOTE_ALBUM}.home`, `${REMOTE_ALBUM}.remoteId`, `${REMOTE_ALBUM}.albumId`])
+      .distinct()
+      .where((eb) => holdsAsset(eb, localId))
+      .orderBy(`${REMOTE_ALBUM}.albumId`)
+      .execute();
+    return rows.map(({ home, remoteId }) => ({ home, remoteId }));
   }
 
   /** True when another asset of the owner, outside any library, has this checksum. */

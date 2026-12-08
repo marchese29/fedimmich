@@ -15,3 +15,14 @@ Scope in [roadmap.md](../roadmap.md), epic 5 tasks 6–8.
   between chunks, never on total time.
 - **A held grant is renewed a minute before it expires,** to cover the
   clock difference between instances and a call's wait.
+
+## The fetcher (2026-12-08)
+
+- **Every whole original is checked against its SHA-1,** bulk reads
+  included, unlike the roadmap's "bulk reads are not checked". A
+  mismatch fails the stream at its last byte, so nothing is cached.
+- **When an album's grant is refused, the next album holding the asset
+  is tried.** A member can leave one album and stay in another.
+- **A `bad_grant` answer forgets the held grant and fails that fetch.**
+  The next fetch asks for a new one.
+- **An avatar is missing until cycle 26.**

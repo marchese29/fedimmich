@@ -5,35 +5,44 @@ import { json } from 'body-parser';
 import { Kysely, sql } from 'kysely';
 import { ClsService } from 'nestjs-cls';
 import { ZodValidationPipe } from 'nestjs-zod';
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { excludePaths } from 'src/constants.js';
-import { AssetFileType } from 'src/enum.js';
+import { AssetFileType, AssetOrder, AssetType, ChecksumAlgorithm } from 'src/enum.js';
 import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
 import { GRANT_HEADER, keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
+import { GrantHolder } from 'src/fedimmich/grant-holder.js';
 import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { GRANT_LIFETIME_MS, verifyGrant } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
+import { MemoryRemoteContentCacheIndex } from 'src/fedimmich/memory-remote-content-cache-index.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { InstanceNotTrustedError, NoGrantByPeerError, PeerClient } from 'src/fedimmich/peer-client.js';
+import { PeerFetcher } from 'src/fedimmich/peer-fetcher.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
+import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
+import { Resolver } from 'src/fedimmich/resolver.js';
 import { signRequest } from 'src/fedimmich/signature.js';
+import { buildRemoteUri } from 'src/fedimmich/uri.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
 import { AssetFileRepository } from 'src/repositories/asset-file.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { DB } from 'src/schema/index.js';
 import { AuthService } from 'src/services/auth.service.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
@@ -46,6 +55,9 @@ const readLines = async (response: Response) => {
     .filter((line) => line !== '')
     .map((line) => JSON.parse(line) as PeerSyncLine);
 };
+
+const BYTES = 'original bytes';
+const sha1 = (value: string) => createHash('sha1').update(value).digest();
 
 describe('federation loopback', () => {
   let db: Kysely<any>;
@@ -69,6 +81,25 @@ describe('federation loopback', () => {
     const { album } = await ctx.newAlbum({ ownerId: owner ?? user.id });
     return { ctx, album, ownerId: owner ?? user.id };
   };
+
+  const inTrx = <T>(fn: (trx: Kysely<DB>) => Promise<T>) => (db as Kysely<DB>).transaction().execute(fn);
+  const uri = (assetId: string, file: string) => buildRemoteUri({ kind: 'asset', peer: name, assetId, file });
+
+  /** The album as this instance holds it, from its home `name`. */
+  const copyAlbum = (ownerId: string, remoteId: string) =>
+    inTrx((trx) =>
+      new RemoteAlbumRepository().upsert(trx, name, {
+        remoteId,
+        ownerId,
+        albumName: 'Copy',
+        description: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        albumThumbnailAssetId: null,
+        isActivityEnabled: true,
+        order: AssetOrder.Desc,
+      }),
+    );
 
   const askForGrant = (album: string) =>
     client.call<{ grant: string; expiresAt: string }>(name, {
@@ -264,6 +295,197 @@ describe('federation loopback', () => {
       } finally {
         await rm(dir, { recursive: true });
       }
+    });
+  });
+
+  describe('fetcher', () => {
+    const remoteAssets = new RemoteAssetRepository();
+    let dir: string;
+    let resolver: Resolver;
+    let fetcher: PeerFetcher;
+
+    const read = (path: string) => resolver.withLocalFile(path, (local) => readFile(local, 'utf8'));
+    const fileOn = async (extension: string, content: string) => {
+      const path = join(dir, `${randomUUID()}.${extension}`);
+      await writeFile(path, content);
+      return path;
+    };
+
+    /** The asset as this instance holds it, from its origin `name`. */
+    const copyAsset = async (
+      ownerId: string,
+      remoteId: string,
+      {
+        file = 'original.jpg',
+        checksum = sha1(BYTES),
+        type = AssetType.Image,
+        livePhotoVideoId = null as string | null,
+      } = {},
+    ) => {
+      const { localId } = await inTrx((trx) =>
+        remoteAssets.upsert(trx, {
+          instance: name,
+          remoteId,
+          row: {
+            ownerId,
+            type,
+            originalPath: uri(remoteId, file),
+            originalFileName: file,
+            checksum,
+            checksumAlgorithm: ChecksumAlgorithm.sha1File,
+            fileCreatedAt: new Date(),
+            fileModifiedAt: new Date(),
+            localDateTime: new Date(),
+            livePhotoVideoId,
+          },
+          exif: null,
+          files: [],
+          edits: [],
+        }),
+      );
+      return localId;
+    };
+
+    const link = (albumId: string, localId: string) => inTrx((trx) => remoteAssets.link(trx, albumId, localId));
+
+    /** A shared asset with an original and a thumbnail on disk, and its copy in a copy of the album. */
+    const setup = async ({ checksum = sha1(BYTES) } = {}) => {
+      const { ctx, album, ownerId } = await newAlbum();
+      await ctx.newAlbumUser({ albumId: album.id, userId: await insertShadowUser(db, { instance: name, name: 'M' }) });
+      const { asset } = await ctx.newAsset({
+        ownerId,
+        originalPath: await fileOn('jpg', BYTES),
+        checksum: sha1(BYTES),
+      });
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
+      const thumbnail = await fileOn('webp', 'thumbnail bytes');
+      await ctx.newAssetFile({ assetId: asset.id, type: AssetFileType.Thumbnail, path: thumbnail });
+
+      const copyOwner = await insertShadowUser(db, { instance: name, name: 'Owner' });
+      const localId = await copyAsset(copyOwner, asset.id, { checksum });
+      await link(await copyAlbum(copyOwner, album.id), localId);
+      return { ctx, album, asset, ownerId, copyOwner, localId };
+    };
+
+    beforeAll(async () => {
+      dir = await mkdtemp(join(tmpdir(), 'federation-fetcher-'));
+      fetcher = new PeerFetcher(db, remoteAssets, new GrantHolder(client), client, LoggingRepository.create());
+      const cache = new RemoteContentCache({
+        dir: join(dir, 'cache'),
+        index: new MemoryRemoteContentCacheIndex(),
+        fetcher,
+        maxBytes: 1_000_000,
+        logger: LoggingRepository.create(),
+      });
+      resolver = new Resolver(cache, fetcher);
+    });
+
+    afterAll(async () => {
+      await rm(dir, { recursive: true });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('reads a thumbnail through the cache, and once cached asks for nothing', async () => {
+      const { asset } = await setup();
+      const issue = vi.spyOn(app.get(GrantService), 'issue');
+      const serve = vi.spyOn(app.get(PeerAssetFileService), 'getFileForGrant');
+
+      await expect(read(uri(asset.id, 'thumbnail-1.webp'))).resolves.toBe('thumbnail bytes');
+      expect(issue).toHaveBeenCalledOnce();
+      expect(serve).toHaveBeenCalledOnce();
+
+      await expect(read(uri(asset.id, 'thumbnail-1.webp'))).resolves.toBe('thumbnail bytes');
+      expect(issue).toHaveBeenCalledOnce();
+      expect(serve).toHaveBeenCalledOnce();
+    });
+
+    it('serves an original that matches its checksum, cached and streamed', async () => {
+      const { asset } = await setup();
+
+      await expect(read(uri(asset.id, 'original.jpg'))).resolves.toBe(BYTES);
+      const { stream, length } = await resolver.openStream(uri(asset.id, 'original.jpg'));
+      expect(length).toBe(BYTES.length);
+      await expect(text(stream)).resolves.toBe(BYTES);
+    });
+
+    it('refuses an original that does not match its checksum, and caches nothing', async () => {
+      const { asset } = await setup({ checksum: sha1('other bytes') });
+      const serve = vi.spyOn(app.get(PeerAssetFileService), 'getFileForGrant');
+
+      await expect(read(uri(asset.id, 'original.jpg'))).rejects.toThrow('does not match its checksum');
+      await expect(read(uri(asset.id, 'original.jpg'))).rejects.toThrow('does not match its checksum');
+      expect(serve).toHaveBeenCalledTimes(2);
+    });
+
+    it('serves the video half of a live photo whose still is in the album', async () => {
+      const { ctx, album, ownerId } = await newAlbum();
+      await ctx.newAlbumUser({ albumId: album.id, userId: await insertShadowUser(db, { instance: name, name: 'M' }) });
+      const { asset: video } = await ctx.newAsset({
+        ownerId,
+        type: AssetType.Video,
+        originalPath: await fileOn('mov', BYTES),
+        checksum: sha1(BYTES),
+      });
+      const { asset: still } = await ctx.newAsset({ ownerId, livePhotoVideoId: video.id });
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: still.id });
+
+      const copyOwner = await insertShadowUser(db, { instance: name, name: 'Owner' });
+      const videoCopy = await copyAsset(copyOwner, video.id, { file: 'original.mov', type: AssetType.Video });
+      const stillCopy = await copyAsset(copyOwner, still.id, { checksum: sha1('still'), livePhotoVideoId: videoCopy });
+      await link(await copyAlbum(copyOwner, album.id), stillCopy);
+
+      await expect(read(uri(video.id, 'original.mov'))).resolves.toBe(BYTES);
+    });
+
+    it('reports a file it cannot find as missing', async () => {
+      const { asset, copyOwner } = await setup();
+      const unlinked = randomUUID();
+      await copyAsset(copyOwner, unlinked, { checksum: sha1('unlinked') });
+      const avatar = buildRemoteUri({ kind: 'avatar', peer: name, userId: randomUUID(), file: '1.jpg' });
+
+      for (const path of [
+        uri(randomUUID(), 'original.jpg'),
+        uri(unlinked, 'original.jpg'),
+        avatar,
+        uri(asset.id, 'preview-1.webp'),
+      ]) {
+        await expect(resolver.openStream(path)).rejects.toMatchObject({ code: 'ENOENT' });
+      }
+    });
+
+    it('tries the next album when one refuses a grant', async () => {
+      const { ctx, album: first, ownerId } = await newAlbum();
+      const { album: second } = await newAlbum(ownerId);
+      const { asset } = await ctx.newAsset({
+        ownerId,
+        originalPath: await fileOn('jpg', BYTES),
+        checksum: sha1(BYTES),
+      });
+      await ctx.newAlbumAsset({ albumId: first.id, assetId: asset.id });
+      await ctx.newAlbumAsset({ albumId: second.id, assetId: asset.id });
+
+      const copyOwner = await insertShadowUser(db, { instance: name, name: 'Owner' });
+      const localId = await copyAsset(copyOwner, asset.id);
+      const copies = [
+        { copy: await copyAlbum(copyOwner, first.id), real: first.id },
+        { copy: await copyAlbum(copyOwner, second.id), real: second.id },
+      ].toSorted((a, b) => a.copy.localeCompare(b.copy));
+      for (const { copy } of copies) {
+        await link(copy, localId);
+      }
+
+      await expect(resolver.openStream(uri(asset.id, 'original.jpg'))).rejects.toThrow(NoGrantByPeerError);
+
+      const member = await insertShadowUser(db, { instance: name, name: 'M' });
+      await ctx.newAlbumUser({ albumId: copies[1].real, userId: member });
+      const issue = vi.spyOn(app.get(GrantService), 'issue');
+
+      const { stream } = await resolver.openStream(uri(asset.id, 'original.jpg'));
+      await expect(text(stream)).resolves.toBe(BYTES);
+      expect(issue).toHaveBeenCalledTimes(2);
     });
   });
 

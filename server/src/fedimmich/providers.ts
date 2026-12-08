@@ -23,6 +23,7 @@ import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
+import { PeerFetcher } from 'src/fedimmich/peer-fetcher.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerPullLock } from 'src/fedimmich/peer-pull-lock.js';
 import { PeerPullService } from 'src/fedimmich/peer-pull.service.js';
@@ -44,8 +45,12 @@ import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { detectMediaLocation } from 'src/utils/storage.js';
 
-export const createFetcher = (settings: FedimmichSettings): RemoteFetcher =>
-  settings.fakePeerDir ? new DirectoryFetcher(settings.fakePeerDir) : new NoPeerFetcher();
+export const createFetcher = (settings: FedimmichSettings, peerFetcher: RemoteFetcher): RemoteFetcher => {
+  if (settings.fakePeerDir) {
+    return new DirectoryFetcher(settings.fakePeerDir);
+  }
+  return settings.instanceName ? peerFetcher : new NoPeerFetcher();
+};
 
 const cacheDirectory = (configRepository: ConfigRepository) => {
   const mediaLocation = detectMediaLocation(configRepository.getEnv().storage.mediaLocation, existsSync);
@@ -66,10 +71,15 @@ export class CacheDirectoryCheck implements OnApplicationBootstrap {
 export const fedimmichProviders: Provider[] = [
   {
     provide: Resolver,
-    inject: [KYSELY_MODULE_CONNECTION_TOKEN(), ConfigRepository, LoggingRepository],
-    useFactory: (db: Kysely<any>, configRepository: ConfigRepository, logger: LoggingRepository) => {
+    inject: [KYSELY_MODULE_CONNECTION_TOKEN(), ConfigRepository, LoggingRepository, PeerFetcher],
+    useFactory: (
+      db: Kysely<any>,
+      configRepository: ConfigRepository,
+      logger: LoggingRepository,
+      peerFetcher: PeerFetcher,
+    ) => {
       const settings = parseFedimmichSettings();
-      const fetcher = createFetcher(settings);
+      const fetcher = createFetcher(settings, peerFetcher);
       const cache = new RemoteContentCache({
         dir: cacheDirectory(configRepository).dir,
         index: new PostgresRemoteContentCacheIndex(db),
@@ -88,6 +98,7 @@ export const fedimmichProviders: Provider[] = [
   PeerSyncService,
   GrantService,
   GrantHolder,
+  PeerFetcher,
   AlbumAssetRepository,
   PeerAssetFileService,
   PeerSyncWaker,
