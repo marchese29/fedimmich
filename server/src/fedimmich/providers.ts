@@ -2,6 +2,7 @@ import { Injectable, OnApplicationBootstrap, Provider } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { KYSELY_MODULE_CONNECTION_TOKEN } from 'nestjs-kysely';
 import { existsSync } from 'node:fs';
+import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
 import { checkCacheDirectory } from 'src/fedimmich/cache-directory.js';
 import { FedimmichSettings, parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
 import { createPeerSyncApplier } from 'src/fedimmich/create-peer-sync-applier.js';
@@ -16,6 +17,7 @@ import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
+import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
@@ -84,6 +86,8 @@ export const fedimmichProviders: Provider[] = [
   PeerSyncRepository,
   PeerSyncService,
   GrantService,
+  AlbumAssetRepository,
+  PeerAssetFileService,
   PeerSyncWaker,
   PeerUserHandlers,
   PeerAlbumHandlers,

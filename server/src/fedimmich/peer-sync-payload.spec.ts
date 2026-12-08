@@ -12,6 +12,7 @@ import {
   mapUser,
   originalFileName,
   parseAck,
+  parseRemoteFileName,
   remoteFileName,
   toAck,
 } from 'src/fedimmich/peer-sync-payload.js';
@@ -151,8 +152,22 @@ describe('file names', () => {
     [AssetFileType.Sidecar, true, `sidecar-edited-${VERSION}.jpg`],
     [AssetFileType.EncodedVideo, false, `encoded-video-${VERSION}.jpg`],
     [AssetFileType.EncodedVideo, true, `encoded-video-edited-${VERSION}.jpg`],
-  ])('names %s (edited: %s) as %s', (type, isEdited, name) => {
+  ])('names %s (edited: %s) as %s, and reads the name back', (type, isEdited, name) => {
     expect(remoteFileName(type, isEdited, '/data/thumbs/x.JPG', UPDATED)).toBe(name);
+    expect(parseRemoteFileName(name)).toEqual({ type, isEdited });
+  });
+
+  it.each([
+    'original.jpg',
+    'preview.jpg',
+    'preview-1',
+    'preview-edited.jpg',
+    'encoded_video-1.mp4',
+    'thumbnail-x-1.jpg',
+    'Preview-1.jpg',
+    'preview-1.jpg/x',
+  ])('reads no type from %s', (name) => {
+    expect(parseRemoteFileName(name)).toBeUndefined();
   });
 
   it('names the original', () => {
