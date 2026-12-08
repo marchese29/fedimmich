@@ -20,6 +20,7 @@ import { GRANT_LIFETIME_MS, verifyGrant } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
+import { PeerAssetFileRepository } from 'src/fedimmich/peer-asset-file.repository.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { InstanceNotTrustedError, NoGrantByPeerError, PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
@@ -93,7 +94,10 @@ describe('federation loopback', () => {
         { provide: PeerSyncWaker, useValue: newNoHoldWaker() },
         {
           provide: PeerAssetFileService,
-          useValue: new PeerAssetFileService(db, new RemoteAlbumRepository(), LoggingRepository.create()),
+          useValue: new PeerAssetFileService(
+            new PeerAssetFileRepository(db, new RemoteAlbumRepository()),
+            LoggingRepository.create(),
+          ),
         },
         PeerSyncService,
         GrantService,

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { AssetFileType, AssetOrder, AssetType, CacheControl } from 'src/enum.js';
 import { NoFileException } from 'src/fedimmich/federation-api.js';
 import { GrantedAccess } from 'src/fedimmich/grant.guard.js';
+import { PeerAssetFileRepository } from 'src/fedimmich/peer-asset-file.repository.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { remoteFileName } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
@@ -27,7 +28,7 @@ beforeEach(() => {
 
 const setup = async () => {
   const remoteAlbums = new RemoteAlbumRepository();
-  const sut = new PeerAssetFileService(db, remoteAlbums, LoggingRepository.create());
+  const sut = new PeerAssetFileService(new PeerAssetFileRepository(db, remoteAlbums), LoggingRepository.create());
   const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
   const { user } = await ctx.newUser();
   const { album } = await ctx.newAlbum({ ownerId: user.id });
