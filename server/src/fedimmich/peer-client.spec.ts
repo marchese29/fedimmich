@@ -1,9 +1,12 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { IncomingMessage, Server, ServerResponse, createServer } from 'node:http';
 import { AddressInfo } from 'node:net';
+import { Readable } from 'node:stream';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import {
+  BadGrantByPeerError,
   InstanceNotTrustedError,
+  NoFileByPeerError,
   NoGrantByPeerError,
   NoInstanceNameError,
   NotListedByPeerError,
@@ -155,6 +158,121 @@ describe(PeerClient.name, () => {
 
     await expect(client.call(peer, { method: 'GET', path: '/hello' })).rejects.toThrow(NoInstanceNameError);
     expect(received).toEqual([]);
+  });
+
+  describe('bytes', () => {
+    const request = { method: 'GET', path: '/assets/x/thumbnail-1.webp', grant: 'token' } as const;
+    const DATA = Buffer.from('thumbnail bytes');
+
+    const file =
+      (data = DATA) =>
+      (response: ServerResponse) => {
+        response.writeHead(200, { 'Content-Type': 'image/webp', 'Content-Length': data.length });
+        response.end(data);
+      };
+
+    const read = async (stream: Readable) => Buffer.concat(await Array.fromAsync(stream as AsyncIterable<Buffer>));
+
+    beforeAll(() => {
+      client.bytesSilenceMs = 200;
+    });
+
+    it('returns the bytes and their length, unencoded', async () => {
+      respond = file();
+
+      const { stream, length } = await client.bytes(peer, request);
+
+      expect(length).toBe(DATA.length);
+      await expect(read(stream)).resolves.toEqual(DATA);
+      const sent = await verifyReceived();
+      expect(sent).toMatchObject({ method: 'GET', url: '/api/federation/v1/assets/x/thumbnail-1.webp' });
+      expect(sent.headers['accept-encoding']).toBe('identity');
+    });
+
+    it('returns an empty file', async () => {
+      respond = file(Buffer.alloc(0));
+
+      const { stream, length } = await client.bytes(peer, request);
+
+      expect(length).toBe(0);
+      await expect(read(stream)).resolves.toEqual(Buffer.alloc(0));
+    });
+
+    it('calls an instance off the list with the grant in its header', async () => {
+      vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', 'c.example');
+      respond = file();
+
+      const { stream } = await client.bytes(peer, request);
+      await read(stream);
+
+      const sent = await verifyReceived();
+      expect(sent.headers['fedimmich-grant']).toBe('token');
+    });
+
+    it.each([
+      [reply(404, { message: 'x', code: 'no_file' }), NoFileByPeerError],
+      [reply(401, { message: 'x', code: 'bad_grant' }), BadGrantByPeerError],
+      [reply(401, { message: 'x', code: 'bad_signature' }), PeerResponseError],
+    ])('turns a refusal into a typed error (%#)', async (failure, type) => {
+      respond = failure;
+
+      await expect(client.bytes(peer, request)).rejects.toThrow(type);
+    });
+
+    it('refuses an answer with no length', async () => {
+      respond = writes(['chunked']);
+
+      await expect(client.bytes(peer, request)).rejects.toThrow(/no length/);
+    });
+
+    it('fails when the peer sends no headers', async () => {
+      respond = () => {};
+
+      await expect(client.bytes(peer, request)).rejects.toThrow(/went silent/);
+    });
+
+    it('errors the stream when the peer stalls partway', async () => {
+      respond = (response) => {
+        response.writeHead(200, { 'Content-Length': DATA.length });
+        response.write(DATA.subarray(0, 4));
+      };
+
+      const { stream } = await client.bytes(peer, request);
+
+      await expect(read(stream)).rejects.toThrow();
+    });
+
+    it('does not count total time, only silence', async () => {
+      const parts = Array.from({ length: 5 }, (_, i) => Buffer.from(`part${i}`));
+      respond = async (response) => {
+        response.writeHead(200, { 'Content-Length': Buffer.concat(parts).length });
+        for (const part of parts) {
+          await pause(100);
+          response.write(part);
+        }
+        response.end();
+      };
+
+      const { stream } = await client.bytes(peer, request);
+
+      await expect(read(stream)).resolves.toEqual(Buffer.concat(parts));
+    });
+
+    it('closes the request when the stream is destroyed', async () => {
+      let closed = false;
+      respond = (response) => {
+        response.on('close', () => {
+          closed = true;
+        });
+        response.writeHead(200, { 'Content-Length': 1000 });
+        response.write(DATA);
+      };
+
+      const { stream } = await client.bytes(peer, request);
+      stream.destroy();
+
+      await vi.waitFor(() => expect(closed).toBe(true));
+    });
   });
 
   describe('stream', () => {

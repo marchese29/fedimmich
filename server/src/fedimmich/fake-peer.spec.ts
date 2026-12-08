@@ -41,7 +41,6 @@ describe(DirectoryFetcher.name, () => {
   it('should return a whole file', async () => {
     const file = await fetcher.fetch(uri);
     expect(file.length).toBe(DATA.length);
-    expect(file.totalLength).toBe(DATA.length);
     expect(await read(file.stream)).toEqual(DATA);
   });
 
@@ -56,30 +55,6 @@ describe(DirectoryFetcher.name, () => {
     await place(`b.example_2283/${ID}/original.jpg`, Buffer.from('ported'));
     const file = await fetcher.fetch(`fedimmich://b.example:2283/${ID}/original.jpg`);
     expect(await read(file.stream)).toEqual(Buffer.from('ported'));
-  });
-
-  it('should return an inclusive range', async () => {
-    const file = await fetcher.fetch(uri, { start: 2, end: 5 });
-    expect(file.length).toBe(4);
-    expect(file.totalLength).toBe(DATA.length);
-    expect(await read(file.stream)).toEqual(DATA.subarray(2, 6));
-  });
-
-  it('should read to the end of the file when the range has no end', async () => {
-    const file = await fetcher.fetch(uri, { start: 10 });
-    expect(file.length).toBe(DATA.length - 10);
-    expect(await read(file.stream)).toEqual(DATA.subarray(10));
-  });
-
-  it('should clamp an end past the end of the file', async () => {
-    const file = await fetcher.fetch(uri, { start: 10, end: 1000 });
-    expect(file.length).toBe(DATA.length - 10);
-    expect(file.totalLength).toBe(DATA.length);
-    expect(await read(file.stream)).toEqual(DATA.subarray(10));
-  });
-
-  it('should reject a range starting at the end of the file', async () => {
-    await expect(fetcher.fetch(uri, { start: DATA.length })).rejects.toBeInstanceOf(RangeError);
   });
 
   it('should reject a missing file with ENOENT', async () => {

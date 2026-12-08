@@ -33,6 +33,10 @@ export class InstanceNotTrustedError extends Error {}
 export class NotListedByPeerError extends Error {}
 /** The peer refused to issue a grant for the album. */
 export class NoGrantByPeerError extends Error {}
+/** The peer has no such file, or will not say that it has. */
+export class NoFileByPeerError extends Error {}
+/** The peer did not accept the grant. */
+export class BadGrantByPeerError extends Error {}
 /** The peer does not speak this API version. */
 export class PeerVersionError extends Error {}
 /** The peer could not be reached, or answered with an error or a body that is not JSON. */
@@ -54,7 +58,10 @@ export type PeerRequest = { method: 'GET' | 'POST'; path: string; body?: unknown
 export class PeerClient {
   /** How long a stream may wait on the peer. Read when the first stream starts. */
   silenceMs = PEER_STREAM_SILENCE_MS;
+  /** How long a byte call may wait for headers or the next chunk. Read on the first byte call. */
+  bytesSilenceMs = PEER_TIMEOUT_MS;
   private streamAgent?: Agent;
+  private bytesAgent?: Agent;
 
   constructor(private instanceKeyRepository: InstanceKeyRepository) {}
 
@@ -110,11 +117,44 @@ export class PeerClient {
     }
   }
 
+  /**
+  The answer's bytes, as a stream of the length the peer announced. It fails when the peer is
+  silent for `bytesSilenceMs`, before the headers or between two chunks, never on total time.
+  */
+  async bytes(
+    instance: string,
+    request: PeerRequest,
+    signal?: AbortSignal,
+  ): Promise<{ stream: Readable; length: number }> {
+    this.bytesAgent ??= new Agent({ headersTimeout: this.bytesSilenceMs, bodyTimeout: this.bytesSilenceMs });
+    let response: Response;
+    try {
+      // Unencoded, so the length on the wire is the file's.
+      response = await this.send(instance, request, signal, this.bytesAgent, { 'Accept-Encoding': 'identity' });
+    } catch (error) {
+      if (wentSilent(error)) {
+        throw new PeerResponseError(`${instance} went silent`, undefined, { cause: error });
+      }
+      throw error;
+    }
+
+    const header = response.headers.get('content-length');
+    if (header === null || !/^\d+$/.test(header) || !Number.isSafeInteger(Number(header))) {
+      await response.body?.cancel();
+      throw new PeerResponseError(`${instance} sent no length`, response.status);
+    }
+    const stream = response.body
+      ? Readable.fromWeb(response.body as ReadableStream<Uint8Array>)
+      : Readable.from([] as Buffer[]);
+    return { stream, length: Number(header) };
+  }
+
   private async send(
     instance: string,
     { method, path, body, grant }: PeerRequest,
     signal?: AbortSignal,
     dispatcher?: Dispatcher,
+    extraHeaders: Record<string, string> = {},
   ): Promise<Response> {
     const settings = parseFedimmichSettings();
     if (!settings.instanceName) {
@@ -139,7 +179,7 @@ export class PeerClient {
     try {
       response = await fetch(url, {
         method,
-        headers,
+        headers: { ...headers, ...extraHeaders },
         body: bytes,
         redirect: 'error',
         signal,
@@ -165,6 +205,12 @@ export class PeerClient {
       }
       if (code === FederationErrorCode.NoGrant) {
         throw new NoGrantByPeerError(`${instance} issued no grant (no_grant)`);
+      }
+      if (code === FederationErrorCode.NoFile) {
+        throw new NoFileByPeerError(`${instance} has no such file (no_file)`);
+      }
+      if (code === FederationErrorCode.BadGrant) {
+        throw new BadGrantByPeerError(`${instance} did not accept the grant (bad_grant)`);
       }
       throw new PeerResponseError(`${instance} answered ${response.status}`, response.status);
     }
