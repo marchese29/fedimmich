@@ -16,6 +16,7 @@ import { DepartedInstanceSweep } from 'src/fedimmich/departed-instances.js';
 import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
+import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
@@ -34,6 +35,7 @@ import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { PeerUserHandlers } from 'src/fedimmich/peer-user-handlers.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { RequestVerifier } from 'src/fedimmich/request-verifier.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
@@ -430,7 +432,9 @@ describe(PeerPullService.name, () => {
           { provide: PeerSyncWaker, useValue: waker },
           PeerSyncService,
           GrantService,
+          RequestVerifier,
           FederationGuard,
+          GrantGuard,
           PeerClient,
         ],
       }).compile();

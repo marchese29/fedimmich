@@ -85,3 +85,59 @@ describe('grants between instances', () => {
     expect(body.message).toContain('no_grant');
   });
 });
+
+describe('a grant presented to a third instance', () => {
+  let adminC: Login;
+  let album: string;
+
+  const grantFor = async (audience: string) => {
+    const { status, body } = await request(c.url)
+      .get(`/api/admin/fedimmich/grant/${a.name}`)
+      .query({ album, audience })
+      .set(auth(adminC));
+    expect(status).toBe(200);
+    return body.grant as string;
+  };
+
+  const present = (grant: string) =>
+    request(c.url).get(`/api/admin/fedimmich/hello-grant/${b.name}`).query({ grant }).set(auth(adminC));
+
+  beforeAll(async () => {
+    const { user: dan } = await seed(a);
+    ({ admin: adminC } = await seed(c));
+    await seed(b);
+    const { body } = await request(a.url)
+      .post('/api/albums')
+      .set(auth(dan))
+      .send({ albumName: `${title} for Carol` })
+      .expect(201);
+    album = body.id;
+
+    let carolOnA: string | undefined;
+    await vi.waitFor(
+      async () => {
+        const { body } = await request(a.url).get(`/api/albums/${album}/share-candidates`).set(auth(dan));
+        carolOnA = (body as { id: string; name: string }[]).find(({ name }) => name === c.user.name)?.id;
+        expect(carolOnA).toBeDefined();
+      },
+      { timeout: 120_000, interval: 500 },
+    );
+    await request(a.url)
+      .put(`/api/albums/${album}/users`)
+      .set(auth(dan))
+      .send({ albumUsers: [{ userId: carolOnA, role: 'viewer' }] })
+      .expect(200);
+  }, 130_000);
+
+  it('B honours the grant A issued to C, though B does not list C', async () => {
+    const { status, body } = await present(await grantFor(b.name));
+    expect(status).toBe(200);
+    expect(body).toEqual({ name: b.name, holder: c.name, issuer: a.name, album });
+  });
+
+  it('B refuses a grant issued for A', async () => {
+    const { status, body } = await present(await grantFor(a.name));
+    expect(status).toBe(400);
+    expect(body.message).toContain('401');
+  });
+});

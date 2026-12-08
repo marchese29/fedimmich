@@ -1,6 +1,13 @@
 import { SignJWT, base64url } from 'jose';
 import { generateKeyPairSync } from 'node:crypto';
-import { GRANT_LIFETIME_MS, GrantError, signGrant, verifyGrant } from 'src/fedimmich/grant.js';
+import {
+  GRANT_LIFETIME_MS,
+  GrantError,
+  GrantSignatureError,
+  readGrantIssuer,
+  signGrant,
+  verifyGrant,
+} from 'src/fedimmich/grant.js';
 
 const refused = (promise: Promise<unknown>) => expect(promise).rejects.toBeInstanceOf(GrantError);
 
@@ -40,6 +47,27 @@ describe('grants', () => {
   it('is refused under another key', async () => {
     const { token } = await signGrant(grant, key.privateKey, now);
     await refused(verifyGrant(token, other.publicKey, expected, now));
+  });
+
+  it('reports a bad signature as its own error', async () => {
+    const { token } = await signGrant(grant, key.privateKey, now);
+    await expect(verifyGrant(token, other.publicKey, expected, now)).rejects.toBeInstanceOf(GrantSignatureError);
+  });
+
+  it('does not report an expired grant as a bad signature', async () => {
+    const { token, expiresAt } = await signGrant(grant, key.privateKey, now);
+    await expect(verifyGrant(token, key.publicKey, expected, expiresAt)).rejects.not.toBeInstanceOf(
+      GrantSignatureError,
+    );
+  });
+
+  it('reads the issuer without verifying', async () => {
+    const { token } = await signGrant(grant, other.privateKey, now);
+    expect(readGrantIssuer(token)).toBe('a.example');
+  });
+
+  it('reads no issuer from a token that is not a JWT', () => {
+    expect(readGrantIssuer('nope')).toBeUndefined();
   });
 
   it('is refused from another issuer', async () => {

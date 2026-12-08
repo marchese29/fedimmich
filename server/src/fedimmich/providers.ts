@@ -11,6 +11,7 @@ import { FederationAdminController } from 'src/fedimmich/federation-admin.contro
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
 import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
+import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
@@ -31,6 +32,7 @@ import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-c
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
+import { RequestVerifier } from 'src/fedimmich/request-verifier.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { ShareCandidatesController } from 'src/fedimmich/share-candidates.controller.js';
@@ -103,7 +105,9 @@ export const fedimmichProviders: Provider[] = [
   PeerPullLock,
   DepartedInstanceSweep,
   PeerPullService,
+  RequestVerifier,
   FederationGuard,
+  GrantGuard,
   RemoteAlbumRepository,
   RemoteAssetRepository,
   ShadowUserRepository,
