@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
-import type { ByteRange, RemoteFetcher, RemoteFile } from 'src/fedimmich/fetch.js';
+import type { RemoteFetcher, RemoteFile } from 'src/fedimmich/fetch.js';
 import { MemoryRemoteContentCacheIndex } from 'src/fedimmich/memory-remote-content-cache-index.js';
 import type { RemoteContentCacheIndex } from 'src/fedimmich/remote-content-cache-index.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
@@ -33,11 +33,11 @@ class CountingFetcher implements RemoteFetcher {
     this.open();
   }
 
-  async fetch(uri: string, range?: ByteRange): Promise<RemoteFile> {
+  async fetch(uri: string): Promise<RemoteFile> {
     this.calls++;
     this.reached();
     await this.gate;
-    return this.inner.fetch(uri, range);
+    return this.inner.fetch(uri);
   }
 }
 
@@ -203,7 +203,7 @@ describe(RemoteContentCache.name, () => {
   describe('failures', () => {
     it('rejects a short download and leaves nothing behind', async () => {
       const short: RemoteFetcher = {
-        fetch: () => Promise.resolve({ stream: Readable.from([Buffer.from('abc')]), length: 10, totalLength: 10 }),
+        fetch: () => Promise.resolve({ stream: Readable.from([Buffer.from('abc')]), length: 10 }),
       };
       cache = newCache({ fetcher: short });
 
