@@ -84,7 +84,7 @@ export class FederationController {
     @Next() next: NextFunction,
   ) {
     const noFile = (error?: unknown) => next(error instanceof NotFoundException ? new NoFileException() : error);
-    await sendFile(res, noFile, () => this.peerAssetFiles.find(grant, id, file), this.logger);
+    await sendFile(res, noFile, () => this.peerAssetFiles.getFileForGrant(grant, id, file), this.logger);
   }
 
   // Unguarded: the key document already publishes the version.

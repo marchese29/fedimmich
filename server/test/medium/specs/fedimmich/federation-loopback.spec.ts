@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { excludePaths } from 'src/constants.js';
 import { AssetFileType } from 'src/enum.js';
+import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
 import { GRANT_HEADER, keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
@@ -20,7 +21,6 @@ import { GRANT_LIFETIME_MS, verifyGrant } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
-import { PeerAssetFileRepository } from 'src/fedimmich/peer-asset-file.repository.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { InstanceNotTrustedError, NoGrantByPeerError, PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
@@ -32,6 +32,7 @@ import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js'
 import { signRequest } from 'src/fedimmich/signature.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
+import { AssetFileRepository } from 'src/repositories/asset-file.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { AuthService } from 'src/services/auth.service.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -95,7 +96,10 @@ describe('federation loopback', () => {
         {
           provide: PeerAssetFileService,
           useValue: new PeerAssetFileService(
-            new PeerAssetFileRepository(db, new RemoteAlbumRepository()),
+            db,
+            new RemoteAlbumRepository(),
+            new AlbumAssetRepository(db),
+            new AssetFileRepository(db),
             LoggingRepository.create(),
           ),
         },

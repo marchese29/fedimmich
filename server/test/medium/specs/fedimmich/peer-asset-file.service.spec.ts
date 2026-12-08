@@ -1,12 +1,13 @@
 import { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { AssetFileType, AssetOrder, AssetType, CacheControl } from 'src/enum.js';
+import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
 import { NoFileException } from 'src/fedimmich/federation-api.js';
 import { GrantedAccess } from 'src/fedimmich/grant.guard.js';
-import { PeerAssetFileRepository } from 'src/fedimmich/peer-asset-file.repository.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { remoteFileName } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
+import { AssetFileRepository } from 'src/repositories/asset-file.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -28,7 +29,13 @@ beforeEach(() => {
 
 const setup = async () => {
   const remoteAlbums = new RemoteAlbumRepository();
-  const sut = new PeerAssetFileService(new PeerAssetFileRepository(db, remoteAlbums), LoggingRepository.create());
+  const sut = new PeerAssetFileService(
+    db,
+    remoteAlbums,
+    new AlbumAssetRepository(db),
+    new AssetFileRepository(db),
+    LoggingRepository.create(),
+  );
   const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
   const { user } = await ctx.newUser();
   const { album } = await ctx.newAlbum({ ownerId: user.id });
@@ -87,7 +94,7 @@ describe(PeerAssetFileService.name, () => {
       const { sut, grant, newAsset } = await setup();
       const asset = await newAsset();
 
-      await expect(sut.find({ ...grant, album: randomUUID() }, asset.id, 'original.jpg')).rejects.toThrow(
+      await expect(sut.getFileForGrant({ ...grant, album: randomUUID() }, asset.id, 'original.jpg')).rejects.toThrow(
         NoFileException,
       );
     });
@@ -98,7 +105,9 @@ describe(PeerAssetFileService.name, () => {
       const asset = await newAsset({ inAlbum: false });
       await ctx.newAlbumAsset({ albumId, assetId: asset.id });
 
-      await expect(sut.find({ ...grant, album: albumId }, asset.id, 'original.jpg')).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant({ ...grant, album: albumId }, asset.id, 'original.jpg')).rejects.toThrow(
+        NoFileException,
+      );
     });
 
     it("serves from the issuer's album, found by its ID there", async () => {
@@ -114,8 +123,10 @@ describe(PeerAssetFileService.name, () => {
       await ctx.newAlbumAsset({ albumId, assetId: asset.id });
 
       const grant = { holder: 'c.example', issuer: 'b.example', album: remoteId };
-      await expect(sut.find(grant, asset.id, 'original.jpg')).resolves.toMatchObject({ path: asset.originalPath });
-      await expect(sut.find({ ...grant, issuer: 'x.example' }, asset.id, 'original.jpg')).rejects.toThrow(
+      await expect(sut.getFileForGrant(grant, asset.id, 'original.jpg')).resolves.toMatchObject({
+        path: asset.originalPath,
+      });
+      await expect(sut.getFileForGrant({ ...grant, issuer: 'x.example' }, asset.id, 'original.jpg')).rejects.toThrow(
         NoFileException,
       );
     });
@@ -124,7 +135,9 @@ describe(PeerAssetFileService.name, () => {
       const { sut, grant, newAsset } = await setup();
       const asset = await newAsset();
 
-      await expect(sut.find({ ...grant, album: 'nope' }, asset.id, 'original.jpg')).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant({ ...grant, album: 'nope' }, asset.id, 'original.jpg')).rejects.toThrow(
+        NoFileException,
+      );
     });
   });
 
@@ -133,7 +146,7 @@ describe(PeerAssetFileService.name, () => {
       const { sut, grant, newAsset } = await setup();
       const asset = await newAsset();
 
-      await expect(sut.find(grant, asset.id, 'original.jpg')).resolves.toEqual({
+      await expect(sut.getFileForGrant(grant, asset.id, 'original.jpg')).resolves.toEqual({
         path: asset.originalPath,
         contentType: 'image/jpeg',
         cacheControl: CacheControl.None,
@@ -143,21 +156,21 @@ describe(PeerAssetFileService.name, () => {
     it('refuses an asset ID that is not a UUID', async () => {
       const { sut, grant } = await setup();
 
-      await expect(sut.find(grant, 'nope', 'original.jpg')).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant(grant, 'nope', 'original.jpg')).rejects.toThrow(NoFileException);
     });
 
     it('refuses an asset not in the album', async () => {
       const { sut, grant, newAsset } = await setup();
       const asset = await newAsset({ inAlbum: false });
 
-      await expect(sut.find(grant, asset.id, 'original.jpg')).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant(grant, asset.id, 'original.jpg')).rejects.toThrow(NoFileException);
     });
 
     it('refuses a trashed asset', async () => {
       const { sut, grant, newAsset } = await setup();
       const asset = await newAsset({ deletedAt: new Date() });
 
-      await expect(sut.find(grant, asset.id, 'original.jpg')).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant(grant, asset.id, 'original.jpg')).rejects.toThrow(NoFileException);
     });
 
     it('refuses an asset of a shadow user', async () => {
@@ -165,7 +178,7 @@ describe(PeerAssetFileService.name, () => {
       const owner = await insertShadowUser(db, { instance: 'b.example', name: 'Bob' });
       const asset = await newAsset({ ownerId: owner });
 
-      await expect(sut.find(grant, asset.id, 'original.jpg')).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant(grant, asset.id, 'original.jpg')).rejects.toThrow(NoFileException);
     });
 
     it('refuses an asset of a deleted album', async () => {
@@ -173,7 +186,7 @@ describe(PeerAssetFileService.name, () => {
       const asset = await newAsset();
       await db.updateTable('album').set({ deletedAt: new Date() }).where('id', '=', album.id).execute();
 
-      await expect(sut.find(grant, asset.id, 'original.jpg')).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant(grant, asset.id, 'original.jpg')).rejects.toThrow(NoFileException);
     });
 
     it('serves the video of a live photo in the album', async () => {
@@ -186,7 +199,9 @@ describe(PeerAssetFileService.name, () => {
       const still = await newAsset();
       await db.updateTable('asset').set({ livePhotoVideoId: video.id }).where('id', '=', still.id).execute();
 
-      await expect(sut.find(grant, video.id, 'original.mov')).resolves.toMatchObject({ path: video.originalPath });
+      await expect(sut.getFileForGrant(grant, video.id, 'original.mov')).resolves.toMatchObject({
+        path: video.originalPath,
+      });
     });
 
     it('refuses the video of a live photo not in the album', async () => {
@@ -199,7 +214,7 @@ describe(PeerAssetFileService.name, () => {
       const still = await newAsset({ inAlbum: false });
       await db.updateTable('asset').set({ livePhotoVideoId: video.id }).where('id', '=', still.id).execute();
 
-      await expect(sut.find(grant, video.id, 'original.mov')).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant(grant, video.id, 'original.mov')).rejects.toThrow(NoFileException);
     });
   });
 
@@ -218,7 +233,7 @@ describe(PeerAssetFileService.name, () => {
       await newFile(asset.id, type, !isEdited);
       const { path, name } = await newFile(asset.id, type, isEdited);
 
-      await expect(sut.find(grant, asset.id, name)).resolves.toMatchObject({ path });
+      await expect(sut.getFileForGrant(grant, asset.id, name)).resolves.toMatchObject({ path });
     });
 
     it('serves the current file for a name with another version and extension', async () => {
@@ -226,7 +241,7 @@ describe(PeerAssetFileService.name, () => {
       const asset = await newAsset();
       const { path } = await newFile(asset.id, AssetFileType.Thumbnail);
 
-      await expect(sut.find(grant, asset.id, 'thumbnail-1.jpeg')).resolves.toMatchObject({ path });
+      await expect(sut.getFileForGrant(grant, asset.id, 'thumbnail-1.jpeg')).resolves.toMatchObject({ path });
     });
 
     it('refuses a type the asset has no file of', async () => {
@@ -234,7 +249,7 @@ describe(PeerAssetFileService.name, () => {
       const asset = await newAsset();
       await newFile(asset.id, AssetFileType.Thumbnail);
 
-      await expect(sut.find(grant, asset.id, 'preview-1.jpg')).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant(grant, asset.id, 'preview-1.jpg')).rejects.toThrow(NoFileException);
     });
 
     it.each(['original.png', 'nope.jpg', '..', 'thumbnail.webp'])('refuses the name %s', async (name) => {
@@ -242,7 +257,7 @@ describe(PeerAssetFileService.name, () => {
       const asset = await newAsset();
       await newFile(asset.id, AssetFileType.Thumbnail);
 
-      await expect(sut.find(grant, asset.id, name)).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant(grant, asset.id, name)).rejects.toThrow(NoFileException);
     });
 
     it('refuses a file that is on another instance', async () => {
@@ -255,7 +270,7 @@ describe(PeerAssetFileService.name, () => {
         `fedimmich://b.example/${randomUUID()}/x.jpg`,
       );
 
-      await expect(sut.find(grant, asset.id, name)).rejects.toThrow(NoFileException);
+      await expect(sut.getFileForGrant(grant, asset.id, name)).rejects.toThrow(NoFileException);
     });
   });
 });

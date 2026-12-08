@@ -57,6 +57,19 @@ export class RemoteAlbumRepository {
     return row?.albumId;
   }
 
+  /** True when `albumId` is an album whose home is this instance. */
+  async isLocal(trx: Kysely<DB>, albumId: string): Promise<boolean> {
+    const row = await trx
+      .withTables<Tables>()
+      .selectFrom('album')
+      .leftJoin(TABLE, `${TABLE}.albumId`, 'album.id')
+      .select('album.id')
+      .where('album.id', '=', albumId)
+      .where(`${TABLE}.albumId`, 'is', null)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
   /** Creates or updates the album, and returns its local ID. A change to `updatedAt` alone is not written. */
   async upsert(trx: Kysely<DB>, home: string, input: RemoteAlbumInput): Promise<string> {
     const db = inTransaction<Tables>(trx, 'A remote album');
