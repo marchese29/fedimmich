@@ -6,22 +6,26 @@ import {
   Header,
   HttpCode,
   HttpStatus,
+  Next,
   NotFoundException,
   Param,
   Post,
   Res,
 } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { NextFunction, Response } from 'express';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
-import { UnsupportedVersionException } from 'src/fedimmich/federation-api.js';
+import { NoFileException, UnsupportedVersionException } from 'src/fedimmich/federation-api.js';
 import { FederationRoute, Peer } from 'src/fedimmich/federation.guard.js';
 import { GrantRoute, Granted, type GrantedAccess } from 'src/fedimmich/grant.guard.js';
 import { GrantRequestDto } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
+import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { SyncRequestDto } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { sendFile } from 'src/utils/file.js';
 
 @ApiExcludeController()
 @Controller('federation')
@@ -29,7 +33,11 @@ export class FederationController {
   constructor(
     private peerSyncService: PeerSyncService,
     private grantService: GrantService,
-  ) {}
+    private peerAssetFiles: PeerAssetFileService,
+    private logger: LoggingRepository,
+  ) {
+    this.logger.setContext(FederationController.name);
+  }
 
   @Get('v1/hello')
   @FederationRoute()
@@ -63,6 +71,20 @@ export class FederationController {
   @FederationRoute()
   grant(@Peer() peer: string, @Body() body: GrantRequestDto) {
     return this.grantService.issue(peer, body);
+  }
+
+  // Without the resolver, so a remote path is never fetched for the caller.
+  @Get('v1/assets/:id/:file')
+  @GrantRoute()
+  async asset(
+    @Granted() grant: GrantedAccess,
+    @Param('id') id: string,
+    @Param('file') file: string,
+    @Res() res: Response,
+    @Next() next: NextFunction,
+  ) {
+    const noFile = (error?: unknown) => next(error instanceof NotFoundException ? new NoFileException() : error);
+    await sendFile(res, noFile, () => this.peerAssetFiles.find(grant, id, file), this.logger);
   }
 
   // Unguarded: the key document already publishes the version.
