@@ -22,7 +22,6 @@ import { PeerSyncLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
-import { RequestVerifier } from 'src/fedimmich/request-verifier.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
@@ -88,7 +87,6 @@ describe('federation loopback', () => {
         { provide: PeerSyncWaker, useValue: newNoHoldWaker() },
         PeerSyncService,
         GrantService,
-        RequestVerifier,
         FederationGuard,
         GrantGuard,
         PeerClient,
