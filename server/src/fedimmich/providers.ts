@@ -12,6 +12,7 @@ import { FederationAdminController } from 'src/fedimmich/federation-admin.contro
 import { FederationController } from 'src/fedimmich/federation.controller.js';
 import { FederationGuard } from 'src/fedimmich/federation.guard.js';
 import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
+import { GrantHolder } from 'src/fedimmich/grant-holder.js';
 import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
@@ -86,6 +87,7 @@ export const fedimmichProviders: Provider[] = [
   PeerSyncRepository,
   PeerSyncService,
   GrantService,
+  GrantHolder,
   AlbumAssetRepository,
   PeerAssetFileService,
   PeerSyncWaker,
