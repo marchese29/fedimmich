@@ -534,6 +534,7 @@ may write. Cycles 16 to 18 build it line by line and add nothing to it.
 | 24 | Epic 5 tasks 4–5: grant guard, asset route. | None | A test per check, including a holder that is not on the list; and C presents A's grant to B in a spec | 2 days |
 | 25 | Epic 5 tasks 6–8: byte calls, holding grants, the fetcher. | None | An instance that lists itself serves its own asset through the resolver and the cache, in tests | 2 days |
 | 26 | Epic 5 tasks 9–10: avatars, three-instance spec. | None | B and C load Dan's thumbnail and original, and A shows Bob's avatar, in a spec | 1½ days |
+| 27 | Cleanup: every `PeerClient` caller builds a path and picks a method. Give the client one method per federation route (hello, grant hello, grant, sync, asset file, avatar), each validating its answer, as `GrantHolder` does for a grant. `call`, `stream` and `bytes` become private, and the specs reach them through the route methods. | None | The existing tests pass, with no path or method outside the client | 1–2 days |
 
 Cycle 24 is the one to review most closely. Its guard and route decide
 who is handed a file's bytes.
