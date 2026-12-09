@@ -25,6 +25,7 @@ import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js'
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
 import { MemoryRemoteContentCacheIndex } from 'src/fedimmich/memory-remote-content-cache-index.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
+import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { InstanceNotTrustedError, NoGrantByPeerError, PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerFetcher } from 'src/fedimmich/peer-fetcher.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
@@ -36,12 +37,14 @@ import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js'
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 import { buildRemoteUri } from 'src/fedimmich/uri.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
 import { AssetFileRepository } from 'src/repositories/asset-file.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AuthService } from 'src/services/auth.service.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -84,6 +87,12 @@ describe('federation loopback', () => {
 
   const inTrx = <T>(fn: (trx: Kysely<DB>) => Promise<T>) => (db as Kysely<DB>).transaction().execute(fn);
   const uri = (assetId: string, file: string) => buildRemoteUri({ kind: 'asset', peer: name, assetId, file });
+  const avatarUri = (userId: string) => buildRemoteUri({ kind: 'avatar', peer: name, userId, file: '1700000000.png' });
+  const avatarRequest = async (userId: string) => {
+    const url = `http://${name}/api/federation/v1/users/${userId}/avatar`;
+    const { privateKey } = await app.get(InstanceKeyRepository).getOrCreate();
+    return fetch(url, { headers: await signRequest({ method: 'GET', url }, { name, privateKey }) });
+  };
 
   /** The album as this instance holds it, from its home `name`. */
   const copyAlbum = (ownerId: string, remoteId: string) =>
@@ -131,6 +140,14 @@ describe('federation loopback', () => {
             new RemoteAlbumRepository(),
             new AlbumAssetRepository(db),
             new AssetFileRepository(db),
+            LoggingRepository.create(),
+          ),
+        },
+        {
+          provide: PeerAvatarService,
+          useValue: new PeerAvatarService(
+            new UserRepository(db),
+            new ShadowUserRepository(db),
             LoggingRepository.create(),
           ),
         },
@@ -489,6 +506,87 @@ describe('federation loopback', () => {
     });
   });
 
+  describe('avatars', () => {
+    let dir: string;
+    let resolver: Resolver;
+    const newAvatar = async (dto: Parameters<ReturnType<typeof newMediumService>['ctx']['newUser']>[0] = {}) => {
+      const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
+      const path = join(dir, `${randomUUID()}.png`);
+      await writeFile(path, 'avatar bytes');
+      const { user } = await ctx.newUser({ profileImagePath: path, ...dto });
+      return user.id;
+    };
+
+    beforeAll(async () => {
+      dir = await mkdtemp(join(tmpdir(), 'federation-avatars-'));
+      const fetcher = new PeerFetcher(
+        db,
+        new RemoteAssetRepository(),
+        new GrantHolder(client),
+        client,
+        LoggingRepository.create(),
+      );
+      const cache = new RemoteContentCache({
+        dir: join(dir, 'cache'),
+        index: new MemoryRemoteContentCacheIndex(),
+        fetcher,
+        maxBytes: 1_000_000,
+        logger: LoggingRepository.create(),
+      });
+      resolver = new Resolver(cache, fetcher);
+    });
+
+    afterAll(async () => {
+      await rm(dir, { recursive: true });
+    });
+
+    it('serves a local user avatar to the instance itself', async () => {
+      const response = await avatarRequest(await newAvatar());
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('image/png');
+      await expect(response.text()).resolves.toBe('avatar bytes');
+    });
+
+    it('reads an avatar through the cache, and once cached asks for nothing', async () => {
+      const userId = await newAvatar();
+      const serve = vi.spyOn(app.get(PeerAvatarService), 'getAvatar');
+
+      await expect(resolver.withLocalFile(avatarUri(userId), (path) => readFile(path, 'utf8'))).resolves.toBe(
+        'avatar bytes',
+      );
+      await expect(resolver.withLocalFile(avatarUri(userId), (path) => readFile(path, 'utf8'))).resolves.toBe(
+        'avatar bytes',
+      );
+      expect(serve).toHaveBeenCalledOnce();
+      vi.restoreAllMocks();
+    });
+
+    it('answers no_file to every refusal', async () => {
+      const shadow = await insertShadowUser(db, { instance: name, name: 'Shadow' });
+      await db
+        .updateTable('user')
+        .set({ profileImagePath: join(dir, 'x.png') })
+        .where('id', '=', shadow)
+        .execute();
+      const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
+      const { user: noImage } = await ctx.newUser();
+
+      for (const id of [
+        'not-an-id',
+        randomUUID(),
+        await newAvatar({ deletedAt: new Date() }),
+        shadow,
+        noImage.id,
+        await newAvatar({ profileImagePath: avatarUri(randomUUID()) }),
+      ]) {
+        const response = await avatarRequest(id);
+        expect(response.status, id).toBe(404);
+        await expect(response.json()).resolves.toMatchObject({ code: 'no_file' });
+      }
+    });
+  });
+
   it('is refused once the instance is off its own list', async () => {
     vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', '');
 
@@ -499,5 +597,12 @@ describe('federation loopback', () => {
     const response = await fetch(url, { headers: await signRequest({ method: 'GET', url }, { name, privateKey }) });
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toMatchObject({ code: 'not_listed' });
+
+    const avatarUrl = `http://${name}/api/federation/v1/users/${randomUUID()}/avatar`;
+    const avatar = await fetch(avatarUrl, {
+      headers: await signRequest({ method: 'GET', url: avatarUrl }, { name, privateKey }),
+    });
+    expect(avatar.status).toBe(403);
+    await expect(avatar.json()).resolves.toMatchObject({ code: 'not_listed' });
   });
 });
