@@ -21,6 +21,7 @@ import { GrantRoute, Granted, type GrantedAccess } from 'src/fedimmich/grant.gua
 import { GrantRequestDto } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
+import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { SyncRequestDto } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
@@ -34,6 +35,7 @@ export class FederationController {
     private peerSyncService: PeerSyncService,
     private grantService: GrantService,
     private peerAssetFiles: PeerAssetFileService,
+    private peerAvatars: PeerAvatarService,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(FederationController.name);
@@ -85,6 +87,13 @@ export class FederationController {
   ) {
     const noFile = (error?: unknown) => next(error instanceof NotFoundException ? new NoFileException() : error);
     await sendFile(res, noFile, () => this.peerAssetFiles.getFileForGrant(grant, id, file), this.logger);
+  }
+
+  @Get('v1/users/:id/avatar')
+  @FederationRoute()
+  async avatar(@Peer() peer: string, @Param('id') id: string, @Res() res: Response, @Next() next: NextFunction) {
+    const noFile = (error?: unknown) => next(error instanceof NotFoundException ? new NoFileException() : error);
+    await sendFile(res, noFile, () => this.peerAvatars.getAvatar(peer, id), this.logger);
   }
 
   // Unguarded: the key document already publishes the version.

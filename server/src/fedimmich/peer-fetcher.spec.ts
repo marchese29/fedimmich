@@ -4,7 +4,12 @@ import { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { ChecksumAlgorithm } from 'src/enum.js';
 import { GrantHolder } from 'src/fedimmich/grant-holder.js';
-import { BadGrantByPeerError, PeerClient } from 'src/fedimmich/peer-client.js';
+import {
+  BadGrantByPeerError,
+  InstanceNotTrustedError,
+  NoFileByPeerError,
+  PeerClient,
+} from 'src/fedimmich/peer-client.js';
 import { PeerFetcher } from 'src/fedimmich/peer-fetcher.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -80,5 +85,33 @@ describe(PeerFetcher.name, () => {
 
     await expect(setup().fetch(ORIGINAL)).rejects.toThrow(BadGrantByPeerError);
     expect(grants.forget).toHaveBeenCalledWith('a.example', ALBUM, 'b.example');
+  });
+
+  describe('an avatar', () => {
+    const user = '11111111-2222-4333-8444-555555555555';
+    const avatar = `fedimmich://b.example/user/${user}/1700000000.jpg`;
+
+    it('is read from the origin without a grant', async () => {
+      const { stream } = await setup().fetch(avatar);
+
+      await expect(text(stream)).resolves.toBe(BYTES);
+      expect(bytes).toHaveBeenCalledWith('b.example', { method: 'GET', path: `/users/${user}/avatar` });
+      expect(grants.get).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['has no such file', () => new NoFileByPeerError('no file')],
+      ['is not trusted', () => new InstanceNotTrustedError('not trusted')],
+    ])('is missing when the origin %s', async (_name, error) => {
+      bytes.mockRejectedValueOnce(error());
+
+      await expect(setup().fetch(avatar)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('propagates any other failure', async () => {
+      bytes.mockRejectedValueOnce(new Error('boom'));
+
+      await expect(setup().fetch(avatar)).rejects.toThrow('boom');
+    });
   });
 });

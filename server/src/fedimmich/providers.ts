@@ -20,6 +20,7 @@ import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js'
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
+import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
@@ -101,6 +102,7 @@ export const fedimmichProviders: Provider[] = [
   PeerFetcher,
   AlbumAssetRepository,
   PeerAssetFileService,
+  PeerAvatarService,
   PeerSyncWaker,
   PeerUserHandlers,
   PeerAlbumHandlers,
