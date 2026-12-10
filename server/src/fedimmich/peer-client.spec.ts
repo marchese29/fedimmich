@@ -39,6 +39,10 @@ const reply = (status: number, body: unknown) => (response: ServerResponse) => {
   response.end(JSON.stringify(body));
 };
 
+const HELLO = { name: 'b.example', peer: 'a.example' };
+const GRANT_HELLO = { name: 'b.example', holder: 'a.example', issuer: 'c.example', album: 'x' };
+const GRANT = { grant: 'token', expiresAt: '2026-12-06T13:00:00.000Z' };
+
 describe(PeerClient.name, () => {
   const key = generateKeyPairSync('ed25519');
   const client = new PeerClient({ getOrCreate: () => Promise.resolve(key) } as unknown as InstanceKeyRepository);
@@ -73,7 +77,7 @@ describe(PeerClient.name, () => {
 
   beforeEach(() => {
     received = [];
-    respond = reply(200, { ok: true });
+    respond = reply(200, HELLO);
     vi.unstubAllEnvs();
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
     vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', peer);
@@ -94,8 +98,16 @@ describe(PeerClient.name, () => {
     return request;
   };
 
+  const hello = () => client.forInstance(peer).hello();
+  const get = () => client.forInstance(peer).assetFile('x', 'thumbnail-1.webp', 'token');
+  const sync = (signal?: AbortSignal) => client.forInstance(peer).sync([], signal);
+  const collect = async (signal?: AbortSignal) => {
+    const values: unknown[] = await Array.fromAsync(sync(signal));
+    return values;
+  };
+
   it('sends a signed GET and returns the JSON answer', async () => {
-    await expect(client.call(peer, { method: 'GET', path: '/hello' })).resolves.toEqual({ ok: true });
+    await expect(hello()).resolves.toEqual(HELLO);
 
     const request = await verifyReceived();
     expect(request).toMatchObject({ method: 'GET', url: '/api/federation/v1/hello' });
@@ -103,11 +115,31 @@ describe(PeerClient.name, () => {
   });
 
   it('sends a signed POST with a JSON body', async () => {
-    await client.call(peer, { method: 'POST', path: '/hello', body: { greeting: 'hi' } });
+    respond = reply(200, GRANT);
+
+    await expect(client.forInstance(peer).grant('album', 'c.example')).resolves.toEqual(GRANT);
 
     const request = await verifyReceived();
+    expect(request).toMatchObject({ method: 'POST', url: '/api/federation/v1/grants' });
     expect(request.headers['content-type']).toBe('application/json');
-    expect(JSON.parse(request.body.toString())).toEqual({ greeting: 'hi' });
+    expect(JSON.parse(request.body.toString())).toEqual({ album: 'album', audience: 'c.example' });
+  });
+
+  it.each([
+    ['hello', {}],
+    ['hello', { name: 'b.example', peer: 1 }],
+    ['helloGrant', { ...GRANT_HELLO, album: undefined }],
+    ['grant', {}],
+    ['grant', { grant: 'x' }],
+    ['grant', { grant: 'x', expiresAt: 'soon' }],
+    ['grant', { ...GRANT, grant: '' }],
+  ] as const)('refuses a malformed answer to %s (%#)', async (route, answer) => {
+    respond = reply(200, answer);
+    const to = client.forInstance(peer);
+    const calls = { hello: () => to.hello(), helloGrant: () => to.helloGrant('t'), grant: () => to.grant('a', 'b') };
+
+    await expect(calls[route]()).rejects.toThrow(PeerResponseError);
+    await expect(calls[route]()).rejects.toThrow(/malformed/);
   });
 
   it.each([
@@ -120,48 +152,48 @@ describe(PeerClient.name, () => {
   ])('turns a refusal into a typed error (%#)', async (failure, type) => {
     respond = failure;
 
-    await expect(client.call(peer, { method: 'GET', path: '/hello' })).rejects.toThrow(type);
+    await expect(hello()).rejects.toThrow(type);
   });
 
   it('reports the status of an error answer', async () => {
     respond = reply(500, { message: 'x' });
 
-    await expect(client.call(peer, { method: 'GET', path: '/hello' })).rejects.toMatchObject({ status: 500 });
+    await expect(hello()).rejects.toMatchObject({ status: 500 });
   });
 
   it('reports an unreachable peer', async () => {
     vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', '127.0.0.1:1');
 
-    await expect(client.call('127.0.0.1:1', { method: 'GET', path: '/hello' })).rejects.toThrow(PeerResponseError);
+    await expect(client.forInstance('127.0.0.1:1').hello()).rejects.toThrow(PeerResponseError);
   });
 
   it('does not call an instance off the list', async () => {
     vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', 'c.example');
 
-    await expect(client.call(peer, { method: 'GET', path: '/hello' })).rejects.toThrow(InstanceNotTrustedError);
+    await expect(hello()).rejects.toThrow(InstanceNotTrustedError);
     expect(received).toEqual([]);
   });
 
   it('calls an instance off the list with a grant, in its header', async () => {
     vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', 'c.example');
 
-    await expect(client.call(peer, { method: 'GET', path: '/hello/grant', grant: 'token' })).resolves.toEqual({
-      ok: true,
-    });
+    respond = reply(200, GRANT_HELLO);
+
+    await expect(client.forInstance(peer).helloGrant('token')).resolves.toEqual(GRANT_HELLO);
 
     const request = await verifyReceived();
+    expect(request).toMatchObject({ method: 'GET', url: '/api/federation/v1/hello/grant' });
     expect(request.headers['fedimmich-grant']).toBe('token');
   });
 
   it('does not call anyone without an instance name', async () => {
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', undefined);
 
-    await expect(client.call(peer, { method: 'GET', path: '/hello' })).rejects.toThrow(NoInstanceNameError);
+    await expect(hello()).rejects.toThrow(NoInstanceNameError);
     expect(received).toEqual([]);
   });
 
   describe('bytes', () => {
-    const request = { method: 'GET', path: '/assets/x/thumbnail-1.webp', grant: 'token' } as const;
     const DATA = Buffer.from('thumbnail bytes');
 
     const file =
@@ -180,7 +212,7 @@ describe(PeerClient.name, () => {
     it('returns the bytes and their length, unencoded', async () => {
       respond = file();
 
-      const { stream, length } = await client.bytes(peer, request);
+      const { stream, length } = await get();
 
       expect(length).toBe(DATA.length);
       await expect(read(stream)).resolves.toEqual(DATA);
@@ -189,10 +221,21 @@ describe(PeerClient.name, () => {
       expect(sent.headers['accept-encoding']).toBe('identity');
     });
 
+    it('reads an avatar without a grant', async () => {
+      respond = file();
+
+      const { stream } = await client.forInstance(peer).avatar('u');
+
+      await expect(read(stream)).resolves.toEqual(DATA);
+      const sent = await verifyReceived();
+      expect(sent).toMatchObject({ method: 'GET', url: '/api/federation/v1/users/u/avatar' });
+      expect(sent.headers['fedimmich-grant']).toBeUndefined();
+    });
+
     it('returns an empty file', async () => {
       respond = file(Buffer.alloc(0));
 
-      const { stream, length } = await client.bytes(peer, request);
+      const { stream, length } = await get();
 
       expect(length).toBe(0);
       await expect(read(stream)).resolves.toEqual(Buffer.alloc(0));
@@ -202,7 +245,7 @@ describe(PeerClient.name, () => {
       vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', 'c.example');
       respond = file();
 
-      const { stream } = await client.bytes(peer, request);
+      const { stream } = await get();
       await read(stream);
 
       const sent = await verifyReceived();
@@ -216,19 +259,19 @@ describe(PeerClient.name, () => {
     ])('turns a refusal into a typed error (%#)', async (failure, type) => {
       respond = failure;
 
-      await expect(client.bytes(peer, request)).rejects.toThrow(type);
+      await expect(get()).rejects.toThrow(type);
     });
 
     it('refuses an answer with no length', async () => {
       respond = writes(['chunked']);
 
-      await expect(client.bytes(peer, request)).rejects.toThrow(/no length/);
+      await expect(get()).rejects.toThrow(/no length/);
     });
 
     it('fails when the peer sends no headers', async () => {
       respond = () => {};
 
-      await expect(client.bytes(peer, request)).rejects.toThrow(/went silent/);
+      await expect(get()).rejects.toThrow(/went silent/);
     });
 
     it('errors the stream when the peer stalls partway', async () => {
@@ -237,7 +280,7 @@ describe(PeerClient.name, () => {
         response.write(DATA.subarray(0, 4));
       };
 
-      const { stream } = await client.bytes(peer, request);
+      const { stream } = await get();
 
       await expect(read(stream)).rejects.toThrow();
     });
@@ -253,7 +296,7 @@ describe(PeerClient.name, () => {
         response.end();
       };
 
-      const { stream } = await client.bytes(peer, request);
+      const { stream } = await get();
 
       await expect(read(stream)).resolves.toEqual(Buffer.concat(parts));
     });
@@ -268,7 +311,7 @@ describe(PeerClient.name, () => {
         response.write(DATA);
       };
 
-      const { stream } = await client.bytes(peer, request);
+      const { stream } = await get();
       stream.destroy();
 
       await vi.waitFor(() => expect(closed).toBe(true));
@@ -276,13 +319,6 @@ describe(PeerClient.name, () => {
   });
 
   describe('stream', () => {
-    const request = { method: 'POST', path: '/sync', body: { cursors: [] } } as const;
-
-    const collect = async (signal?: AbortSignal) => {
-      const values: unknown[] = await Array.fromAsync(client.stream(peer, request, signal));
-      return values;
-    };
-
     beforeAll(() => {
       client.silenceMs = 200;
     });
@@ -324,7 +360,7 @@ describe(PeerClient.name, () => {
       respond = writes(['{"a":1}\n{"b":2}\n'], 0);
       const values: unknown[] = [];
 
-      for await (const value of client.stream(peer, request)) {
+      for await (const value of sync()) {
         await pause(400);
         values.push(value);
       }
@@ -344,7 +380,7 @@ describe(PeerClient.name, () => {
       let pausedUntil = 0;
       let seen = 0;
 
-      for await (const value of client.stream(peer, request)) {
+      for await (const value of sync()) {
         if (seen === 0) {
           await pause(600);
           pausedUntil = Date.now();
@@ -363,7 +399,7 @@ describe(PeerClient.name, () => {
       const values: unknown[] = [];
       await expect(
         (async () => {
-          for await (const value of client.stream(peer, request)) {
+          for await (const value of sync()) {
             values.push(value);
           }
         })(),
@@ -383,7 +419,7 @@ describe(PeerClient.name, () => {
       const values: unknown[] = [];
 
       const done = (async () => {
-        for await (const value of client.stream(peer, request, controller.signal)) {
+        for await (const value of sync(controller.signal)) {
           values.push(value);
           controller.abort();
         }
@@ -408,7 +444,7 @@ describe(PeerClient.name, () => {
         await writes(['{"a":1}\n'], 0, false)(response);
       };
 
-      for await (const value of client.stream(peer, request)) {
+      for await (const value of sync()) {
         expect(value).toEqual({ a: 1 });
         break;
       }

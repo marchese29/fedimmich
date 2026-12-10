@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { ReadableStream } from 'node:stream/web';
 import { Agent, Dispatcher, Response, fetch } from 'undici';
+import z from 'zod';
 import { instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js';
 import {
   FEDERATION_PATH,
@@ -50,8 +51,33 @@ export class PeerResponseError extends Error {
   }
 }
 
+const HelloAnswerSchema = z.object({ name: z.string(), peer: z.string() });
+const GrantHelloAnswerSchema = z.object({
+  name: z.string(),
+  holder: z.string(),
+  issuer: z.string(),
+  album: z.string(),
+});
+const GrantAnswerSchema = z.object({ grant: z.string().min(1), expiresAt: z.iso.datetime() });
+
+export type HelloAnswer = z.infer<typeof HelloAnswerSchema>;
+export type GrantHelloAnswer = z.infer<typeof GrantHelloAnswerSchema>;
+export type GrantAnswer = z.infer<typeof GrantAnswerSchema>;
+export type PeerFile = { stream: Readable; length: number };
+
+/** The federation routes of one instance. */
+export interface Peer {
+  hello(): Promise<HelloAnswer>;
+  helloGrant(grant: string): Promise<GrantHelloAnswer>;
+  grant(album: string, audience: string): Promise<GrantAnswer>;
+  /** One parsed JSON value per line. The lines are not validated. */
+  sync(cursors: string[], signal?: AbortSignal): AsyncGenerator<unknown>;
+  assetFile(assetId: string, file: string, grant: string, signal?: AbortSignal): Promise<PeerFile>;
+  avatar(userId: string, signal?: AbortSignal): Promise<PeerFile>;
+}
+
 /** With a `grant`, the instance need not be on the trusted-instance list. */
-export type PeerRequest = { method: 'GET' | 'POST'; path: string; body?: unknown; grant?: string };
+type PeerRequest = { method: 'GET' | 'POST'; path: string; body?: unknown; grant?: string };
 
 /** Makes signed calls to the federation API of other instances. */
 @Injectable()
@@ -65,20 +91,40 @@ export class PeerClient {
 
   constructor(private instanceKeyRepository: InstanceKeyRepository) {}
 
-  async call<T>(instance: string, request: PeerRequest): Promise<T> {
+  forInstance(instance: string): Peer {
+    return {
+      hello: () => this.call(instance, { method: 'GET', path: '/hello' }, HelloAnswerSchema, 'hello'),
+      helloGrant: (grant) =>
+        this.call(instance, { method: 'GET', path: '/hello/grant', grant }, GrantHelloAnswerSchema, 'grant hello'),
+      grant: (album, audience) =>
+        this.call(instance, { method: 'POST', path: '/grants', body: { album, audience } }, GrantAnswerSchema, 'grant'),
+      sync: (cursors, signal) => this.stream(instance, { method: 'POST', path: '/sync', body: { cursors } }, signal),
+      assetFile: (assetId, file, grant, signal) =>
+        this.bytes(instance, { method: 'GET', path: `/assets/${assetId}/${file}`, grant }, signal),
+      avatar: (userId, signal) => this.bytes(instance, { method: 'GET', path: `/users/${userId}/avatar` }, signal),
+    };
+  }
+
+  private async call<T>(instance: string, request: PeerRequest, schema: z.ZodType<T>, thing: string): Promise<T> {
     const response = await this.send(instance, request, AbortSignal.timeout(PEER_TIMEOUT_MS));
+    let answer: unknown;
     try {
-      return (await response.json()) as T;
+      answer = await response.json();
     } catch {
       throw new PeerResponseError(`${instance} answered with a body that is not JSON`, response.status);
     }
+    const parsed = schema.safeParse(answer);
+    if (!parsed.success) {
+      throw new PeerResponseError(`${instance} answered with a malformed ${thing}`);
+    }
+    return parsed.data;
   }
 
   /**
   Yields one parsed JSON value per line of the answer. It fails when the peer is silent for
   `silenceMs`, which does not count the time the caller spends between lines.
   */
-  async *stream(instance: string, request: PeerRequest, signal?: AbortSignal): AsyncGenerator<unknown> {
+  private async *stream(instance: string, request: PeerRequest, signal?: AbortSignal): AsyncGenerator<unknown> {
     this.streamAgent ??= new Agent({ headersTimeout: this.silenceMs, bodyTimeout: this.silenceMs });
     let response: Response;
     try {
@@ -121,11 +167,7 @@ export class PeerClient {
   The answer's bytes, as a stream of the length the peer announced. It fails when the peer is
   silent for `bytesSilenceMs`, before the headers or between two chunks, never on total time.
   */
-  async bytes(
-    instance: string,
-    request: PeerRequest,
-    signal?: AbortSignal,
-  ): Promise<{ stream: Readable; length: number }> {
+  private async bytes(instance: string, request: PeerRequest, signal?: AbortSignal): Promise<PeerFile> {
     this.bytesAgent ??= new Agent({ headersTimeout: this.bytesSilenceMs, bodyTimeout: this.bytesSilenceMs });
     let response: Response;
     try {
