@@ -138,6 +138,6 @@ describe('a grant presented to a third instance', () => {
   it('B refuses a grant issued for A', async () => {
     const { status, body } = await present(await grantFor(a.name));
     expect(status).toBe(400);
-    expect(body.message).toContain('401');
+    expect(body.message).toContain('bad_grant');
   });
 });

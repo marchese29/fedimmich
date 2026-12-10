@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { FederationAdminController } from 'src/fedimmich/federation-admin.controller.js';
 import {
+  BadGrantByPeerError,
   InstanceNotTrustedError,
   NoGrantByPeerError,
   NoInstanceNameError,
@@ -139,6 +140,16 @@ describe(FederationAdminController.name, () => {
 
       expect(status).toBe(400);
       expect(peerClient.call).not.toHaveBeenCalled();
+    });
+
+    it('answers 400 when the peer does not accept the grant', async () => {
+      const error = new BadGrantByPeerError('b.example did not accept the grant (bad_grant)');
+      peerClient.call.mockRejectedValue(error);
+
+      const { status, body } = await helloGrant({ grant: 'token' });
+
+      expect(status).toBe(400);
+      expect(body).toEqual({ message: error.message });
     });
   });
 });
