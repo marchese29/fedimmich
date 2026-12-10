@@ -65,7 +65,7 @@ export class PeerFetcher implements RemoteFetcher {
 
       let fetched: RemoteFile;
       try {
-        fetched = await this.client.bytes(peer, { method: 'GET', path: `/assets/${assetId}/${file}`, grant });
+        fetched = await this.client.forInstance(peer).assetFile(assetId, file, grant);
       } catch (error) {
         if (error instanceof NoFileByPeerError) {
           throw missing(uri, 'the origin has no such file', { cause: error });
@@ -87,7 +87,7 @@ export class PeerFetcher implements RemoteFetcher {
   /** An avatar needs no grant, only a listed peer. */
   private async fetchAvatar(uri: string, peer: string, userId: string): Promise<RemoteFile> {
     try {
-      return await this.client.bytes(peer, { method: 'GET', path: `/users/${userId}/avatar` });
+      return await this.client.forInstance(peer).avatar(userId);
     } catch (error) {
       if (error instanceof NoFileByPeerError || error instanceof InstanceNotTrustedError) {
         throw missing(uri, 'the origin has no such avatar', { cause: error });

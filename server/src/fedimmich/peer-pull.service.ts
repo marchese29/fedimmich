@@ -93,11 +93,7 @@ export class PeerPullService implements OnApplicationBootstrap, OnModuleDestroy 
 
     try {
       const cursors = await this.cursors.get(peer);
-      const lines = this.client.stream(
-        peer,
-        { method: 'POST', path: '/sync', body: { cursors } },
-        AbortSignal.any([signal, lost.signal]),
-      );
+      const lines = this.client.forInstance(peer).sync(cursors, AbortSignal.any([signal, lost.signal]));
       if (!(await this.applier.apply(peer, lines))) {
         throw new Error(`${peer} ended its stream before it was complete`);
       }

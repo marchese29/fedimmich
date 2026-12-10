@@ -1,11 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import z from 'zod';
-import { PeerClient, PeerResponseError } from 'src/fedimmich/peer-client.js';
+import { PeerClient } from 'src/fedimmich/peer-client.js';
 
 /** Covers the clock difference between two instances and a call's wait on the origin. */
 export const GRANT_RENEW_MARGIN_MS = 60_000;
-
-const GrantAnswerSchema = z.object({ grant: z.string().min(1), expiresAt: z.iso.datetime() });
 
 type Held = { token: string; expiresAt: number };
 
@@ -41,23 +38,15 @@ export class GrantHolder {
   }
 
   private async ask(home: string, album: string, origin: string, key: string): Promise<string> {
-    const answer = await this.client.call<unknown>(home, {
-      method: 'POST',
-      path: '/grants',
-      body: { album, audience: origin },
-    });
-    const parsed = GrantAnswerSchema.safeParse(answer);
-    if (!parsed.success) {
-      throw new PeerResponseError(`${home} answered with a malformed grant`);
-    }
+    const { grant, expiresAt } = await this.client.forInstance(home).grant(album, origin);
 
     const now = this.now();
-    for (const [heldKey, { expiresAt }] of this.held) {
-      if (expiresAt <= now) {
+    for (const [heldKey, held] of this.held) {
+      if (held.expiresAt <= now) {
         this.held.delete(heldKey);
       }
     }
-    this.held.set(key, { token: parsed.data.grant, expiresAt: Date.parse(parsed.data.expiresAt) });
-    return parsed.data.grant;
+    this.held.set(key, { token: grant, expiresAt: Date.parse(expiresAt) });
+    return grant;
   }
 }

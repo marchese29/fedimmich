@@ -21,10 +21,13 @@ const ORIGINAL = `fedimmich://b.example/${ASSET}/original.jpg`;
 const THUMBNAIL = `fedimmich://b.example/${ASSET}/thumbnail-1.webp`;
 const BYTES = 'original bytes';
 const sha1 = (value: string) => createHash('sha1').update(value).digest();
+const fetched = () => Promise.resolve({ stream: Readable.from([Buffer.from(BYTES)]), length: BYTES.length });
 
 describe(PeerFetcher.name, () => {
   let grants: { get: ReturnType<typeof vi.fn>; forget: ReturnType<typeof vi.fn> };
-  let bytes: ReturnType<typeof vi.fn>;
+  let assetFile: ReturnType<typeof vi.fn>;
+  let avatarFile: ReturnType<typeof vi.fn>;
+  let forInstance: ReturnType<typeof vi.fn>;
   let warn: ReturnType<typeof vi.fn>;
 
   const setup = (checksum = sha1(BYTES), checksumAlgorithm = ChecksumAlgorithm.sha1File) => {
@@ -38,14 +41,16 @@ describe(PeerFetcher.name, () => {
       {} as Kysely<DB>,
       remoteAssets as unknown as RemoteAssetRepository,
       grants as unknown as GrantHolder,
-      { bytes } as unknown as PeerClient,
+      { forInstance } as unknown as PeerClient,
       { setContext: vi.fn(), warn } as unknown as LoggingRepository,
     );
   };
 
   beforeEach(() => {
     grants = { get: vi.fn().mockResolvedValue('grant'), forget: vi.fn() };
-    bytes = vi.fn(() => Promise.resolve({ stream: Readable.from([Buffer.from(BYTES)]), length: BYTES.length }));
+    assetFile = vi.fn(fetched);
+    avatarFile = vi.fn(fetched);
+    forInstance = vi.fn(() => ({ assetFile, avatar: avatarFile }));
     warn = vi.fn();
   });
 
@@ -54,11 +59,8 @@ describe(PeerFetcher.name, () => {
 
     await expect(text(stream)).resolves.toBe(BYTES);
     expect(length).toBe(BYTES.length);
-    expect(bytes).toHaveBeenCalledWith('b.example', {
-      method: 'GET',
-      path: `/assets/${ASSET}/original.jpg`,
-      grant: 'grant',
-    });
+    expect(forInstance).toHaveBeenCalledWith('b.example');
+    expect(assetFile).toHaveBeenCalledWith(ASSET, 'original.jpg', 'grant');
   });
 
   it('fails the stream at its end when the original does not match', async () => {
@@ -81,7 +83,7 @@ describe(PeerFetcher.name, () => {
   });
 
   it('forgets a grant the origin did not accept', async () => {
-    bytes.mockRejectedValueOnce(new BadGrantByPeerError('bad grant'));
+    assetFile.mockRejectedValueOnce(new BadGrantByPeerError('bad grant'));
 
     await expect(setup().fetch(ORIGINAL)).rejects.toThrow(BadGrantByPeerError);
     expect(grants.forget).toHaveBeenCalledWith('a.example', ALBUM, 'b.example');
@@ -95,7 +97,8 @@ describe(PeerFetcher.name, () => {
       const { stream } = await setup().fetch(avatar);
 
       await expect(text(stream)).resolves.toBe(BYTES);
-      expect(bytes).toHaveBeenCalledWith('b.example', { method: 'GET', path: `/users/${user}/avatar` });
+      expect(forInstance).toHaveBeenCalledWith('b.example');
+      expect(avatarFile).toHaveBeenCalledWith(user);
       expect(grants.get).not.toHaveBeenCalled();
     });
 
@@ -103,13 +106,13 @@ describe(PeerFetcher.name, () => {
       ['has no such file', () => new NoFileByPeerError('no file')],
       ['is not trusted', () => new InstanceNotTrustedError('not trusted')],
     ])('is missing when the origin %s', async (_name, error) => {
-      bytes.mockRejectedValueOnce(error());
+      avatarFile.mockRejectedValueOnce(error());
 
       await expect(setup().fetch(avatar)).rejects.toMatchObject({ code: 'ENOENT' });
     });
 
     it('propagates any other failure', async () => {
-      bytes.mockRejectedValueOnce(new Error('boom'));
+      avatarFile.mockRejectedValueOnce(new Error('boom'));
 
       await expect(setup().fetch(avatar)).rejects.toThrow('boom');
     });

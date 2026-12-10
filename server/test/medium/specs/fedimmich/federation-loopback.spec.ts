@@ -110,12 +110,7 @@ describe('federation loopback', () => {
       }),
     );
 
-  const askForGrant = (album: string) =>
-    client.call<{ grant: string; expiresAt: string }>(name, {
-      method: 'POST',
-      path: '/grants',
-      body: { album, audience: name },
-    });
+  const askForGrant = (album: string) => client.forInstance(name).grant(album, name);
 
   beforeAll(async () => {
     db = await getKyselyDB();
@@ -184,7 +179,7 @@ describe('federation loopback', () => {
   });
 
   it('says hello to itself and stores its own key as a peer key', async () => {
-    await expect(client.call(name, { method: 'GET', path: '/hello' })).resolves.toEqual({ name, peer: name });
+    await expect(client.forInstance(name).hello()).resolves.toEqual({ name, peer: name });
 
     const { rows } = await sql<{ instance: string }>`SELECT instance FROM "fedimmich_peer_key"`.execute(db);
     expect(rows).toEqual([{ instance: name }]);
@@ -193,11 +188,9 @@ describe('federation loopback', () => {
   it('echoes a POST body', async () => {
     const body = { greeting: 'hi', list: [1, 2] };
 
-    await expect(client.call(name, { method: 'POST', path: '/hello', body })).resolves.toEqual({
-      name,
-      peer: name,
-      echo: body,
-    });
+    const response = await post('hello', body);
+
+    await expect(response.json()).resolves.toEqual({ name, peer: name, echo: body });
   });
 
   describe('sync', () => {
@@ -590,7 +583,7 @@ describe('federation loopback', () => {
   it('is refused once the instance is off its own list', async () => {
     vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', '');
 
-    await expect(client.call(name, { method: 'GET', path: '/hello' })).rejects.toThrow(InstanceNotTrustedError);
+    await expect(client.forInstance(name).hello()).rejects.toThrow(InstanceNotTrustedError);
 
     const url = `http://${name}/api/federation/v1/hello`;
     const { privateKey } = await app.get(InstanceKeyRepository).getOrCreate();

@@ -117,12 +117,11 @@ const newService = (stream: Stream) => {
     logger,
   );
   const requests: string[][] = [];
-  const client = {
-    stream: vi.fn((_peer: string, request: { body: { cursors: string[] } }, signal?: AbortSignal) => {
-      requests.push(request.body.cursors);
-      return stream(request.body.cursors, signal);
-    }),
-  } as unknown as PeerClient;
+  const pull = vi.fn((cursors: string[], signal?: AbortSignal) => {
+    requests.push(cursors);
+    return stream(cursors, signal);
+  });
+  const client = { forInstance: () => ({ sync: pull }) } as unknown as PeerClient;
   const lock = new PeerPullLock(config());
   const sweep = newSweep();
   const service = new PeerPullService(
@@ -138,7 +137,7 @@ const newService = (stream: Stream) => {
   service.backoffMaxMs = 40;
   service.minGapMs = 10;
   service.lockedWaitMs = 50;
-  return { service, lock, client, cursors, logger, requests, sweep };
+  return { service, lock, client, pull, cursors, logger, requests, sweep };
 };
 
 const idle = async function* (signal?: AbortSignal): AsyncGenerator<unknown> {
@@ -184,11 +183,11 @@ describe(PeerPullService.name, () => {
     it('does not pull while another connection holds the peer', async () => {
       const peer = peerName();
       await lockedElsewhere(peer);
-      const { service, client, lock } = newService(emit(ackLine('complete')));
+      const { service, pull, lock } = newService(emit(ackLine('complete')));
 
       await expect(service.pullOnce(peer, new AbortController().signal)).resolves.toBe(false);
 
-      expect(client.stream).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
       await lock.onModuleDestroy();
     });
 
@@ -231,7 +230,7 @@ describe(PeerPullService.name, () => {
   describe('loop', () => {
     it('does not start outside the microservices worker', async () => {
       const peer = peerName();
-      const { client, lock, logger, cursors } = newService(emit());
+      const { client, pull, lock, logger, cursors } = newService(emit());
       const service = new PeerPullService(
         config(ImmichWorker.Api),
         logger,
@@ -245,33 +244,33 @@ describe(PeerPullService.name, () => {
       start(service, peer);
       await service.onModuleDestroy();
 
-      expect(client.stream).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
       await lock.onModuleDestroy();
     });
 
     it('does not start without an instance name', async () => {
       vi.stubEnv('FEDIMMICH_INSTANCE_NAME', undefined);
-      const { service, client, lock } = newService(emit());
+      const { service, pull, lock } = newService(emit());
 
       start(service, peerName());
       await service.onModuleDestroy();
 
-      expect(client.stream).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
       await lock.onModuleDestroy();
     });
 
     it('sweeps before the loops start, and holds the lock of every trusted instance meanwhile', async () => {
       const peer = peerName();
       let duringSweep: boolean | undefined;
-      const { service, client, lock, sweep } = newService(emit(ackLine('complete')));
+      const { service, pull, lock, sweep } = newService(emit(ackLine('complete')));
       const other = new PeerPullLock(config());
       sweep.run = vi.fn(async () => {
         duringSweep = await other.tryAcquire(peer);
-        expect(client.stream).not.toHaveBeenCalled();
+        expect(pull).not.toHaveBeenCalled();
       });
 
       start(service, peer);
-      await vi.waitFor(() => expect(client.stream).toHaveBeenCalled());
+      await vi.waitFor(() => expect(pull).toHaveBeenCalled());
 
       expect(sweep.run).toHaveBeenCalledWith([peer]);
       expect(duringSweep).toBe(false);
@@ -282,16 +281,16 @@ describe(PeerPullService.name, () => {
 
     it('waits for another process that holds a lock, then sweeps and pulls', async () => {
       const peer = peerName();
-      const { service, client, lock, sweep } = newService(emit(ackLine('complete')));
+      const { service, pull, lock, sweep } = newService(emit(ackLine('complete')));
       await lockedElsewhere(peer);
 
       start(service, peer);
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(sweep.run).not.toHaveBeenCalled();
-      expect(client.stream).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
 
       await Promise.all(openLocks.splice(0).map((connection) => connection.end()));
-      await vi.waitFor(() => expect(client.stream).toHaveBeenCalled());
+      await vi.waitFor(() => expect(pull).toHaveBeenCalled());
 
       expect(sweep.run).toHaveBeenCalledTimes(1);
       await service.onModuleDestroy();
@@ -300,7 +299,7 @@ describe(PeerPullService.name, () => {
 
     it('ends the wait on shutdown, without a sweep or a pull', async () => {
       const peer = peerName();
-      const { service, client, lock, sweep } = newService(emit(ackLine('complete')));
+      const { service, pull, lock, sweep } = newService(emit(ackLine('complete')));
       await lockedElsewhere(peer);
 
       start(service, peer);
@@ -308,18 +307,18 @@ describe(PeerPullService.name, () => {
       await service.onModuleDestroy();
 
       expect(sweep.run).not.toHaveBeenCalled();
-      expect(client.stream).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
       await lock.onModuleDestroy();
     });
 
     it('starts the loops when the sweep fails', async () => {
       const peer = peerName();
-      const { service, client, lock, sweep, logger } = newService(emit(ackLine('complete')));
+      const { service, pull, lock, sweep, logger } = newService(emit(ackLine('complete')));
       sweep.run = vi.fn().mockRejectedValue(new Error('boom'));
       const warn = vi.spyOn(logger, 'warn');
 
       start(service, peer);
-      await vi.waitFor(() => expect(client.stream).toHaveBeenCalled());
+      await vi.waitFor(() => expect(pull).toHaveBeenCalled());
 
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('boom'));
       await service.onModuleDestroy();
@@ -357,14 +356,14 @@ describe(PeerPullService.name, () => {
 
     it('warns once for a failure that repeats', async () => {
       const peer = peerName();
-      const { service, client, lock, logger } = newService(() => {
+      const { service, pull, lock, logger } = newService(() => {
         throw new Error('unreachable');
       });
       const warn = vi.spyOn(logger, 'warn');
       const debug = vi.spyOn(logger, 'debug');
 
       start(service, peer);
-      await vi.waitFor(() => expect(vi.mocked(client.stream).mock.calls.length).toBeGreaterThanOrEqual(4), {
+      await vi.waitFor(() => expect(pull.mock.calls.length).toBeGreaterThanOrEqual(4), {
         timeout: 5000,
       });
       await service.onModuleDestroy();
@@ -377,17 +376,17 @@ describe(PeerPullService.name, () => {
     it('waits while another process holds the peer, then pulls', async () => {
       const peer = peerName();
       await lockedElsewhere(peer);
-      const { service, client, lock } = newService(async function* () {
+      const { service, pull, lock } = newService(async function* () {
         yield ackLine('complete');
         await new Promise(() => {});
       });
 
       start(service, peer);
       await new Promise((resolve) => setTimeout(resolve, 150));
-      expect(client.stream).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
 
       await Promise.all(openLocks.splice(0).map((connection) => connection.end()));
-      await vi.waitFor(() => expect(client.stream).toHaveBeenCalled(), { timeout: 5000 });
+      await vi.waitFor(() => expect(pull).toHaveBeenCalled(), { timeout: 5000 });
       await service.onModuleDestroy();
       await lock.onModuleDestroy();
     });
