@@ -2,6 +2,7 @@ import { BadRequestException, Controller, Get, Param, Query } from '@nestjs/comm
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { GrantRequestSchema } from 'src/fedimmich/grant.js';
 import {
+  BadGrantByPeerError,
   InstanceNotTrustedError,
   NoGrantByPeerError,
   NoInstanceNameError,
@@ -19,6 +20,7 @@ const PEER_ERRORS = [
   InstanceNotTrustedError,
   NotListedByPeerError,
   NoGrantByPeerError,
+  BadGrantByPeerError,
   PeerVersionError,
   PeerResponseError,
 ];
