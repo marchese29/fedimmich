@@ -13,6 +13,7 @@ import { signGrant } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
+import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { signRequest } from 'src/fedimmich/signature.js';
@@ -49,6 +50,7 @@ describe(FederationController.name, () => {
       { provide: PeerSyncService, useValue: peerSync },
       { provide: GrantService, useValue: grants },
       { provide: PeerAssetFileService, useValue: assetFiles },
+      { provide: PeerAvatarService, useValue: { getAvatar: vi.fn() } },
     ]);
     return () => ctx.close();
   });
