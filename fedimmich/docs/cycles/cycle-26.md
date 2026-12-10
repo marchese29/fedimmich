@@ -14,3 +14,15 @@ Scope in [roadmap.md](../roadmap.md), epic 5 tasks 9–10.
   the `ENOENT` the cache and `sendFile` already answer 404 for. Any
   other failure propagates.
 - **No checksum.** The stream carries none for an avatar.
+
+## Three-instance bytes spec (2026-12-10)
+
+- **A byte crosses real instances.** B and C serve the thumbnail and
+  original of an asset uploaded on A, whole and by range, and A serves
+  Bob's avatar from B. Passed on the first run.
+- **The spec finds a remote asset through `POST /search/metadata`
+  with `albumIds`.** Immich's album response no longer lists assets.
+- **The full run caught a cycle 25 gap.** The admin grant-hello route
+  answered 500 for a `bad_grant`, because `BadGrantByPeerError` was not
+  mapped to 400. Fixed with a unit test. The grant spec now expects
+  `bad_grant` in place of `401`. Not re-run end to end.
