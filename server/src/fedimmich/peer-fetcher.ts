@@ -6,7 +6,13 @@ import { Readable, Transform, pipeline } from 'node:stream';
 import { ChecksumAlgorithm } from 'src/enum.js';
 import { RemoteFetcher, RemoteFile } from 'src/fedimmich/fetch.js';
 import { GrantHolder } from 'src/fedimmich/grant-holder.js';
-import { BadGrantByPeerError, NoFileByPeerError, NoGrantByPeerError, PeerClient } from 'src/fedimmich/peer-client.js';
+import {
+  BadGrantByPeerError,
+  InstanceNotTrustedError,
+  NoFileByPeerError,
+  NoGrantByPeerError,
+  PeerClient,
+} from 'src/fedimmich/peer-client.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { parseRemoteUri } from 'src/fedimmich/uri.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -30,8 +36,8 @@ export class PeerFetcher implements RemoteFetcher {
 
   async fetch(uri: string): Promise<RemoteFile> {
     const parts = parseRemoteUri(uri);
-    if (parts.kind !== 'asset') {
-      throw missing(uri, 'avatars are not fetched');
+    if (parts.kind === 'avatar') {
+      return this.fetchAvatar(uri, parts.peer, parts.userId);
     }
     const { peer, assetId, file } = parts;
 
@@ -76,6 +82,18 @@ export class PeerFetcher implements RemoteFetcher {
       return fetched;
     }
     throw refusal;
+  }
+
+  /** An avatar needs no grant, only a listed peer. */
+  private async fetchAvatar(uri: string, peer: string, userId: string): Promise<RemoteFile> {
+    try {
+      return await this.client.bytes(peer, { method: 'GET', path: `/users/${userId}/avatar` });
+    } catch (error) {
+      if (error instanceof NoFileByPeerError || error instanceof InstanceNotTrustedError) {
+        throw missing(uri, 'the origin has no such avatar', { cause: error });
+      }
+      throw error;
+    }
   }
 
   /** Fails the stream at its end when the bytes do not match the checksum. */
