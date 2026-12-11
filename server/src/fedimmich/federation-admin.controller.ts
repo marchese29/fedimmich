@@ -1,32 +1,9 @@
 import { BadRequestException, Controller, Get, Param, Query } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { GrantRequestSchema } from 'src/fedimmich/grant.js';
-import {
-  BadGrantByPeerError,
-  GrantAnswer,
-  GrantHelloAnswer,
-  HelloAnswer,
-  InstanceNotTrustedError,
-  NoGrantByPeerError,
-  NoInstanceNameError,
-  NotListedByPeerError,
-  Peer,
-  PeerClient,
-  PeerResponseError,
-  PeerVersionError,
-} from 'src/fedimmich/peer-client.js';
+import { GrantAnswer, GrantHelloAnswer, HelloAnswer, Peer, PeerClient, PeerError } from 'src/fedimmich/peer-client.js';
 import { isValidPeer } from 'src/fedimmich/uri.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
-
-const PEER_ERRORS = [
-  NoInstanceNameError,
-  InstanceNotTrustedError,
-  NotListedByPeerError,
-  NoGrantByPeerError,
-  BadGrantByPeerError,
-  PeerVersionError,
-  PeerResponseError,
-];
 
 @Controller('admin/fedimmich')
 export class FederationAdminController {
@@ -74,8 +51,8 @@ export class FederationAdminController {
     try {
       return await call(this.peerClient.forInstance(instance));
     } catch (error) {
-      if (PEER_ERRORS.some((type) => error instanceof type)) {
-        throw new BadRequestException((error as Error).message);
+      if (error instanceof PeerError) {
+        throw new BadRequestException(error.message);
       }
       throw error;
     }

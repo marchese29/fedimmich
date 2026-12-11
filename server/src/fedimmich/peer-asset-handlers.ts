@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { AssetEditParameters } from 'src/dtos/editing.dto.js';
 import { AssetStatus } from 'src/enum.js';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { isThisInstance } from 'src/fedimmich/config.js';
 import { LineHandler } from 'src/fedimmich/peer-sync-applier.js';
 import { AssetLine, LinkLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
@@ -19,7 +19,7 @@ export const findHeldAsset = async (
   instance: string,
   id: string,
 ): Promise<string | undefined> => {
-  if (instance === parseFedimmichSettings().instanceName) {
+  if (isThisInstance(instance)) {
     return (await remoteAssets.isLocal(trx, id)) ? id : undefined;
   }
   return remoteAssets.find(trx, instance, id);
@@ -97,7 +97,7 @@ export class PeerAssetHandlers {
         this.logger.debug(`Skipping asset ${line.id}@${ownerInstance} from ${peer}: ${reason}`);
 
       // This instance's own assets are only ever written here, never by a peer.
-      if (ownerInstance === parseFedimmichSettings().instanceName) {
+      if (isThisInstance(ownerInstance)) {
         return skip("a local user's asset is never written");
       }
 

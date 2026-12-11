@@ -26,22 +26,24 @@ const wentSilent = (error: unknown): boolean => {
   return false;
 };
 
+/** Base of every error the client raises for a failed exchange with a peer. */
+export class PeerError extends Error {}
 /** This instance has no name, so it cannot sign. */
-export class NoInstanceNameError extends Error {}
+export class NoInstanceNameError extends PeerError {}
 /** The instance is not on this instance's trusted-instance list. */
-export class InstanceNotTrustedError extends Error {}
+export class InstanceNotTrustedError extends PeerError {}
 /** The peer does not list this instance. */
-export class NotListedByPeerError extends Error {}
+export class NotListedByPeerError extends PeerError {}
 /** The peer refused to issue a grant for the album. */
-export class NoGrantByPeerError extends Error {}
+export class NoGrantByPeerError extends PeerError {}
 /** The peer has no such file, or will not say that it has. */
-export class NoFileByPeerError extends Error {}
+export class NoFileByPeerError extends PeerError {}
 /** The peer did not accept the grant. */
-export class BadGrantByPeerError extends Error {}
+export class BadGrantByPeerError extends PeerError {}
 /** The peer does not speak this API version. */
-export class PeerVersionError extends Error {}
+export class PeerVersionError extends PeerError {}
 /** The peer could not be reached, or answered with an error or a body that is not JSON. */
-export class PeerResponseError extends Error {
+export class PeerResponseError extends PeerError {
   constructor(
     message: string,
     public status?: number,
