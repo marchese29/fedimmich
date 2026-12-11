@@ -8,9 +8,9 @@ type Tables = {
   fedimmich_remote_asset: { assetId: string };
 };
 
-/** Public links cannot be made to remote content, which its home could neither see nor revoke. */
+/** Looks up whether albums and assets are remote content, which cannot be shared by public link. */
 @Injectable()
-export class SharedLinkGuard {
+export class RemoteContentRepository {
   private db: Kysely<DB & Tables>;
 
   constructor(@InjectKysely() db: Kysely<DB>) {

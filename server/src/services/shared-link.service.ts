@@ -75,7 +75,7 @@ export class SharedLinkService extends BaseService {
           throw new BadRequestException('Invalid albumId');
         }
         await this.requireAccess({ auth, permission: Permission.AlbumShare, ids: [dto.albumId] });
-        if (await this.sharedLinkGuard.isShadowAlbum(dto.albumId)) {
+        if (await this.remoteContentRepository.isShadowAlbum(dto.albumId)) {
           throw new BadRequestException('A remote album cannot be shared by link');
         }
         break;
@@ -87,7 +87,7 @@ export class SharedLinkService extends BaseService {
         }
 
         await this.requireAccess({ auth, permission: Permission.AssetShare, ids: dto.assetIds });
-        const remoteAssetIds = await this.sharedLinkGuard.remoteAssetIds(dto.assetIds);
+        const remoteAssetIds = await this.remoteContentRepository.remoteAssetIds(dto.assetIds);
         if (remoteAssetIds.size > 0) {
           throw new BadRequestException('A remote asset cannot be shared by link');
         }
@@ -164,7 +164,7 @@ export class SharedLinkService extends BaseService {
 
     const existingAssetIds = new Set(sharedLink.assets.map((asset) => asset.id));
     const notPresentAssetIds = dto.assetIds.filter((assetId) => !existingAssetIds.has(assetId));
-    const remoteAssetIds = await this.sharedLinkGuard.remoteAssetIds(notPresentAssetIds);
+    const remoteAssetIds = await this.remoteContentRepository.remoteAssetIds(notPresentAssetIds);
     const allowedAssetIds = await this.checkAccess({
       auth,
       permission: Permission.AssetShare,

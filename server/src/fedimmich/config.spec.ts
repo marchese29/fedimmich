@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { instanceOrigin, parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
+import {
+  instanceOrigin,
+  isThisInstance,
+  parseFedimmichSettings,
+  resolveRemoteContentCacheDir,
+  thisInstanceName,
+} from 'src/fedimmich/config.js';
 
 const parse = (value?: string) => parseFedimmichSettings({ FEDIMMICH_TRUSTED_INSTANCES: value }).trustedInstances;
 
@@ -98,5 +104,28 @@ describe(instanceOrigin.name, () => {
   it('uses HTTPS by default and HTTP when allowed', () => {
     expect(instanceOrigin(base, 'b.example:2283')).toBe('https://b.example:2283');
     expect(instanceOrigin({ ...base, allowHttp: true }, 'b.example')).toBe('http://b.example');
+  });
+});
+
+describe(isThisInstance.name, () => {
+  it('matches only the configured name', () => {
+    const env = { FEDIMMICH_INSTANCE_NAME: 'a.example:2283' };
+    expect(isThisInstance('a.example:2283', env)).toBe(true);
+    expect(isThisInstance('a.example', env)).toBe(false);
+    expect(isThisInstance('b.example', env)).toBe(false);
+  });
+
+  it('matches nothing when the name is unset', () => {
+    expect(isThisInstance('a.example', {})).toBe(false);
+  });
+});
+
+describe(thisInstanceName.name, () => {
+  it('returns the configured name', () => {
+    expect(thisInstanceName({ FEDIMMICH_INSTANCE_NAME: 'a.example' })).toBe('a.example');
+  });
+
+  it('throws when the name is unset', () => {
+    expect(() => thisInstanceName({})).toThrow('This instance has no name');
   });
 });

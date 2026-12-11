@@ -13,8 +13,8 @@ const auth = authStub.admin;
 
 const setup = () => {
   const { sut, mocks } = newTestService(SharedLinkService);
-  mocks.sharedLinkGuard.isShadowAlbum.mockResolvedValue(false);
-  mocks.sharedLinkGuard.remoteAssetIds.mockResolvedValue(new Set());
+  mocks.remoteContentRepository.isShadowAlbum.mockResolvedValue(false);
+  mocks.remoteContentRepository.remoteAssetIds.mockResolvedValue(new Set());
   return { sut, mocks };
 };
 
@@ -23,7 +23,7 @@ describe('shared link refusal', () => {
     const { sut, mocks } = setup();
     const album = AlbumFactory.create();
     mocks.access.album.checkOwnerAccess.mockResolvedValue(new Set([album.id]));
-    mocks.sharedLinkGuard.isShadowAlbum.mockResolvedValue(true);
+    mocks.remoteContentRepository.isShadowAlbum.mockResolvedValue(true);
 
     await expect(sut.create(auth, { type: SharedLinkType.Album, albumId: album.id })).rejects.toBeInstanceOf(
       BadRequestException,
@@ -36,7 +36,7 @@ describe('shared link refusal', () => {
     const { sut, mocks } = setup();
     const asset = AssetFactory.create();
     mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([asset.id]));
-    mocks.sharedLinkGuard.remoteAssetIds.mockResolvedValue(new Set([asset.id]));
+    mocks.remoteContentRepository.remoteAssetIds.mockResolvedValue(new Set([asset.id]));
 
     await expect(sut.create(auth, { type: SharedLinkType.Individual, assetIds: [asset.id] })).rejects.toBeInstanceOf(
       BadRequestException,
@@ -55,7 +55,7 @@ describe('shared link refusal', () => {
     mocks.sharedLink.get.mockResolvedValue(getForSharedLink(sharedLink));
     mocks.sharedLink.update.mockResolvedValue(getForSharedLink(sharedLink));
     mocks.access.asset.checkOwnerAccess.mockImplementation((_, ids) => Promise.resolve(new Set(ids)));
-    mocks.sharedLinkGuard.remoteAssetIds.mockResolvedValue(new Set([remote.id]));
+    mocks.remoteContentRepository.remoteAssetIds.mockResolvedValue(new Set([remote.id]));
 
     await expect(sut.addAssets(auth, sharedLink.id, { assetIds: [remote.id, local.id] })).resolves.toEqual([
       { assetId: remote.id, success: false, error: AssetIdErrorReason.NO_PERMISSION },

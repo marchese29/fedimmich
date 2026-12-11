@@ -3,7 +3,7 @@ import { Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { CacheControl } from 'src/enum.js';
 import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { isThisInstance } from 'src/fedimmich/config.js';
 import { NoFileException } from 'src/fedimmich/federation-api.js';
 import type { GrantedAccess } from 'src/fedimmich/grant.guard.js';
 import { originalFileName, parseRemoteFileName } from 'src/fedimmich/peer-sync-payload.js';
@@ -59,7 +59,7 @@ export class PeerAssetFileService {
 
   /** The local ID of the granted album. An issuer only reaches albums whose home it is. */
   private async getGrantedAlbumId({ issuer, album }: GrantedAccess): Promise<string | undefined> {
-    if (issuer !== parseFedimmichSettings().instanceName) {
+    if (!isThisInstance(issuer)) {
       return this.remoteAlbums.find(this.db, issuer, album);
     }
     return (await this.remoteAlbums.isLocal(this.db, album)) ? album : undefined;

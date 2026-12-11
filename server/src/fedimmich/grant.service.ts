@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { thisInstanceName } from 'src/fedimmich/config.js';
 import { NoGrantException } from 'src/fedimmich/federation-api.js';
 import { signGrant } from 'src/fedimmich/grant.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
@@ -18,7 +18,7 @@ export class GrantService {
       throw new NoGrantException();
     }
     const { privateKey } = await this.instanceKeyRepository.getOrCreate();
-    const issuer = parseFedimmichSettings().instanceName!;
+    const issuer = thisInstanceName();
     const { token, expiresAt } = await signGrant({ issuer, audience, holder: peer, album }, privateKey);
     return { grant: token, expiresAt: expiresAt.toISOString() };
   }
