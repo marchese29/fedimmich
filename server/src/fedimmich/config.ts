@@ -67,6 +67,18 @@ export const parseFedimmichSettings = (env: NodeJS.ProcessEnv = process.env): Fe
   };
 };
 
+/** Whether `instance` is this instance. An unset name is no instance's name. */
+export const isThisInstance = (instance: string, env: NodeJS.ProcessEnv = process.env): boolean =>
+  instance === parseFedimmichSettings(env).instanceName;
+
+export const thisInstanceName = (env: NodeJS.ProcessEnv = process.env): string => {
+  const { instanceName } = parseFedimmichSettings(env);
+  if (!instanceName) {
+    throw new Error('This instance has no name');
+  }
+  return instanceName;
+};
+
 export const instanceOrigin = (settings: FedimmichSettings, instance: string): string =>
   `${settings.allowHttp ? 'http' : 'https'}://${instance}`;
 

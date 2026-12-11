@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Writable } from 'node:stream';
 import { AlbumUserRole } from 'src/enum.js';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { thisInstanceName } from 'src/fedimmich/config.js';
 import { PeerSyncBackfill } from 'src/fedimmich/peer-sync-base.js';
 import {
   AssetRow,
@@ -61,10 +61,7 @@ export class PeerSyncService {
 
   /** Holds a response that would carry no line until a change, or `holdMs`, then ends it with `complete`. */
   async stream(peer: string, cursors: PeerCursors, response: Writable): Promise<void> {
-    const thisInstance = parseFedimmichSettings().instanceName;
-    if (!thisInstance) {
-      throw new Error('This instance has no name');
-    }
+    const thisInstance = thisInstanceName();
     const s: Stream = { peer, thisInstance, nowId: '', cursors, response, users: new Set(), written: false };
 
     try {

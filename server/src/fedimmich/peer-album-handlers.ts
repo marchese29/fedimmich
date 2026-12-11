@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { AlbumUserRole } from 'src/enum.js';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { isThisInstance } from 'src/fedimmich/config.js';
 import { findHeldAsset } from 'src/fedimmich/peer-asset-handlers.js';
 import { LineHandler } from 'src/fedimmich/peer-sync-applier.js';
 import { AlbumLine, MemberDeleteLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
@@ -132,7 +132,7 @@ export class PeerAlbumHandlers {
   };
 
   private async findUser(trx: Kysely<DB>, { instance, userId }: MemberDeleteLine) {
-    if (instance === parseFedimmichSettings().instanceName) {
+    if (isThisInstance(instance)) {
       return (await this.shadowUsers.isLocal(trx, userId)) ? userId : undefined;
     }
     const shadow = await this.shadowUsers.find(trx, instance, userId);

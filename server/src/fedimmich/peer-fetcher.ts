@@ -4,7 +4,7 @@ import { InjectKysely } from 'nestjs-kysely';
 import { createHash } from 'node:crypto';
 import { Readable, Transform, pipeline } from 'node:stream';
 import { ChecksumAlgorithm } from 'src/enum.js';
-import { RemoteFetcher, RemoteFile } from 'src/fedimmich/fetch.js';
+import { RemoteFetcher, RemoteFile, missingFile } from 'src/fedimmich/fetch.js';
 import { GrantHolder } from 'src/fedimmich/grant-holder.js';
 import {
   BadGrantByPeerError,
@@ -19,7 +19,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 
 const missing = (uri: string, reason: string, options?: ErrorOptions) =>
-  Object.assign(new Error(`${uri} is missing: ${reason}`, options), { code: 'ENOENT' });
+  missingFile(`${uri} is missing: ${reason}`, options);
 
 /** Fetches a remote asset's files from its origin, under a grant from an album that holds the asset. */
 @Injectable()

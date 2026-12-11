@@ -3,6 +3,7 @@ import { FederationAdminController } from 'src/fedimmich/federation-admin.contro
 import {
   BadGrantByPeerError,
   InstanceNotTrustedError,
+  NoFileByPeerError,
   NoGrantByPeerError,
   NoInstanceNameError,
   NotListedByPeerError,
@@ -106,6 +107,16 @@ describe(FederationAdminController.name, () => {
 
     it('answers 400 when the peer issues no grant', async () => {
       const error = new NoGrantByPeerError('b.example issued no grant (no_grant)');
+      routes.grant.mockRejectedValue(error);
+
+      const { status, body } = await grant({ album: ALBUM, audience: 'c.example' });
+
+      expect(status).toBe(400);
+      expect(body).toEqual({ message: error.message });
+    });
+
+    it('answers 400 for any peer error, such as a missing file', async () => {
+      const error = new NoFileByPeerError('b.example has no such file');
       routes.grant.mockRejectedValue(error);
 
       const { status, body } = await grant({ album: ALBUM, audience: 'c.example' });
