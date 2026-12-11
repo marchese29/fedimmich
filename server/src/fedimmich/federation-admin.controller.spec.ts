@@ -14,7 +14,8 @@ import { ControllerContext, controllerSetup } from 'test/utils.js';
 
 describe(FederationAdminController.name, () => {
   let ctx: ControllerContext;
-  const peerClient = { call: vi.fn() };
+  const routes = { hello: vi.fn(), helloGrant: vi.fn(), grant: vi.fn() };
+  const peerClient = { forInstance: vi.fn(() => routes) };
 
   const grant = (query: Record<string, string>, instance = 'b.example') =>
     request(ctx.getHttpServer()).get(`/admin/fedimmich/grant/${instance}`).query(query);
@@ -28,19 +29,23 @@ describe(FederationAdminController.name, () => {
   });
 
   beforeEach(() => {
-    peerClient.call.mockReset();
+    peerClient.forInstance.mockClear();
+    for (const route of Object.values(routes)) {
+      route.mockReset();
+    }
     ctx.reset();
   });
 
   describe('GET /admin/fedimmich/hello/:instance', () => {
     it('returns the peer answer to an admin', async () => {
-      peerClient.call.mockResolvedValue({ name: 'b.example:2283', peer: 'a.example' });
+      routes.hello.mockResolvedValue({ name: 'b.example:2283', peer: 'a.example' });
 
       const { status, body } = await request(ctx.getHttpServer()).get('/admin/fedimmich/hello/b.example:2283');
 
       expect(status).toBe(200);
       expect(body).toEqual({ name: 'b.example:2283', peer: 'a.example' });
-      expect(peerClient.call).toHaveBeenCalledWith('b.example:2283', { method: 'GET', path: '/hello' });
+      expect(peerClient.forInstance).toHaveBeenCalledWith('b.example:2283');
+      expect(routes.hello).toHaveBeenCalledOnce();
       expect(ctx.authenticate).toHaveBeenCalledWith(
         expect.objectContaining({ metadata: expect.objectContaining({ adminRoute: true }) }),
       );
@@ -50,7 +55,7 @@ describe(FederationAdminController.name, () => {
       const { status } = await request(ctx.getHttpServer()).get('/admin/fedimmich/hello/B.example');
 
       expect(status).toBe(400);
-      expect(peerClient.call).not.toHaveBeenCalled();
+      expect(peerClient.forInstance).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -60,7 +65,7 @@ describe(FederationAdminController.name, () => {
       new PeerVersionError('b.example does not support federation API v1'),
       new PeerResponseError('b.example could not be reached'),
     ])('answers 400 with the reason: $message', async (error) => {
-      peerClient.call.mockRejectedValue(error);
+      routes.hello.mockRejectedValue(error);
 
       const { status, body } = await request(ctx.getHttpServer()).get('/admin/fedimmich/hello/b.example');
 
@@ -74,17 +79,14 @@ describe(FederationAdminController.name, () => {
 
     it('asks the peer for a grant and returns its answer to an admin', async () => {
       const issued = { grant: 'token', expiresAt: '2026-12-06T13:00:00.000Z' };
-      peerClient.call.mockResolvedValue(issued);
+      routes.grant.mockResolvedValue(issued);
 
       const { status, body } = await grant({ album: ALBUM, audience: 'c.example:2283' });
 
       expect(status).toBe(200);
       expect(body).toEqual(issued);
-      expect(peerClient.call).toHaveBeenCalledWith('b.example', {
-        method: 'POST',
-        path: '/grants',
-        body: { album: ALBUM, audience: 'c.example:2283' },
-      });
+      expect(peerClient.forInstance).toHaveBeenCalledWith('b.example');
+      expect(routes.grant).toHaveBeenCalledWith(ALBUM, 'c.example:2283');
       expect(ctx.authenticate).toHaveBeenCalledWith(
         expect.objectContaining({ metadata: expect.objectContaining({ adminRoute: true }) }),
       );
@@ -99,12 +101,12 @@ describe(FederationAdminController.name, () => {
       const { status } = await grant(query, instance);
 
       expect(status).toBe(400);
-      expect(peerClient.call).not.toHaveBeenCalled();
+      expect(peerClient.forInstance).not.toHaveBeenCalled();
     });
 
     it('answers 400 when the peer issues no grant', async () => {
       const error = new NoGrantByPeerError('b.example issued no grant (no_grant)');
-      peerClient.call.mockRejectedValue(error);
+      routes.grant.mockRejectedValue(error);
 
       const { status, body } = await grant({ album: ALBUM, audience: 'c.example' });
 
@@ -116,17 +118,14 @@ describe(FederationAdminController.name, () => {
   describe('GET /admin/fedimmich/hello-grant/:instance', () => {
     it('presents the grant and returns the peer answer to an admin', async () => {
       const answer = { name: 'b.example', holder: 'c.example', issuer: 'a.example', album: 'x' };
-      peerClient.call.mockResolvedValue(answer);
+      routes.helloGrant.mockResolvedValue(answer);
 
       const { status, body } = await helloGrant({ grant: 'token' });
 
       expect(status).toBe(200);
       expect(body).toEqual(answer);
-      expect(peerClient.call).toHaveBeenCalledWith('b.example', {
-        method: 'GET',
-        path: '/hello/grant',
-        grant: 'token',
-      });
+      expect(peerClient.forInstance).toHaveBeenCalledWith('b.example');
+      expect(routes.helloGrant).toHaveBeenCalledWith('token');
       expect(ctx.authenticate).toHaveBeenCalledWith(
         expect.objectContaining({ metadata: expect.objectContaining({ adminRoute: true }) }),
       );
@@ -139,12 +138,12 @@ describe(FederationAdminController.name, () => {
       const { status } = await helloGrant(query, instance);
 
       expect(status).toBe(400);
-      expect(peerClient.call).not.toHaveBeenCalled();
+      expect(peerClient.forInstance).not.toHaveBeenCalled();
     });
 
     it('answers 400 when the peer does not accept the grant', async () => {
       const error = new BadGrantByPeerError('b.example did not accept the grant (bad_grant)');
-      peerClient.call.mockRejectedValue(error);
+      routes.helloGrant.mockRejectedValue(error);
 
       const { status, body } = await helloGrant({ grant: 'token' });
 

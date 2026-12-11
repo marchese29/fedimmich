@@ -9,7 +9,8 @@ const OTHER_ALBUM = 'f0e1d2c3-b4a5-4968-8776-655443322110';
 describe(GrantHolder.name, () => {
   let time: number;
   let issued: number;
-  let call: ReturnType<typeof vi.fn>;
+  let grant: ReturnType<typeof vi.fn>;
+  let forInstance: ReturnType<typeof vi.fn>;
   let sut: GrantHolder;
 
   const answer = () => {
@@ -20,19 +21,17 @@ describe(GrantHolder.name, () => {
   beforeEach(() => {
     time = START;
     issued = 0;
-    call = vi.fn(answer);
-    sut = new GrantHolder({ call } as unknown as PeerClient);
+    grant = vi.fn(answer);
+    forInstance = vi.fn(() => ({ grant }));
+    sut = new GrantHolder({ forInstance } as unknown as PeerClient);
     sut.now = () => time;
   });
 
   it('asks the home for a grant for the album at the origin', async () => {
     await expect(sut.get('a.example', ALBUM, 'b.example')).resolves.toBe('grant-1');
 
-    expect(call).toHaveBeenCalledWith('a.example', {
-      method: 'POST',
-      path: '/grants',
-      body: { album: ALBUM, audience: 'b.example' },
-    });
+    expect(forInstance).toHaveBeenCalledWith('a.example');
+    expect(grant).toHaveBeenCalledWith(ALBUM, 'b.example');
   });
 
   it('reuses a held grant', async () => {
@@ -40,7 +39,7 @@ describe(GrantHolder.name, () => {
     time += GRANT_LIFETIME_MS - GRANT_RENEW_MARGIN_MS - 1000;
 
     await expect(sut.get('a.example', ALBUM, 'b.example')).resolves.toBe('grant-1');
-    expect(call).toHaveBeenCalledTimes(1);
+    expect(grant).toHaveBeenCalledTimes(1);
   });
 
   it('asks again once the grant is within the margin of its expiry', async () => {
@@ -57,7 +56,7 @@ describe(GrantHolder.name, () => {
     ]);
 
     expect(results).toEqual(['grant-1', 'grant-1']);
-    expect(call).toHaveBeenCalledTimes(1);
+    expect(grant).toHaveBeenCalledTimes(1);
   });
 
   it('holds a grant per home, album and origin', async () => {
@@ -66,11 +65,11 @@ describe(GrantHolder.name, () => {
     await sut.get('a.example', OTHER_ALBUM, 'b.example');
     await sut.get('a.example', ALBUM, 'c.example');
 
-    expect(call).toHaveBeenCalledTimes(4);
+    expect(grant).toHaveBeenCalledTimes(4);
   });
 
   it('does not keep a failure', async () => {
-    call.mockRejectedValueOnce(new PeerResponseError('down'));
+    grant.mockRejectedValueOnce(new PeerResponseError('down'));
 
     await expect(sut.get('a.example', ALBUM, 'b.example')).rejects.toThrow('down');
     await expect(sut.get('a.example', ALBUM, 'b.example')).resolves.toBe('grant-1');
@@ -82,15 +81,6 @@ describe(GrantHolder.name, () => {
 
     await expect(sut.get('a.example', ALBUM, 'b.example')).resolves.toBe('grant-2');
   });
-
-  it.each([{}, { grant: 'x' }, { grant: 'x', expiresAt: 'soon' }, { grant: '', expiresAt: new Date().toISOString() }])(
-    'refuses a malformed answer (%#)',
-    async (malformed) => {
-      call.mockResolvedValueOnce(malformed);
-
-      await expect(sut.get('a.example', ALBUM, 'b.example')).rejects.toThrow(PeerResponseError);
-    },
-  );
 
   it('drops expired grants when it stores one', async () => {
     await sut.get('a.example', ALBUM, 'b.example');

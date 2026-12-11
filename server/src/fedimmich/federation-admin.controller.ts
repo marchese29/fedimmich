@@ -3,12 +3,15 @@ import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { GrantRequestSchema } from 'src/fedimmich/grant.js';
 import {
   BadGrantByPeerError,
+  GrantAnswer,
+  GrantHelloAnswer,
+  HelloAnswer,
   InstanceNotTrustedError,
   NoGrantByPeerError,
   NoInstanceNameError,
   NotListedByPeerError,
+  Peer,
   PeerClient,
-  PeerRequest,
   PeerResponseError,
   PeerVersionError,
 } from 'src/fedimmich/peer-client.js';
@@ -33,8 +36,8 @@ export class FederationAdminController {
   @ApiExcludeEndpoint()
   @Get('hello/:instance')
   @Authenticated({ admin: true })
-  hello(@Param('instance') instance: string): Promise<{ name: string; peer: string }> {
-    return this.callPeer(instance, { method: 'GET', path: '/hello' });
+  hello(@Param('instance') instance: string): Promise<HelloAnswer> {
+    return this.callPeer(instance, (peer) => peer.hello());
   }
 
   /** Asks another instance for a grant to one of its albums, given by its ID there. */
@@ -45,34 +48,31 @@ export class FederationAdminController {
     @Param('instance') instance: string,
     @Query('album') album: string,
     @Query('audience') audience: string,
-  ): Promise<{ grant: string; expiresAt: string }> {
+  ): Promise<GrantAnswer> {
     const body = GrantRequestSchema.safeParse({ album, audience });
     if (!body.success) {
       throw new BadRequestException('Not an album ID and an instance name');
     }
-    return this.callPeer(instance, { method: 'POST', path: '/grants', body: body.data });
+    return this.callPeer(instance, (peer) => peer.grant(body.data.album, body.data.audience));
   }
 
   /** Presents a grant to another instance's grant hello route, to check that it is honoured. */
   @ApiExcludeEndpoint()
   @Get('hello-grant/:instance')
   @Authenticated({ admin: true })
-  helloGrant(
-    @Param('instance') instance: string,
-    @Query('grant') grant: string,
-  ): Promise<{ name: string; holder: string; issuer: string; album: string }> {
+  helloGrant(@Param('instance') instance: string, @Query('grant') grant: string): Promise<GrantHelloAnswer> {
     if (typeof grant !== 'string' || grant.length === 0) {
       throw new BadRequestException('No grant');
     }
-    return this.callPeer(instance, { method: 'GET', path: '/hello/grant', grant });
+    return this.callPeer(instance, (peer) => peer.helloGrant(grant));
   }
 
-  private async callPeer<T>(instance: string, request: PeerRequest): Promise<T> {
+  private async callPeer<T>(instance: string, call: (peer: Peer) => Promise<T>): Promise<T> {
     if (!isValidPeer(instance)) {
       throw new BadRequestException('Not an instance name');
     }
     try {
-      return await this.peerClient.call<T>(instance, request);
+      return await call(this.peerClient.forInstance(instance));
     } catch (error) {
       if (PEER_ERRORS.some((type) => error instanceof type)) {
         throw new BadRequestException((error as Error).message);
