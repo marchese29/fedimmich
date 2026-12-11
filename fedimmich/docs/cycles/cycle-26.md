@@ -26,3 +26,14 @@ Scope in [roadmap.md](../roadmap.md), epic 5 tasks 9–10.
   answered 500 for a `bad_grant`, because `BadGrantByPeerError` was not
   mapped to 400. Fixed with a unit test. The grant spec now expects
   `bad_grant` in place of `401`. Not re-run end to end.
+
+## Browser test (2026-12-11)
+
+- **Milestone 1 holds in the web UI.** Dan on A shares an album with
+  Bob on B and Carol on C. Each sees it with thumbnails, preview,
+  original, video, motion photo and members' avatars. Rename, add and
+  removal reach B and C within a second.
+- **An open album page needs a reload to show those changes.** Stock
+  Immich has no album websocket events, so local members wait the same.
+- **B accepts local assets into a shadow album,** which then diverges
+  from A. Left for the writes epic.
