@@ -189,7 +189,7 @@ Notes:
 
 ## Phase 2: Two instances, read-only
 
-This is the current phase; its cycles are under Cycles.
+Done; its cycles are under Cycles.
 
 | # | Epic | Contents | Size |
 |---|---|---|---|
@@ -425,6 +425,9 @@ Notes:
 
 ## Phase 3: Collaboration
 
+This is the current phase. Epic 6 is cut into cycles, under Cycles;
+epics 7 to 9 are not yet.
+
 | # | Epic | Contents | Size |
 |---|---|---|---|
 | 6 | Writes | Server-to-server operations. Single routing point. Splitting multi-album requests. Publishing a local asset to the home instance before adding it. Comments and likes read from the home instance. | 1 week |
@@ -448,6 +451,64 @@ Notes for when these epics are broken down:
   A reader then calls an origin it does not list, and the home fetches
   a contribution under a grant it issues to itself, with no call.
   Epic 5 builds both; epic 6 adds the three-instance spec for them.
+
+### Epic 6 tasks
+
+About 12 days, against the week first estimated. Every write has two
+sides, and each task is one of them:
+
+- **Home side:** the instance that holds the real album. It receives
+  the write and decides.
+- **Member side:** the instance of the person making the change. It
+  sends the write.
+
+Example: Bob on B adds a photo to Dan's album on A. B is the member
+side and A is the home side.
+
+Order: 1 first. Then each home-side task before its member-side task.
+
+| # | Side | Task | Contents | Size |
+|---|---|---|---|---|
+| 1 | Home | Write API, and album details | What every write route shares: the request names a user, who must be a shadow user of the calling instance; the album is one this instance is home to; users and assets are named by instance and ID and turned into local IDs. Then Immich's own service runs as that user, with its own permission check. First route: change an album's name, description, order, cover and activity switch. Medium tests. | 1½ days |
+| 2 | Home | Removing assets, and members | Routes to remove assets from an album, to leave it, to remove another member and to change a member's role. Medium tests. | 1 day |
+| 3 | Home | Adding assets | The route to add assets. The request carries an asset line, as in the sync stream, for each of the caller's own assets the home may not hold. They are stored through the existing asset handler, then Immich's own add runs. A result per asset. Medium tests, including a live photo and a duplicate checksum. | 1½ days |
+| 4 | Home | Comments and likes | Routes to list an album's activity, count it, add a comment or like, and delete one. Answers name users and assets by instance and ID. Medium tests. | 1 day |
+| 5 | Member | Routing point, with tasks 1 and 2's writes | One place decides that an album's home is another instance and sends the write there. A client method per route. When the home accepts, the same change is made to the local copy; when it refuses or cannot be reached, the user gets an error and nothing changes. Medium tests against an instance that calls itself. | 2 days |
+| 6 | Member | Adding assets | Build the asset lines for the user's own assets, call the home, and add locally only what the home accepted. `PUT /albums/assets` is split: each remote album goes to its home, the local ones to Immich. Medium tests. | 1½ days |
+| 7 | Member | Contributed assets in the sync stream | The stream an instance serves gains its own users' assets that sit in the caller's albums, so a later thumbnail, edit or trashing reaches the home. Medium tests. | 1 day |
+| 8 | Home | A contributor's deleted asset | The home removes an asset its owner's instance has deleted. Needs a design decision first (note below). Medium tests. | 1 day |
+| 9 | Member | Comments and likes | The four `/activities` routes are answered from the home for a shadow album, with users and assets turned back into local IDs. Nothing is stored locally. Medium tests. | 1½ days |
+
+Notes:
+
+- **Task 7 is not optional.** A phone adds a photo to an album right
+  after uploading it, before its thumbnail exists. The home gets an
+  asset with no files, and only task 7 sends them later.
+- **The home already accepts task 7's lines.** The asset handler takes
+  a change from the owner's instance (verified,
+  `peer-asset-handlers.ts`). So task 7 has no home-side half.
+- **Task 8 is a gap in the design.** The stream has no line for a
+  deleted asset. Today a deletion reaches other instances as a removed
+  link, which only an album's home may send. When Bob deletes his own
+  photo on B, nothing tells A. To be settled in the design before
+  cycle 31.
+- **Task 5 applies a write locally by letting Immich's own service
+  run** after the home accepts. The pull that follows finds the rows
+  already there and changes nothing. This is the design's rule, under
+  Shadow albums: sent to the home first, applied locally only after it
+  is accepted.
+- **Task 5 fixes a known fault.** B accepts a local asset into a shadow
+  album today, and the album then differs from A's (cycle 26 log).
+- **Removing a member and changing a role are in task 2,** though the
+  design's list of writes does not name them. Immich lets an editor do
+  both, and a member on another instance gets the home's rules.
+  Inviting is epic 7.
+- **Activity is never copied.** Comments and likes live only on the
+  home. Task 9 cannot use Immich's permission check to delete one,
+  since the row is not there; the home decides.
+- **Writes to an asset itself need no work.** Immich limits editing and
+  deleting to the owner, and a remote asset's owner is a shadow user,
+  who cannot sign in.
 
 ## Phase 4: Running the fork
 
@@ -538,6 +599,27 @@ may write. Cycles 16 to 18 build it line by line and add nothing to it.
 
 Cycle 24 is the one to review most closely. Its guard and route decide
 who is handed a file's bytes.
+
+### Phase 3 cycles
+
+Epic 6 only. A cycle is one feature and holds both sides of it (see
+Epic 6 tasks). **Each pull request is one side,** home or member, never
+both. The home-side request comes first and ends in medium tests; the
+member-side request ends the cycle in a spec on the three instances.
+
+| # | Scope | Pull requests | Immich code | Ends when | Size |
+|---|---|---|---|---|---|
+| 28 | Album details: the write API and the routing point, with one write through them. | a, home: task 1. b, member: task 5, for task 1's route. | None expected; the cycle's plan confirms where the routing point sits | Bob on B renames Dan's album, and A and C show the new name, in a spec | 3 days |
+| 29 | Removing assets, and members. | a, home: task 2. b, member: the rest of task 5. | None | Bob leaves and is gone from A and C, in a spec | 1½ days |
+| 30 | Adding assets. | a, home: task 3. b, member: task 6. | None | Bob adds a photo on B, and A and C list it, in a spec | 3 days |
+| 31 | Contributed assets stay current. | a, member: task 7. b, home: task 8. A third for task 8's sending half, if the design gives it one. | None | A and C show the thumbnail of a photo Bob added before it was generated, C loads the original from B, and the photo leaves A and C when Bob deletes it, in a spec | 2½ days |
+| 32 | Comments and likes. | a, home: task 4. b, member: task 9. | None | Bob comments on B, and Dan and Carol read it; Bob deletes it, in a spec | 2½ days |
+
+Request 28b is the one to review most closely. Its routing point is in
+the path of every album write.
+
+Cycle 31 is the first three-party fetch: C reads bytes from B, an
+instance it does not list, under A's grant.
 
 ## Later
 
