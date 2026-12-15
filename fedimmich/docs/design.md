@@ -570,7 +570,9 @@ relayed through another member's instance.
   service code and permission check as that user.
 - A write refused by the fork's own checks answers `write_refused`
   (403) with one fixed message. A refusal from Immich's service reaches
-  the peer unchanged, so the member side treats any 4xx as a refusal.
+  the peer unchanged and carries no federation `code`; the member side
+  shows a 4xx without a code to the user as a refusal, with its message.
+  Any other failure means the home could not be reached (502).
 - The decision "this album's home is a peer, call it instead of writing
   locally" is made in one place, not per endpoint.
 - **Writes to an asset itself** (edit, delete) are refused unless the

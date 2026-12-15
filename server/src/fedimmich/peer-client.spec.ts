@@ -206,23 +206,25 @@ describe(PeerClient.name, () => {
       expect(JSON.parse(request.body.toString())).toEqual({ userId: 'bob', name: 'Holiday' });
     });
 
-    it.each([
-      [403, { message: 'The write was refused', code: 'write_refused' }],
-      [400, { message: 'Not found or no album.update access' }],
-    ])("raises a %i as a refusal with the peer's message", async (status, body) => {
-      respond = reply(status, body);
+    it('raises write_refused as a refusal', async () => {
+      respond = reply(403, { message: 'The write was refused', code: 'write_refused' });
 
-      await expect(update()).rejects.toThrow(new WriteRefusedByPeerError(body.message));
       await expect(update()).rejects.toThrow(WriteRefusedByPeerError);
     });
 
     it.each([
-      [reply(403, { message: 'x', code: 'not_listed' }), NotListedByPeerError],
-      [reply(500, { message: 'x' }), PeerResponseError],
-    ])('does not take another failure for a refusal (%#)', async (failure, type) => {
-      respond = failure;
+      [400, { message: 'Not found or no album.update access' }],
+      [401, { message: 'The request signature was not accepted', code: 'bad_signature' }],
+    ])('reports what a %i answer said', async (status, body) => {
+      respond = reply(status, body);
 
-      await expect(update()).rejects.toThrow(type);
+      await expect(update()).rejects.toMatchObject({ constructor: PeerResponseError, status, answer: body });
+    });
+
+    it('reports no answer for a body that is not JSON', async () => {
+      respond = (response) => void response.writeHead(404).end('<html>');
+
+      await expect(update()).rejects.toMatchObject({ status: 404, answer: undefined });
     });
   });
 

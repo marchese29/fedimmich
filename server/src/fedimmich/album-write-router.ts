@@ -2,11 +2,22 @@ import { BadGatewayException, BadRequestException, Injectable } from '@nestjs/co
 import { Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
-import { Peer, PeerClient, PeerError, WriteRefusedByPeerError } from 'src/fedimmich/peer-client.js';
+import { Peer, PeerClient, PeerError, PeerResponseError, WriteRefusedByPeerError } from 'src/fedimmich/peer-client.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
+
+/** The message to show for a refusal by the home; nothing for any other failure. */
+const refusalOf = (error: unknown): string | undefined => {
+  if (error instanceof WriteRefusedByPeerError) {
+    return "The album's instance refused the write";
+  }
+  // Immich's own refusals carry no federation code, and their message is meant for the user.
+  if (error instanceof PeerResponseError && error.status && error.status >= 400 && error.status < 500) {
+    return error.answer?.code === undefined ? error.answer?.message : undefined;
+  }
+};
 
 /** An album on the instance that is its home. */
 export type AlbumHome = { home: string; remoteId: string };
@@ -41,8 +52,9 @@ export class AlbumWriteRouter {
     try {
       await call(this.client.forInstance(home));
     } catch (error) {
-      if (error instanceof WriteRefusedByPeerError) {
-        throw new BadRequestException(error.message);
+      const refusal = refusalOf(error);
+      if (refusal !== undefined) {
+        throw new BadRequestException(refusal);
       }
       if (error instanceof PeerError) {
         this.logger.warn(`A write to ${home} failed: ${error.message}`);
