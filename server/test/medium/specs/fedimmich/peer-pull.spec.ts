@@ -36,6 +36,7 @@ import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { PeerUserHandlers } from 'src/fedimmich/peer-user-handlers.js';
+import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
@@ -443,6 +444,7 @@ describe(PeerPullService.name, () => {
             ),
           },
           { provide: PeerAvatarService, useValue: { getAvatar: vi.fn() } },
+          { provide: PeerWriteService, useValue: {} },
           PeerSyncService,
           GrantService,
           FederationGuard,

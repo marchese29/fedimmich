@@ -33,6 +33,7 @@ import { PeerSyncLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
+import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
@@ -146,6 +147,7 @@ describe('federation loopback', () => {
             LoggingRepository.create(),
           ),
         },
+        { provide: PeerWriteService, useValue: {} },
         PeerSyncService,
         GrantService,
         FederationGuard,

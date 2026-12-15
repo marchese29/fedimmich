@@ -15,6 +15,7 @@ export enum FederationErrorCode {
   NoGrant = 'no_grant',
   BadGrant = 'bad_grant',
   NoFile = 'no_file',
+  WriteRefused = 'write_refused',
 }
 
 /** A body-parser `verify` hook: keeps the raw bytes of federation requests, which signatures cover. */
@@ -61,6 +62,12 @@ export class BadGrantException extends HttpException {
 export class NoFileException extends HttpException {
   constructor() {
     super({ message: 'No such file', code: FederationErrorCode.NoFile }, HttpStatus.NOT_FOUND);
+  }
+}
+
+export class WriteRefusedException extends HttpException {
+  constructor(message = 'The write was refused') {
+    super({ message, code: FederationErrorCode.WriteRefused }, HttpStatus.FORBIDDEN);
   }
 }
 

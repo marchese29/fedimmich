@@ -564,9 +564,12 @@ relayed through another member's instance.
   leave) are calls to a small server-to-server API on the home instance,
   one operation each. The API is versioned separately from Immich's own
   API, and peers cannot reach any other Immich endpoint through it.
-- Each call names the shadow user it acts as. The home instance checks
-  that the user belongs to the signing peer, then runs Immich's normal
+- Each call names the shadow user it acts as, as `userId` in the body:
+  the user's ID on the calling instance. The home instance checks that
+  the user belongs to the signing peer, then runs Immich's normal
   service code and permission check as that user.
+- A refused write has one answer, `write_refused` (403). It carries
+  Immich's own message when Immich refused, and a fixed one otherwise.
 - The decision "this album's home is a peer, call it instead of writing
   locally" is made in one place, not per endpoint.
 - **Writes to an asset itself** (edit, delete) are refused unless the
