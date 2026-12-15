@@ -18,3 +18,7 @@ Scope in [roadmap.md](../roadmap.md), epic 6 tasks 1 and 5.
 - **The copy's permission check still runs after the home accepts.** A
   copy whose roles lag the home's can answer 400 for a change the home
   made; the next pull brings the change in.
+- **Only a 4xx without a federation code is Immich's refusal,** not any
+  4xx: a `bad_signature` or `not_listed` from the home is a failure to
+  reach it. The client only maps codes; the router decides what the user
+  sees.
