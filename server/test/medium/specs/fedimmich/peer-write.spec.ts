@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { AlbumUserRole, AssetOrder } from 'src/enum.js';
@@ -92,11 +93,11 @@ describe(PeerWriteService.name, () => {
       });
     });
 
-    it('refuses a viewer', async () => {
+    it("passes on Immich's refusal of a viewer", async () => {
       const { sut, album, bobId, read } = await setup(AlbumUserRole.Viewer);
 
       await expect(sut.updateAlbum(PEER, album.id, { userId: bobId, name: 'Holiday' })).rejects.toThrow(
-        WriteRefusedException,
+        BadRequestException,
       );
       await expect(read()).resolves.toMatchObject({ albumName: 'Trip' });
     });
@@ -185,7 +186,7 @@ describe(PeerWriteService.name, () => {
 
       await expect(
         sut.updateAlbum(PEER, album.id, { userId: bobId, thumbnailAssetId: asset.id, thumbnailAssetInstance: THIS }),
-      ).rejects.toThrow('Invalid album thumbnail');
+      ).rejects.toThrow(new BadRequestException('Invalid album thumbnail'));
     });
   });
 });

@@ -568,8 +568,9 @@ relayed through another member's instance.
   the user's ID on the calling instance. The home instance checks that
   the user belongs to the signing peer, then runs Immich's normal
   service code and permission check as that user.
-- A refused write has one answer, `write_refused` (403). It carries
-  Immich's own message when Immich refused, and a fixed one otherwise.
+- A write refused by the fork's own checks answers `write_refused`
+  (403) with one fixed message. A refusal from Immich's service reaches
+  the peer unchanged, so the member side treats any 4xx as a refusal.
 - The decision "this album's home is a peer, call it instead of writing
   locally" is made in one place, not per endpoint.
 - **Writes to an asset itself** (edit, delete) are refused unless the
