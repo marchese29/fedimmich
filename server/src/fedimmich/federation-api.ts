@@ -66,8 +66,8 @@ export class NoFileException extends HttpException {
 }
 
 export class WriteRefusedException extends HttpException {
-  constructor(message = 'The write was refused') {
-    super({ message, code: FederationErrorCode.WriteRefused }, HttpStatus.FORBIDDEN);
+  constructor() {
+    super({ message: 'The write was refused', code: FederationErrorCode.WriteRefused }, HttpStatus.FORBIDDEN);
   }
 }
 

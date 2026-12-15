@@ -1,4 +1,4 @@
-import { HttpException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import z from 'zod';
@@ -14,7 +14,7 @@ import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
 
-type Refuse = (reason: string, message?: string) => never;
+type Refuse = (reason: string) => never;
 
 /** Writes a peer makes to albums whose home is this instance, each as one of the peer's users. */
 @Injectable()
@@ -38,22 +38,21 @@ export class PeerWriteService {
     const { thumbnailAssetId: id, thumbnailAssetInstance: instance } = write;
     const albumThumbnailAssetId = id && instance ? await this.heldAsset(instance, id, refuse) : undefined;
 
-    await this.asUser(refuse, () =>
-      this.albums.update(auth, albumId, {
-        albumName: write.name,
-        description: write.description,
-        order: write.order,
-        isActivityEnabled: write.isActivityEnabled,
-        albumThumbnailAssetId,
-      }),
-    );
+    // Immich's own refusal reaches the peer unchanged.
+    await this.albums.update(auth, albumId, {
+      albumName: write.name,
+      description: write.description,
+      order: write.order,
+      isActivityEnabled: write.isActivityEnabled,
+      albumThumbnailAssetId,
+    });
   }
 
-  /** The reason is only logged. The caller sees `message`, which defaults to one fixed text. */
+  /** Every refusal is the same `WriteRefusedException`; the reason is only logged. */
   private refusal(peer: string, albumId: string): Refuse {
-    return (reason, message) => {
+    return (reason) => {
       this.logger.warn(`Refused ${peer} a write to album ${albumId}: ${reason}`);
-      throw new WriteRefusedException(message);
+      throw new WriteRefusedException();
     };
   }
 
@@ -75,17 +74,5 @@ export class PeerWriteService {
   private async heldAsset(instance: string, id: string, refuse: Refuse): Promise<string> {
     const localId = await findHeldAsset(this.remoteAssets, this.db, instance, id);
     return localId ?? refuse(`no asset ${id} of ${instance}`);
-  }
-
-  /** Runs one of Immich's services, whose own refusal is passed on with its message. */
-  private async asUser<T>(refuse: Refuse, write: () => Promise<T>): Promise<T> {
-    try {
-      return await write();
-    } catch (error) {
-      if (error instanceof HttpException && error.getStatus() < 500) {
-        return refuse(error.message, error.message);
-      }
-      throw error;
-    }
   }
 }
