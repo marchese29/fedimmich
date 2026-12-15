@@ -1,7 +1,11 @@
+import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
+import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
 import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
-import { createFetcher } from 'src/fedimmich/providers.js';
+import { createFetcher, fedimmichProviders } from 'src/fedimmich/providers.js';
+import { RoutedAlbumService } from 'src/fedimmich/routed-album.service.js';
+import { AlbumService } from 'src/services/album.service.js';
 
 const settings = { remoteContentCacheMaxBytes: 1, trustedInstances: [], allowHttp: false };
 const peerFetcher: RemoteFetcher = { fetch: () => Promise.reject(new Error('unused')) };
@@ -19,6 +23,23 @@ describe(createFetcher.name, () => {
 
   it('has no peer otherwise', () => {
     expect(createFetcher(settings, peerFetcher)).toBeInstanceOf(NoPeerFetcher);
+  });
+});
+
+describe('fedimmichProviders', () => {
+  it("replaces Immich's AlbumService with the routed one, which has the router", async () => {
+    const override = fedimmichProviders.find((provider) => 'provide' in provider && provider.provide === AlbumService)!;
+    const router = {};
+    const moduleRef = await Test.createTestingModule({
+      providers: [AlbumService, override, { provide: AlbumWriteRouter, useValue: router }],
+    })
+      .useMocker(() => ({ setContext: () => {} }))
+      .compile();
+
+    const service = moduleRef.get(AlbumService);
+
+    expect(service).toBeInstanceOf(RoutedAlbumService);
+    expect(service).toMatchObject({ router });
   });
 });
 

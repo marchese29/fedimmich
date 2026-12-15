@@ -13,6 +13,7 @@ import {
   PeerClient,
   PeerResponseError,
   PeerVersionError,
+  WriteRefusedByPeerError,
 } from 'src/fedimmich/peer-client.js';
 import { verifyRequest } from 'src/fedimmich/signature.js';
 
@@ -101,6 +102,7 @@ describe(PeerClient.name, () => {
   const hello = () => client.forInstance(peer).hello();
   const get = () => client.forInstance(peer).assetFile('x', 'thumbnail-1.webp', 'token');
   const sync = (signal?: AbortSignal) => client.forInstance(peer).sync([], signal);
+  const update = () => client.forInstance(peer).updateAlbum('album', { userId: 'bob', name: 'Holiday' });
   const collect = async (signal?: AbortSignal) => {
     const values: unknown[] = await Array.fromAsync(sync(signal));
     return values;
@@ -191,6 +193,37 @@ describe(PeerClient.name, () => {
 
     await expect(hello()).rejects.toThrow(NoInstanceNameError);
     expect(received).toEqual([]);
+  });
+
+  describe('updateAlbum', () => {
+    it('sends a signed PATCH and takes an answer with no body', async () => {
+      respond = (response) => void response.writeHead(204).end();
+
+      await expect(update()).resolves.toBeUndefined();
+
+      const request = await verifyReceived();
+      expect(request).toMatchObject({ method: 'PATCH', url: '/api/federation/v1/albums/album' });
+      expect(JSON.parse(request.body.toString())).toEqual({ userId: 'bob', name: 'Holiday' });
+    });
+
+    it.each([
+      [403, { message: 'The write was refused', code: 'write_refused' }],
+      [400, { message: 'Not found or no album.update access' }],
+    ])("raises a %i as a refusal with the peer's message", async (status, body) => {
+      respond = reply(status, body);
+
+      await expect(update()).rejects.toThrow(new WriteRefusedByPeerError(body.message));
+      await expect(update()).rejects.toThrow(WriteRefusedByPeerError);
+    });
+
+    it.each([
+      [reply(403, { message: 'x', code: 'not_listed' }), NotListedByPeerError],
+      [reply(500, { message: 'x' }), PeerResponseError],
+    ])('does not take another failure for a refusal (%#)', async (failure, type) => {
+      respond = failure;
+
+      await expect(update()).rejects.toThrow(type);
+    });
   });
 
   describe('bytes', () => {

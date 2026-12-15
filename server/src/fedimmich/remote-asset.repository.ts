@@ -52,6 +52,16 @@ export class RemoteAssetRepository {
     return row?.assetId;
   }
 
+  /** The instance and ID there of a remote asset; nothing for any other asset. */
+  async getRef(db: Kysely<DB>, localId: string): Promise<{ instance: string; remoteId: string } | undefined> {
+    return db
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .select(['instance', 'remoteId'])
+      .where('assetId', '=', localId)
+      .executeTakeFirst();
+  }
+
   /** True when `localId` is an asset whose original is on this instance. */
   async isLocal(trx: Kysely<DB>, localId: string): Promise<boolean> {
     const row = await trx
