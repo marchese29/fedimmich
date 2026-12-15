@@ -1,8 +1,8 @@
 import { BadGatewayException, BadRequestException, Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
 import { Peer, PeerClient, PeerError, PeerResponseError, WriteRefusedByPeerError } from 'src/fedimmich/peer-client.js';
+import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -19,9 +19,6 @@ const refusalOf = (error: unknown): string | undefined => {
   }
 };
 
-/** An album on the instance that is its home. */
-export type AlbumHome = { home: string; remoteId: string };
-
 /** Sends a write to an album of another instance to that instance. */
 @Injectable()
 export class AlbumWriteRouter {
@@ -36,19 +33,16 @@ export class AlbumWriteRouter {
   }
 
   /** Nothing for an album whose home is this instance. */
-  homeOf(albumId: string): Promise<AlbumHome | undefined> {
+  homeOf(albumId: string): Promise<RemoteRef | undefined> {
     return this.remoteAlbums.getHome(this.db, albumId);
   }
 
-  /** The asset as other instances know it: its instance, and its ID there. */
-  async assetRef(localId: string): Promise<{ instance: string; remoteId: string }> {
-    const ref = await this.remoteAssets.getRef(this.db, localId);
-    // A copy of an album exists only on a named instance.
-    return ref ?? { instance: parseFedimmichSettings().instanceName!, remoteId: localId };
+  assetRef(localId: string): Promise<RemoteRef> {
+    return this.remoteAssets.getRef(this.db, localId);
   }
 
   /** Runs `call` against the home, and turns its failures into what the user sees. */
-  async send({ home }: AlbumHome, call: (peer: Peer) => Promise<void>): Promise<void> {
+  async send({ instance: home }: RemoteRef, call: (peer: Peer) => Promise<void>): Promise<void> {
     try {
       await call(this.client.forInstance(home));
     } catch (error) {

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { AlbumUserRole, AssetOrder } from 'src/enum.js';
 import { isChanged } from 'src/fedimmich/compare.js';
+import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
@@ -58,11 +59,11 @@ export class RemoteAlbumRepository {
   }
 
   /** The home of the album and its ID there; nothing when this instance is its home. */
-  async getHome(db: Kysely<DB>, albumId: string): Promise<{ home: string; remoteId: string } | undefined> {
+  async getHome(db: Kysely<DB>, albumId: string): Promise<RemoteRef | undefined> {
     return db
       .withTables<Tables>()
       .selectFrom(TABLE)
-      .select(['home', 'remoteId'])
+      .select(['home as instance', 'remoteId'])
       .where('albumId', '=', albumId)
       .executeTakeFirst();
   }
