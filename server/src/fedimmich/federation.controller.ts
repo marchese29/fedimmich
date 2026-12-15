@@ -9,6 +9,7 @@ import {
   Next,
   NotFoundException,
   Param,
+  Patch,
   Post,
   Res,
 } from '@nestjs/common';
@@ -24,6 +25,8 @@ import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { SyncRequestDto } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
+import { AlbumWriteDto } from 'src/fedimmich/peer-write.js';
+import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { sendFile } from 'src/utils/file.js';
@@ -36,6 +39,7 @@ export class FederationController {
     private grantService: GrantService,
     private peerAssetFiles: PeerAssetFileService,
     private peerAvatars: PeerAvatarService,
+    private peerWrites: PeerWriteService,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(FederationController.name);
@@ -73,6 +77,13 @@ export class FederationController {
   @FederationRoute()
   grant(@Peer() peer: string, @Body() body: GrantRequestDto) {
     return this.grantService.issue(peer, body);
+  }
+
+  @Patch('v1/albums/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @FederationRoute()
+  updateAlbum(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumWriteDto) {
+    return this.peerWrites.updateAlbum(peer, id, body);
   }
 
   // Without the resolver, so a remote path is never fetched for the caller.

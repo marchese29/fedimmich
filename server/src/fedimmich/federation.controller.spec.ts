@@ -16,6 +16,7 @@ import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
+import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 import { ImmichFileResponse } from 'src/utils/file.js';
 import { ControllerContext, controllerSetup } from 'test/utils.js';
@@ -31,6 +32,7 @@ describe(FederationController.name, () => {
   const grants = { issue: vi.fn() };
   const instanceKeys = { getOrCreate: vi.fn() };
   const assetFiles = { getFileForGrant: vi.fn() };
+  const peerWrites = { updateAlbum: vi.fn() };
 
   const signed = async (
     method: 'GET' | 'POST',
@@ -51,6 +53,7 @@ describe(FederationController.name, () => {
       { provide: GrantService, useValue: grants },
       { provide: PeerAssetFileService, useValue: assetFiles },
       { provide: PeerAvatarService, useValue: { getAvatar: vi.fn() } },
+      { provide: PeerWriteService, useValue: peerWrites },
     ]);
     return () => ctx.close();
   });
@@ -61,6 +64,7 @@ describe(FederationController.name, () => {
     peerSync.stream.mockReset();
     grants.issue.mockReset();
     instanceKeys.getOrCreate.mockReset();
+    peerWrites.updateAlbum.mockReset();
     ctx.reset();
     vi.unstubAllEnvs();
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
@@ -430,6 +434,53 @@ describe(FederationController.name, () => {
       const { status } = await get(await issue());
 
       expect(status).toBe(404);
+    });
+  });
+
+  describe('PATCH /federation/v1/albums/:id', () => {
+    const ALBUM = '0b6a8bd5-6c7a-4a43-9a4c-1a1f5e0c2f11';
+    const USER = '6f0c3a52-2b1e-4d8e-9a77-0c5b1d2e3f40';
+    const path = `/federation/v1/albums/${ALBUM}`;
+
+    const patch = async (body: object, { sign = true } = {}) => {
+      const payload = JSON.stringify(body);
+      const req = request(ctx.getHttpServer()).patch(path).set('Content-Type', 'application/json');
+      if (sign) {
+        req.set(
+          await signRequest(
+            { method: 'PATCH', url: `https://a.example${path}`, body: Buffer.from(payload) },
+            { name: 'b.example', privateKey: key.privateKey },
+          ),
+        );
+      }
+      return req.send(payload);
+    };
+
+    it('passes the caller, album and write to the service', async () => {
+      const write = { userId: USER, name: 'Trip', description: null };
+
+      const { status } = await patch(write);
+
+      expect(status).toBe(204);
+      expect(peerWrites.updateAlbum).toHaveBeenCalledWith('b.example', ALBUM, write);
+    });
+
+    it.each([
+      ['no user', { name: 'Trip' }],
+      ['a thumbnail without its instance', { userId: USER, thumbnailAssetId: ALBUM }],
+      ['an unknown order', { userId: USER, order: 'sideways' }],
+    ])('refuses %s', async (_, body) => {
+      const { status } = await patch(body);
+
+      expect(status).toBe(400);
+      expect(peerWrites.updateAlbum).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unsigned request', async () => {
+      const { status } = await patch({ userId: USER }, { sign: false });
+
+      expect(status).toBe(401);
+      expect(peerWrites.updateAlbum).not.toHaveBeenCalled();
     });
   });
 
