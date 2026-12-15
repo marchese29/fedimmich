@@ -3,6 +3,7 @@ import { Kysely } from 'kysely';
 import { KYSELY_MODULE_CONNECTION_TOKEN } from 'nestjs-kysely';
 import { existsSync } from 'node:fs';
 import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
+import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { checkCacheDirectory } from 'src/fedimmich/cache-directory.js';
 import { FedimmichSettings, parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
 import { createPeerSyncApplier } from 'src/fedimmich/create-peer-sync-applier.js';
@@ -40,11 +41,13 @@ import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js'
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { RemoteContentRepository } from 'src/fedimmich/remote-content.repository.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
+import { RoutedAlbumService } from 'src/fedimmich/routed-album.service.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { ShareCandidatesController } from 'src/fedimmich/share-candidates.controller.js';
 import { ShareCandidatesService } from 'src/fedimmich/share-candidates.service.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { AlbumService } from 'src/services/album.service.js';
 import { detectMediaLocation } from 'src/utils/storage.js';
 
 export const createFetcher = (settings: FedimmichSettings, peerFetcher: RemoteFetcher): RemoteFetcher => {
@@ -105,6 +108,9 @@ export const fedimmichProviders: Provider[] = [
   PeerAssetFileService,
   PeerAvatarService,
   PeerWriteService,
+  AlbumWriteRouter,
+  // Replaces Immich's, which comes earlier in the app's providers.
+  { provide: AlbumService, useClass: RoutedAlbumService },
   PeerSyncWaker,
   PeerUserHandlers,
   PeerAlbumHandlers,

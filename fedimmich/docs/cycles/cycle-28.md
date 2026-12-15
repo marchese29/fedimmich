@@ -9,3 +9,12 @@ Scope in [roadmap.md](../roadmap.md), epic 6 tasks 1 and 5.
 - **Immich's refusal goes to the peer unchanged,** not wrapped as
   `write_refused`, so no write route has to remember to wrap it. The
   member side treats any 4xx from a write route as a refusal.
+
+## 28b: member side (2026-12-14)
+
+- **Workflows skip the routing.** Immich builds its own `AlbumService`
+  for them (`workflow-execution.service.ts`). They cannot change album
+  details today; routing added assets (cycle 30) has to cover it.
+- **The copy's permission check still runs after the home accepts.** A
+  copy whose roles lag the home's can answer 400 for a change the home
+  made; the next pull brings the change in.

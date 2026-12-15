@@ -13,6 +13,7 @@ import {
   PEER_TIMEOUT_MS,
 } from 'src/fedimmich/federation-api.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
+import { AlbumWrite } from 'src/fedimmich/peer-write.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 
 const SILENCE_CODES = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
@@ -40,6 +41,8 @@ export class NoGrantByPeerError extends PeerError {}
 export class NoFileByPeerError extends PeerError {}
 /** The peer did not accept the grant. */
 export class BadGrantByPeerError extends PeerError {}
+/** The peer refused a write. The message is the peer's own. */
+export class WriteRefusedByPeerError extends PeerError {}
 /** The peer does not speak this API version. */
 export class PeerVersionError extends PeerError {}
 /** The peer could not be reached, or answered with an error or a body that is not JSON. */
@@ -76,10 +79,17 @@ export interface Peer {
   sync(cursors: string[], signal?: AbortSignal): AsyncGenerator<unknown>;
   assetFile(assetId: string, file: string, grant: string, signal?: AbortSignal): Promise<PeerFile>;
   avatar(userId: string, signal?: AbortSignal): Promise<PeerFile>;
+  updateAlbum(albumId: string, write: AlbumWrite): Promise<void>;
 }
 
-/** With a `grant`, the instance need not be on the trusted-instance list. */
-type PeerRequest = { method: 'GET' | 'POST'; path: string; body?: unknown; grant?: string };
+/** With a `grant`, the instance need not be on the trusted-instance list. A 4xx answer to a `write` refuses it. */
+type PeerRequest = {
+  method: 'GET' | 'POST' | 'PATCH';
+  path: string;
+  body?: unknown;
+  grant?: string;
+  write?: boolean;
+};
 
 /** Makes signed calls to the federation API of other instances. */
 @Injectable()
@@ -104,7 +114,14 @@ export class PeerClient {
       assetFile: (assetId, file, grant, signal) =>
         this.bytes(instance, { method: 'GET', path: `/assets/${assetId}/${file}`, grant }, signal),
       avatar: (userId, signal) => this.bytes(instance, { method: 'GET', path: `/users/${userId}/avatar` }, signal),
+      updateAlbum: (albumId, body) =>
+        this.write(instance, { method: 'PATCH', path: `/albums/${albumId}`, body, write: true }),
     };
+  }
+
+  /** A write is answered with no body. */
+  private async write(instance: string, request: PeerRequest): Promise<void> {
+    await this.send(instance, request, AbortSignal.timeout(PEER_TIMEOUT_MS));
   }
 
   private async call<T>(instance: string, request: PeerRequest, schema: z.ZodType<T>, thing: string): Promise<T> {
@@ -195,7 +212,7 @@ export class PeerClient {
 
   private async send(
     instance: string,
-    { method, path, body, grant }: PeerRequest,
+    { method, path, body, grant, write }: PeerRequest,
     signal?: AbortSignal,
     dispatcher?: Dispatcher,
     extraHeaders: Record<string, string> = {},
@@ -255,6 +272,10 @@ export class PeerClient {
       }
       if (code === FederationErrorCode.BadGrant) {
         throw new BadGrantByPeerError(`${instance} did not accept the grant (bad_grant)`);
+      }
+      if (write && response.status >= 400 && response.status < 500) {
+        const message = (parsed as { message?: unknown } | undefined)?.message;
+        throw new WriteRefusedByPeerError(typeof message === 'string' ? message : `${instance} refused the write`);
       }
       throw new PeerResponseError(`${instance} answered ${response.status}`, response.status);
     }

@@ -57,6 +57,16 @@ export class RemoteAlbumRepository {
     return row?.albumId;
   }
 
+  /** The home of the album and its ID there; nothing when this instance is its home. */
+  async getHome(db: Kysely<DB>, albumId: string): Promise<{ home: string; remoteId: string } | undefined> {
+    return db
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .select(['home', 'remoteId'])
+      .where('albumId', '=', albumId)
+      .executeTakeFirst();
+  }
+
   /** True when `albumId` is an album whose home is this instance. */
   async isLocal(trx: Kysely<DB>, albumId: string): Promise<boolean> {
     const row = await trx
