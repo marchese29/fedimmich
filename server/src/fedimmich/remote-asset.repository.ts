@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ExpressionBuilder, Insertable, Kysely, sql } from 'kysely';
 import { createHash } from 'node:crypto';
 import { ChecksumAlgorithm } from 'src/enum.js';
-import { thisInstanceName } from 'src/fedimmich/config.js';
+import { isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
 import { notRemote } from 'src/fedimmich/not-remote.js';
 import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
@@ -52,6 +52,50 @@ export class RemoteAssetRepository {
       .where('remoteId', '=', remoteId)
       .executeTakeFirst();
     return row?.assetId;
+  }
+
+  /** The local ID of each asset held here, in the order of `refs`: this instance's own, or a remote asset. */
+  async findHeld(db: Kysely<DB>, refs: RemoteRef[]): Promise<(string | undefined)[]> {
+    const own = refs.filter(({ instance }) => isThisInstance(instance));
+    const remote = refs.filter(({ instance }) => !isThisInstance(instance));
+
+    const local =
+      own.length === 0
+        ? []
+        : await db
+            .selectFrom('asset')
+            .select('id')
+            .where(
+              'id',
+              'in',
+              own.map(({ remoteId }) => remoteId),
+            )
+            .where(notRemote('asset.originalPath'))
+            .execute();
+    const rows =
+      remote.length === 0
+        ? []
+        : await db
+            .withTables<Tables>()
+            .selectFrom(TABLE)
+            .select(['assetId', 'instance', 'remoteId'])
+            .where(({ eb, refTuple, tuple }) =>
+              eb(
+                refTuple('instance', 'remoteId'),
+                'in',
+                remote.map(({ instance, remoteId }) => tuple(instance, remoteId)),
+              ),
+            )
+            .execute();
+
+    const localIds = new Set(local.map(({ id }) => id));
+    const remoteIds = new Map(rows.map((row) => [`${row.instance}/${row.remoteId}`, row.assetId]));
+    return refs.map(({ instance, remoteId }) => {
+      if (isThisInstance(instance)) {
+        return localIds.has(remoteId) ? remoteId : undefined;
+      }
+      return remoteIds.get(`${instance}/${remoteId}`);
+    });
   }
 
   /** The asset as other instances know it; an asset of this instance is under its own ID. */
