@@ -279,6 +279,29 @@ describe(RemoteAssetRepository.name, () => {
     });
   });
 
+  describe('findHeld', () => {
+    it('answers each ref in order, holding nothing for an unknown one', async () => {
+      const { sut, ctx, ownerId, upsert } = await setup();
+      vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
+      const { user } = await ctx.newUser();
+      const { asset } = await ctx.newAsset({ ownerId: user.id });
+      const value = input(ownerId);
+      const remote = await upsert(value);
+
+      await expect(
+        sut.findHeld(db, [
+          { instance: OWNER, remoteId: value.remoteId },
+          { instance: OWNER, remoteId: randomUUID() },
+          { instance: 'a.example', remoteId: asset.id },
+          // A remote asset is not one of this instance's, even under its local ID.
+          { instance: 'a.example', remoteId: remote },
+          { instance: 'b.example', remoteId: value.remoteId },
+        ]),
+      ).resolves.toEqual([remote, undefined, asset.id, undefined, undefined]);
+      vi.unstubAllEnvs();
+    });
+  });
+
   describe('getAlbumHomes', () => {
     it('returns the home of each album containing the asset or its still, null for a local album', async () => {
       const { sut, ctx, ownerId, upsert } = await setup();

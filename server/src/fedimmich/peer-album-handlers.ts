@@ -11,6 +11,20 @@ import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 
+/** The local ID of a user held here: this instance's own user, or the shadow user of `instance`'s. */
+export const findHeldUser = async (
+  shadowUsers: ShadowUserRepository,
+  trx: Kysely<DB>,
+  instance: string,
+  userId: string,
+): Promise<string | undefined> => {
+  if (isThisInstance(instance)) {
+    return (await shadowUsers.isLocal(trx, userId)) ? userId : undefined;
+  }
+  const shadow = await shadowUsers.find(trx, instance, userId);
+  return shadow?.userId;
+};
+
 /** `album` and `member` lines and their removals, under the design's authority rule. A line that fails it is skipped. */
 @Injectable()
 export class PeerAlbumHandlers {
@@ -71,7 +85,7 @@ export class PeerAlbumHandlers {
         return skip('album not held');
       }
 
-      const userId = await this.findUser(trx, line);
+      const userId = await findHeldUser(this.shadowUsers, trx, line.instance, line.userId);
       if (!userId) {
         return skip('user not held');
       }
@@ -117,7 +131,7 @@ export class PeerAlbumHandlers {
         return skip('album not held');
       }
 
-      const userId = await this.findUser(trx, line);
+      const userId = await findHeldUser(this.shadowUsers, trx, line.instance, line.userId);
       if (!userId) {
         return skip('user not held');
       }
@@ -130,12 +144,4 @@ export class PeerAlbumHandlers {
       await this.remoteAlbums.removeMember(trx, albumId, userId);
     },
   };
-
-  private async findUser(trx: Kysely<DB>, { instance, userId }: MemberDeleteLine) {
-    if (isThisInstance(instance)) {
-      return (await this.shadowUsers.isLocal(trx, userId)) ? userId : undefined;
-    }
-    const shadow = await this.shadowUsers.find(trx, instance, userId);
-    return shadow?.userId;
-  }
 }

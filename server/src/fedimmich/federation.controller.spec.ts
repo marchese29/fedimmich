@@ -32,7 +32,7 @@ describe(FederationController.name, () => {
   const grants = { issue: vi.fn() };
   const instanceKeys = { getOrCreate: vi.fn() };
   const assetFiles = { getFileForGrant: vi.fn() };
-  const peerWrites = { updateAlbum: vi.fn() };
+  const peerWrites = { updateAlbum: vi.fn(), removeAssets: vi.fn(), removeMember: vi.fn(), updateMember: vi.fn() };
 
   const signed = async (
     method: 'GET' | 'POST',
@@ -42,6 +42,20 @@ describe(FederationController.name, () => {
       { method, url: `https://${host}${HELLO}`, body: body === undefined ? undefined : Buffer.from(body) },
       { name: signer, privateKey: key.privateKey },
     );
+
+  const sendWrite = async (method: 'POST' | 'PATCH', path: string, body: object) => {
+    const payload = JSON.stringify(body);
+    const server = request(ctx.getHttpServer());
+    const req = method === 'POST' ? server.post(path) : server.patch(path);
+    req.set('Content-Type', 'application/json');
+    req.set(
+      await signRequest(
+        { method, url: `https://a.example${path}`, body: Buffer.from(payload) },
+        { name: 'b.example', privateKey: key.privateKey },
+      ),
+    );
+    return req.send(payload);
+  };
 
   beforeAll(async () => {
     ctx = await controllerSetup(FederationController, [
@@ -64,7 +78,9 @@ describe(FederationController.name, () => {
     peerSync.stream.mockReset();
     grants.issue.mockReset();
     instanceKeys.getOrCreate.mockReset();
-    peerWrites.updateAlbum.mockReset();
+    for (const write of Object.values(peerWrites)) {
+      write.mockReset();
+    }
     ctx.reset();
     vi.unstubAllEnvs();
     vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
@@ -481,6 +497,59 @@ describe(FederationController.name, () => {
 
       expect(status).toBe(401);
       expect(peerWrites.updateAlbum).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('album removals and member roles', () => {
+    const ALBUM = '0b6a8bd5-6c7a-4a43-9a4c-1a1f5e0c2f11';
+    const USER = '6f0c3a52-2b1e-4d8e-9a77-0c5b1d2e3f40';
+    const member = { userId: USER, instance: 'c.example' };
+    const asset = { assetId: USER, assetInstance: 'c.example' };
+    const assets = `/federation/v1/albums/${ALBUM}/assets/remove`;
+    const removal = `/federation/v1/albums/${ALBUM}/members/remove`;
+    const members = `/federation/v1/albums/${ALBUM}/members`;
+
+    it('passes an asset removal on, and answers what the service does', async () => {
+      const write = { userId: USER, assets: [asset] };
+      peerWrites.removeAssets.mockResolvedValue([{ success: true }]);
+
+      const { status, body } = await sendWrite('POST', assets, write);
+
+      expect(status).toBe(200);
+      expect(body).toEqual([{ success: true }]);
+      expect(peerWrites.removeAssets).toHaveBeenCalledWith('b.example', ALBUM, write);
+    });
+
+    it('passes a member removal on', async () => {
+      const write = { userId: USER, member };
+
+      const { status } = await sendWrite('POST', removal, write);
+
+      expect(status).toBe(204);
+      expect(peerWrites.removeMember).toHaveBeenCalledWith('b.example', ALBUM, write);
+    });
+
+    it('passes a role change on', async () => {
+      const write = { userId: USER, member, role: 'editor' };
+
+      const { status } = await sendWrite('PATCH', members, write);
+
+      expect(status).toBe(204);
+      expect(peerWrites.updateMember).toHaveBeenCalledWith('b.example', ALBUM, write);
+    });
+
+    it.each([
+      ['no assets', 'POST', assets, { userId: USER, assets: [] }],
+      ['too many assets', 'POST', assets, { userId: USER, assets: Array.from({ length: 1001 }, () => asset) }],
+      ['a member without an instance', 'POST', removal, { userId: USER, member: { userId: USER } }],
+      ['ownership', 'PATCH', members, { userId: USER, member, role: 'owner' }],
+    ] as const)('refuses %s', async (_, method, path, body) => {
+      const { status } = await sendWrite(method, path, body);
+
+      expect(status).toBe(400);
+      expect(peerWrites.removeAssets).not.toHaveBeenCalled();
+      expect(peerWrites.removeMember).not.toHaveBeenCalled();
+      expect(peerWrites.updateMember).not.toHaveBeenCalled();
     });
   });
 
