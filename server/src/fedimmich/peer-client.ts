@@ -13,6 +13,7 @@ import {
   PEER_TIMEOUT_MS,
 } from 'src/fedimmich/federation-api.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
+import { AlbumWrite } from 'src/fedimmich/peer-write.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 
 const SILENCE_CODES = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
@@ -25,6 +26,8 @@ const wentSilent = (error: unknown): boolean => {
   }
   return false;
 };
+
+const asString = (value: unknown) => (typeof value === 'string' ? value : undefined);
 
 /** Base of every error the client raises for a failed exchange with a peer. */
 export class PeerError extends Error {}
@@ -40,14 +43,20 @@ export class NoGrantByPeerError extends PeerError {}
 export class NoFileByPeerError extends PeerError {}
 /** The peer did not accept the grant. */
 export class BadGrantByPeerError extends PeerError {}
+/** The peer's own checks refused a write. */
+export class WriteRefusedByPeerError extends PeerError {}
 /** The peer does not speak this API version. */
 export class PeerVersionError extends PeerError {}
+/** What an error answer said, when it was JSON. Federation errors carry a `code`; Immich's own errors do not. */
+export type PeerErrorAnswer = { message?: string; code?: string };
+
 /** The peer could not be reached, or answered with an error or a body that is not JSON. */
 export class PeerResponseError extends PeerError {
   constructor(
     message: string,
     public status?: number,
     options?: ErrorOptions,
+    public answer?: PeerErrorAnswer,
   ) {
     super(message, options);
   }
@@ -76,10 +85,11 @@ export interface Peer {
   sync(cursors: string[], signal?: AbortSignal): AsyncGenerator<unknown>;
   assetFile(assetId: string, file: string, grant: string, signal?: AbortSignal): Promise<PeerFile>;
   avatar(userId: string, signal?: AbortSignal): Promise<PeerFile>;
+  updateAlbum(albumId: string, write: AlbumWrite): Promise<void>;
 }
 
 /** With a `grant`, the instance need not be on the trusted-instance list. */
-type PeerRequest = { method: 'GET' | 'POST'; path: string; body?: unknown; grant?: string };
+type PeerRequest = { method: 'GET' | 'POST' | 'PATCH'; path: string; body?: unknown; grant?: string };
 
 /** Makes signed calls to the federation API of other instances. */
 @Injectable()
@@ -104,7 +114,13 @@ export class PeerClient {
       assetFile: (assetId, file, grant, signal) =>
         this.bytes(instance, { method: 'GET', path: `/assets/${assetId}/${file}`, grant }, signal),
       avatar: (userId, signal) => this.bytes(instance, { method: 'GET', path: `/users/${userId}/avatar` }, signal),
+      updateAlbum: (albumId, body) => this.write(instance, { method: 'PATCH', path: `/albums/${albumId}`, body }),
     };
+  }
+
+  /** A write is answered with no body. */
+  private async write(instance: string, request: PeerRequest): Promise<void> {
+    await this.send(instance, request, AbortSignal.timeout(PEER_TIMEOUT_MS));
   }
 
   private async call<T>(instance: string, request: PeerRequest, schema: z.ZodType<T>, thing: string): Promise<T> {
@@ -240,7 +256,7 @@ export class PeerClient {
       } catch {
         // Not JSON: the status alone is reported.
       }
-      const code = (parsed as { code?: unknown } | undefined)?.code;
+      const { code, message } = (parsed ?? {}) as { code?: unknown; message?: unknown };
       if (code === FederationErrorCode.NotListed) {
         throw new NotListedByPeerError(`${instance} does not list this instance`);
       }
@@ -256,7 +272,11 @@ export class PeerClient {
       if (code === FederationErrorCode.BadGrant) {
         throw new BadGrantByPeerError(`${instance} did not accept the grant (bad_grant)`);
       }
-      throw new PeerResponseError(`${instance} answered ${response.status}`, response.status);
+      if (code === FederationErrorCode.WriteRefused) {
+        throw new WriteRefusedByPeerError(`${instance} refused the write (write_refused)`);
+      }
+      const answer = parsed === undefined ? undefined : { message: asString(message), code: asString(code) };
+      throw new PeerResponseError(`${instance} answered ${response.status}`, response.status, undefined, answer);
     }
     return response;
   }
