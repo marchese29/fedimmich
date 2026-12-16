@@ -2,7 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { ExpressionBuilder, Insertable, Kysely, sql } from 'kysely';
 import { createHash } from 'node:crypto';
 import { ChecksumAlgorithm } from 'src/enum.js';
+import { thisInstanceName } from 'src/fedimmich/config.js';
 import { notRemote } from 'src/fedimmich/not-remote.js';
+import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
@@ -52,14 +54,15 @@ export class RemoteAssetRepository {
     return row?.assetId;
   }
 
-  /** The instance and ID there of a remote asset; nothing for any other asset. */
-  async getRef(db: Kysely<DB>, localId: string): Promise<{ instance: string; remoteId: string } | undefined> {
-    return db
+  /** The asset as other instances know it; an asset of this instance is under its own ID. */
+  async getRef(db: Kysely<DB>, localId: string): Promise<RemoteRef> {
+    const ref = await db
       .withTables<Tables>()
       .selectFrom(TABLE)
       .select(['instance', 'remoteId'])
       .where('assetId', '=', localId)
       .executeTakeFirst();
+    return ref ?? { instance: thisInstanceName(), remoteId: localId };
   }
 
   /** True when `localId` is an asset whose original is on this instance. */

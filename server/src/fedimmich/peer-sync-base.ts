@@ -9,6 +9,9 @@ export type Tables = {
 
 export type FedimmichDB = DB & Tables;
 
+/** An object as its home knows it: the home instance, and the object's ID there. */
+export type RemoteRef = { instance: string; remoteId: string };
+
 export type PeerSyncRange = { nowId: string; after?: string };
 
 export type PeerSyncBackfill = { nowId: string; albumId: string; upTo: string; after?: string };

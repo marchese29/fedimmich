@@ -7,7 +7,7 @@ import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js'
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 
-const HOME = { home: 'a.example', remoteId: 'album' };
+const HOME = { instance: 'a.example', remoteId: 'album' };
 
 describe(AlbumWriteRouter.name, () => {
   const router = new AlbumWriteRouter(
