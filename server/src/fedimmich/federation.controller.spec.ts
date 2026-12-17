@@ -32,7 +32,12 @@ describe(FederationController.name, () => {
   const grants = { issue: vi.fn() };
   const instanceKeys = { getOrCreate: vi.fn() };
   const assetFiles = { getFileForGrant: vi.fn() };
-  const peerWrites = { updateAlbum: vi.fn(), removeAssets: vi.fn(), removeMember: vi.fn(), updateMember: vi.fn() };
+  const peerWrites = {
+    updateAlbum: vi.fn(),
+    removeAlbumAssets: vi.fn(),
+    removeAlbumMember: vi.fn(),
+    updateAlbumMember: vi.fn(),
+  };
 
   const signed = async (
     method: 'GET' | 'POST',
@@ -515,7 +520,7 @@ describe(FederationController.name, () => {
       const { status } = await sendWrite('POST', assets, write);
 
       expect(status).toBe(204);
-      expect(peerWrites.removeAssets).toHaveBeenCalledWith('b.example', ALBUM, write);
+      expect(peerWrites.removeAlbumAssets).toHaveBeenCalledWith('b.example', ALBUM, write);
     });
 
     it('passes a member removal on', async () => {
@@ -524,7 +529,7 @@ describe(FederationController.name, () => {
       const { status } = await sendWrite('POST', removal, write);
 
       expect(status).toBe(204);
-      expect(peerWrites.removeMember).toHaveBeenCalledWith('b.example', ALBUM, write);
+      expect(peerWrites.removeAlbumMember).toHaveBeenCalledWith('b.example', ALBUM, write);
     });
 
     it('passes a role change on', async () => {
@@ -533,7 +538,7 @@ describe(FederationController.name, () => {
       const { status } = await sendWrite('PATCH', members, write);
 
       expect(status).toBe(204);
-      expect(peerWrites.updateMember).toHaveBeenCalledWith('b.example', ALBUM, write);
+      expect(peerWrites.updateAlbumMember).toHaveBeenCalledWith('b.example', ALBUM, write);
     });
 
     it.each([
@@ -545,9 +550,9 @@ describe(FederationController.name, () => {
       const { status } = await sendWrite(method, path, body);
 
       expect(status).toBe(400);
-      expect(peerWrites.removeAssets).not.toHaveBeenCalled();
-      expect(peerWrites.removeMember).not.toHaveBeenCalled();
-      expect(peerWrites.updateMember).not.toHaveBeenCalled();
+      expect(peerWrites.removeAlbumAssets).not.toHaveBeenCalled();
+      expect(peerWrites.removeAlbumMember).not.toHaveBeenCalled();
+      expect(peerWrites.updateAlbumMember).not.toHaveBeenCalled();
     });
   });
 

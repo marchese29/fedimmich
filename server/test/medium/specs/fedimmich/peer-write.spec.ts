@@ -221,11 +221,11 @@ describe(PeerWriteService.name, () => {
     });
   });
 
-  describe('removeAssets', () => {
+  describe('removeAlbumAssets', () => {
     it("removes a local asset and another instance's", async () => {
       const { sut, album, bobId, photo, remoteId, assetIds } = await setup();
 
-      await sut.removeAssets(PEER, album.id, {
+      await sut.removeAlbumAssets(PEER, album.id, {
         userId: bobId,
         assets: [
           { assetId: photo.id, assetInstance: THIS },
@@ -239,7 +239,7 @@ describe(PeerWriteService.name, () => {
     it('skips an asset not held', async () => {
       const { sut, album, bobId, photo, remote, assetIds } = await setup();
 
-      await sut.removeAssets(PEER, album.id, {
+      await sut.removeAlbumAssets(PEER, album.id, {
         userId: bobId,
         assets: [
           { assetId: randomUUID(), assetInstance: THIRD },
@@ -254,7 +254,10 @@ describe(PeerWriteService.name, () => {
       const { sut, album, bobId } = await setup(AlbumUserRole.Viewer);
 
       await expect(
-        sut.removeAssets(PEER, album.id, { userId: bobId, assets: [{ assetId: randomUUID(), assetInstance: THIRD }] }),
+        sut.removeAlbumAssets(PEER, album.id, {
+          userId: bobId,
+          assets: [{ assetId: randomUUID(), assetInstance: THIRD }],
+        }),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -262,7 +265,10 @@ describe(PeerWriteService.name, () => {
       const { sut, album, bobId, photo, remote, read } = await setup();
       await db.updateTable('album').set({ albumThumbnailAssetId: photo.id }).where('id', '=', album.id).execute();
 
-      await sut.removeAssets(PEER, album.id, { userId: bobId, assets: [{ assetId: photo.id, assetInstance: THIS }] });
+      await sut.removeAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [{ assetId: photo.id, assetInstance: THIS }],
+      });
 
       await expect(read()).resolves.toMatchObject({ albumThumbnailAssetId: remote.id });
     });
@@ -271,17 +277,17 @@ describe(PeerWriteService.name, () => {
       const { sut, album, bobId, photo, assetIds } = await setup(AlbumUserRole.Viewer);
 
       await expect(
-        sut.removeAssets(PEER, album.id, { userId: bobId, assets: [{ assetId: photo.id, assetInstance: THIS }] }),
+        sut.removeAlbumAssets(PEER, album.id, { userId: bobId, assets: [{ assetId: photo.id, assetInstance: THIS }] }),
       ).rejects.toThrow(BadRequestException);
       await expect(assetIds()).resolves.toHaveLength(2);
     });
   });
 
-  describe('removeMember', () => {
+  describe('removeAlbumMember', () => {
     it('lets a user leave', async () => {
       const { sut, album, bob, bobId, roles } = await setup(AlbumUserRole.Viewer);
 
-      await sut.removeMember(PEER, album.id, { userId: bobId, member: { userId: bobId, instance: PEER } });
+      await sut.removeAlbumMember(PEER, album.id, { userId: bobId, member: { userId: bobId, instance: PEER } });
 
       await expect(roles()).resolves.not.toHaveProperty(bob);
     });
@@ -290,7 +296,7 @@ describe(PeerWriteService.name, () => {
       const { sut, album, bobId, carol, carolId, roles, addCarol } = await setup();
       await addCarol();
 
-      await sut.removeMember(PEER, album.id, { userId: bobId, member: { userId: carolId, instance: THIRD } });
+      await sut.removeAlbumMember(PEER, album.id, { userId: bobId, member: { userId: carolId, instance: THIRD } });
 
       await expect(roles()).resolves.not.toHaveProperty(carol);
     });
@@ -300,7 +306,7 @@ describe(PeerWriteService.name, () => {
       await addCarol();
 
       await expect(
-        sut.removeMember(PEER, album.id, { userId: bobId, member: { userId: carolId, instance: THIRD } }),
+        sut.removeAlbumMember(PEER, album.id, { userId: bobId, member: { userId: carolId, instance: THIRD } }),
       ).rejects.toThrow(BadRequestException);
       await expect(roles()).resolves.toHaveProperty(carol);
     });
@@ -309,7 +315,7 @@ describe(PeerWriteService.name, () => {
       const { sut, album, dan, bobId, roles } = await setup();
 
       await expect(
-        sut.removeMember(PEER, album.id, { userId: bobId, member: { userId: dan.id, instance: THIS } }),
+        sut.removeAlbumMember(PEER, album.id, { userId: bobId, member: { userId: dan.id, instance: THIS } }),
       ).rejects.toThrow(new BadRequestException('Cannot remove the last album owner'));
       await expect(roles()).resolves.toHaveProperty(dan.id, AlbumUserRole.Owner);
     });
@@ -318,17 +324,17 @@ describe(PeerWriteService.name, () => {
       const { sut, album, bobId } = await setup();
 
       await expect(
-        sut.removeMember(PEER, album.id, { userId: bobId, member: { userId: randomUUID(), instance: THIRD } }),
+        sut.removeAlbumMember(PEER, album.id, { userId: bobId, member: { userId: randomUUID(), instance: THIRD } }),
       ).rejects.toThrow(WriteRefusedException);
     });
   });
 
-  describe('updateMember', () => {
+  describe('updateAlbumMember', () => {
     it("lets an editor change a member's role", async () => {
       const { sut, album, bobId, carol, carolId, roles, addCarol } = await setup();
       await addCarol();
 
-      await sut.updateMember(PEER, album.id, {
+      await sut.updateAlbumMember(PEER, album.id, {
         userId: bobId,
         member: { userId: carolId, instance: THIRD },
         role: AlbumUserRole.Editor,
@@ -342,7 +348,7 @@ describe(PeerWriteService.name, () => {
       await addCarol();
 
       await expect(
-        sut.updateMember(PEER, album.id, {
+        sut.updateAlbumMember(PEER, album.id, {
           userId: bobId,
           member: { userId: carolId, instance: THIRD },
           role: AlbumUserRole.Editor,
@@ -355,7 +361,7 @@ describe(PeerWriteService.name, () => {
       const { sut, album, dan, bobId, roles } = await setup();
 
       await expect(
-        sut.updateMember(PEER, album.id, {
+        sut.updateAlbumMember(PEER, album.id, {
           userId: bobId,
           member: { userId: dan.id, instance: THIS },
           role: AlbumUserRole.Viewer,

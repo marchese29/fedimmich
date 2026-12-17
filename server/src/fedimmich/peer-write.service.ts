@@ -49,7 +49,7 @@ export class PeerWriteService {
   }
 
   /** An asset not held here is skipped, as one that is not in the album is. */
-  async removeAssets(peer: string, albumId: string, write: AlbumAssetsRemove): Promise<void> {
+  async removeAlbumAssets(peer: string, albumId: string, write: AlbumAssetsRemove): Promise<void> {
     const auth = await this.writer(peer, albumId, write.userId);
     const ids = await this.remoteAssets.findHeld(
       this.db,
@@ -59,13 +59,13 @@ export class PeerWriteService {
     await this.albums.removeAssets(auth, albumId, { ids });
   }
 
-  async removeMember(peer: string, albumId: string, write: AlbumMemberRemove): Promise<void> {
+  async removeAlbumMember(peer: string, albumId: string, write: AlbumMemberRemove): Promise<void> {
     const auth = await this.writer(peer, albumId, write.userId);
     const userId = await this.heldUser(write.member, this.refusal(peer, albumId));
     await this.albums.removeUser(auth, albumId, userId);
   }
 
-  async updateMember(peer: string, albumId: string, write: AlbumMemberUpdate): Promise<void> {
+  async updateAlbumMember(peer: string, albumId: string, write: AlbumMemberUpdate): Promise<void> {
     const auth = await this.writer(peer, albumId, write.userId);
     const userId = await this.heldUser(write.member, this.refusal(peer, albumId));
     await this.albums.updateUser(auth, albumId, userId, { role: write.role });

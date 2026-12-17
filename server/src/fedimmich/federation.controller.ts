@@ -96,21 +96,21 @@ export class FederationController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @FederationRoute()
   removeAlbumAssets(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumAssetsRemoveDto) {
-    return this.peerWrites.removeAssets(peer, id, body);
+    return this.peerWrites.removeAlbumAssets(peer, id, body);
   }
 
   @Post('v1/albums/:id/members/remove')
   @HttpCode(HttpStatus.NO_CONTENT)
   @FederationRoute()
   removeAlbumMember(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumMemberRemoveDto) {
-    return this.peerWrites.removeMember(peer, id, body);
+    return this.peerWrites.removeAlbumMember(peer, id, body);
   }
 
   @Patch('v1/albums/:id/members')
   @HttpCode(HttpStatus.NO_CONTENT)
   @FederationRoute()
   updateAlbumMember(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumMemberUpdateDto) {
-    return this.peerWrites.updateMember(peer, id, body);
+    return this.peerWrites.updateAlbumMember(peer, id, body);
   }
 
   // Without the resolver, so a remote path is never fetched for the caller.
