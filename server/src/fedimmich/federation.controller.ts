@@ -93,7 +93,7 @@ export class FederationController {
 
   // Removals are POSTs, since a DELETE body has no defined meaning.
   @Post('v1/albums/:id/assets/remove')
-  @HttpCode(HttpStatus.OK)
+  @HttpCode(HttpStatus.NO_CONTENT)
   @FederationRoute()
   removeAlbumAssets(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumAssetsRemoveDto) {
     return this.peerWrites.removeAssets(peer, id, body);

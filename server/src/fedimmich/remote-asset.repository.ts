@@ -54,48 +54,37 @@ export class RemoteAssetRepository {
     return row?.assetId;
   }
 
-  /** The local ID of each asset held here, in the order of `refs`: this instance's own, or a remote asset. */
-  async findHeld(db: Kysely<DB>, refs: RemoteRef[]): Promise<(string | undefined)[]> {
-    const own = refs.filter(({ instance }) => isThisInstance(instance));
+  /** The local IDs of the assets in `refs` held here: this instance's own, and remote assets. */
+  async findHeld(db: Kysely<DB>, refs: RemoteRef[]): Promise<string[]> {
+    if (refs.length === 0) {
+      return [];
+    }
+    const own = refs.filter(({ instance }) => isThisInstance(instance)).map(({ remoteId }) => remoteId);
     const remote = refs.filter(({ instance }) => !isThisInstance(instance));
 
-    const local =
-      own.length === 0
-        ? []
-        : await db
-            .selectFrom('asset')
-            .select('id')
-            .where(
-              'id',
+    // A union rather than a join with `or`, so each half keeps its index.
+    const rows = await db
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .select('assetId as id')
+      .where(({ eb, refTuple, tuple, lit }) =>
+        remote.length === 0
+          ? lit(false)
+          : eb(
+              refTuple('instance', 'remoteId'),
               'in',
-              own.map(({ remoteId }) => remoteId),
-            )
-            .where(notRemote('asset.originalPath'))
-            .execute();
-    const rows =
-      remote.length === 0
-        ? []
-        : await db
-            .withTables<Tables>()
-            .selectFrom(TABLE)
-            .select(['assetId', 'instance', 'remoteId'])
-            .where(({ eb, refTuple, tuple }) =>
-              eb(
-                refTuple('instance', 'remoteId'),
-                'in',
-                remote.map(({ instance, remoteId }) => tuple(instance, remoteId)),
-              ),
-            )
-            .execute();
-
-    const localIds = new Set(local.map(({ id }) => id));
-    const remoteIds = new Map(rows.map((row) => [`${row.instance}/${row.remoteId}`, row.assetId]));
-    return refs.map(({ instance, remoteId }) => {
-      if (isThisInstance(instance)) {
-        return localIds.has(remoteId) ? remoteId : undefined;
-      }
-      return remoteIds.get(`${instance}/${remoteId}`);
-    });
+              remote.map(({ instance, remoteId }) => tuple(instance, remoteId)),
+            ),
+      )
+      .unionAll((eb) =>
+        eb
+          .selectFrom('asset')
+          .select('asset.id')
+          .where((eb) => (own.length === 0 ? eb.lit(false) : eb('asset.id', 'in', own)))
+          .where(notRemote('asset.originalPath')),
+      )
+      .execute();
+    return rows.map(({ id }) => id);
   }
 
   /** The asset as other instances know it; an asset of this instance is under its own ID. */

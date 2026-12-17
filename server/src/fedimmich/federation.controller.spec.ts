@@ -509,14 +509,12 @@ describe(FederationController.name, () => {
     const removal = `/federation/v1/albums/${ALBUM}/members/remove`;
     const members = `/federation/v1/albums/${ALBUM}/members`;
 
-    it('passes an asset removal on, and answers what the service does', async () => {
+    it('passes an asset removal on', async () => {
       const write = { userId: USER, assets: [asset] };
-      peerWrites.removeAssets.mockResolvedValue([{ success: true }]);
 
-      const { status, body } = await sendWrite('POST', assets, write);
+      const { status } = await sendWrite('POST', assets, write);
 
-      expect(status).toBe(200);
-      expect(body).toEqual([{ success: true }]);
+      expect(status).toBe(204);
       expect(peerWrites.removeAssets).toHaveBeenCalledWith('b.example', ALBUM, write);
     });
 

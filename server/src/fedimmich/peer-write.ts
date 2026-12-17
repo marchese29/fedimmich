@@ -1,6 +1,5 @@
 import { createZodDto } from 'nestjs-zod';
 import z from 'zod';
-import { BulkIdErrorReason } from 'src/dtos/asset-ids.response.dto.js';
 import { AlbumUserRole, AssetOrder } from 'src/enum.js';
 import { isValidPeer } from 'src/fedimmich/uri.js';
 
@@ -41,14 +40,6 @@ export const AlbumAssetsRemoveSchema = z.object({
 export type AlbumAssetsRemove = z.infer<typeof AlbumAssetsRemoveSchema>;
 
 export class AlbumAssetsRemoveDto extends createZodDto(AlbumAssetsRemoveSchema) {}
-
-/** One per asset of the request, in its order. */
-export const AssetWriteResultSchema = z.object({
-  success: z.boolean(),
-  error: z.enum(BulkIdErrorReason).optional(),
-});
-
-export type AssetWriteResult = z.infer<typeof AssetWriteResultSchema>;
 
 const MemberSchema = z.object({ userId: z.uuid(), instance: InstanceSchema });
 

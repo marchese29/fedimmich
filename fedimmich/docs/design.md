@@ -573,9 +573,9 @@ relayed through another member's instance.
   the peer unchanged and carries no federation `code`; the member side
   shows a 4xx without a code to the user as a refusal, with its message.
   Any other failure means the home could not be reached (502).
-- Removing assets is answered per asset, and one request names at most
-  1000. A larger selection takes several requests, and a failure
-  part-way keeps what was already removed.
+- One request to remove assets names at most 1000. A larger selection
+  takes several requests, and a failure part-way keeps what was already
+  removed. The home skips an asset it does not hold.
 - The decision "this album's home is a peer, call it instead of writing
   locally" is made in one place, not per endpoint.
 - **Writes to an asset itself** (edit, delete) are refused unless the
