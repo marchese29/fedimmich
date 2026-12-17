@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ExpressionBuilder, Insertable, Kysely, sql } from 'kysely';
 import { createHash } from 'node:crypto';
 import { ChecksumAlgorithm } from 'src/enum.js';
-import { thisInstanceName } from 'src/fedimmich/config.js';
+import { isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
 import { notRemote } from 'src/fedimmich/not-remote.js';
 import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
@@ -52,6 +52,39 @@ export class RemoteAssetRepository {
       .where('remoteId', '=', remoteId)
       .executeTakeFirst();
     return row?.assetId;
+  }
+
+  /** The local IDs of the assets in `refs` held here: this instance's own, and remote assets. */
+  async findHeld(db: Kysely<DB>, refs: RemoteRef[]): Promise<string[]> {
+    if (refs.length === 0) {
+      return [];
+    }
+    const own = refs.filter(({ instance }) => isThisInstance(instance)).map(({ remoteId }) => remoteId);
+    const remote = refs.filter(({ instance }) => !isThisInstance(instance));
+
+    // A union rather than a join with `or`, so each half keeps its index.
+    const rows = await db
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .select('assetId as id')
+      .where(({ eb, refTuple, tuple, lit }) =>
+        remote.length === 0
+          ? lit(false)
+          : eb(
+              refTuple('instance', 'remoteId'),
+              'in',
+              remote.map(({ instance, remoteId }) => tuple(instance, remoteId)),
+            ),
+      )
+      .unionAll((eb) =>
+        eb
+          .selectFrom('asset')
+          .select('asset.id')
+          .where((eb) => (own.length === 0 ? eb.lit(false) : eb('asset.id', 'in', own)))
+          .where(notRemote('asset.originalPath')),
+      )
+      .execute();
+    return rows.map(({ id }) => id);
   }
 
   /** The asset as other instances know it; an asset of this instance is under its own ID. */

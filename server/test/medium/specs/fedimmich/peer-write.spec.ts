@@ -8,8 +8,10 @@ import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js'
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
+import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -36,9 +38,10 @@ beforeEach(() => {
 const setup = async (role = AlbumUserRole.Editor) => {
   const { sut: albums, ctx } = newMediumService(AlbumService, {
     database: db,
-    real: [AccessRepository, AlbumRepository, AssetRepository, UserRepository],
-    mock: [LoggingRepository],
+    real: [AccessRepository, AlbumRepository, AlbumUserRepository, AssetRepository, UserRepository],
+    mock: [EventRepository, LoggingRepository],
   });
+  ctx.getMock(EventRepository).emit.mockResolvedValue();
   const sut = new PeerWriteService(
     db,
     new UserRepository(db),
@@ -51,7 +54,8 @@ const setup = async (role = AlbumUserRole.Editor) => {
 
   const bobId = randomUUID();
   const bob = await insertShadowUser(db, { instance: PEER, remoteId: bobId, name: 'Bob' });
-  const carol = await insertShadowUser(db, { instance: THIRD, name: 'Carol' });
+  const carolId = randomUUID();
+  const carol = await insertShadowUser(db, { instance: THIRD, remoteId: carolId, name: 'Carol' });
   const { user: dan } = await ctx.newUser();
   const { asset: photo } = await ctx.newAsset({ ownerId: dan.id });
   const { asset: remote } = await ctx.newAsset({
@@ -69,7 +73,34 @@ const setup = async (role = AlbumUserRole.Editor) => {
       .where('id', '=', album.id)
       .executeTakeFirstOrThrow();
 
-  return { sut, ctx, album, dan, bob, bobId, photo, remote, remoteId, read };
+  const assetIds = async () => {
+    const rows = await db.selectFrom('album_asset').select('assetId').where('albumId', '=', album.id).execute();
+    return rows.map(({ assetId }) => assetId).toSorted();
+  };
+  const roles = async () => {
+    const rows = await db.selectFrom('album_user').select(['userId', 'role']).where('albumId', '=', album.id).execute();
+    return Object.fromEntries(rows.map(({ userId, role }) => [userId, role]));
+  };
+  const addCarol = (value = AlbumUserRole.Viewer) =>
+    ctx.newAlbumUser({ albumId: album.id, userId: carol, role: value });
+
+  return {
+    sut,
+    ctx,
+    album,
+    dan,
+    bob,
+    bobId,
+    carol,
+    carolId,
+    photo,
+    remote,
+    remoteId,
+    read,
+    assetIds,
+    roles,
+    addCarol,
+  };
 };
 
 describe(PeerWriteService.name, () => {
@@ -187,6 +218,156 @@ describe(PeerWriteService.name, () => {
       await expect(
         sut.updateAlbum(PEER, album.id, { userId: bobId, thumbnailAssetId: asset.id, thumbnailAssetInstance: THIS }),
       ).rejects.toThrow(new BadRequestException('Invalid album thumbnail'));
+    });
+  });
+
+  describe('removeAlbumAssets', () => {
+    it("removes a local asset and another instance's", async () => {
+      const { sut, album, bobId, photo, remoteId, assetIds } = await setup();
+
+      await sut.removeAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [
+          { assetId: photo.id, assetInstance: THIS },
+          { assetId: remoteId, assetInstance: THIRD },
+        ],
+      });
+
+      await expect(assetIds()).resolves.toEqual([]);
+    });
+
+    it('skips an asset not held', async () => {
+      const { sut, album, bobId, photo, remote, assetIds } = await setup();
+
+      await sut.removeAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [
+          { assetId: randomUUID(), assetInstance: THIRD },
+          { assetId: photo.id, assetInstance: THIS },
+        ],
+      });
+
+      await expect(assetIds()).resolves.toEqual([remote.id]);
+    });
+
+    it('refuses a viewer even when no asset named is held', async () => {
+      const { sut, album, bobId } = await setup(AlbumUserRole.Viewer);
+
+      await expect(
+        sut.removeAlbumAssets(PEER, album.id, {
+          userId: bobId,
+          assets: [{ assetId: randomUUID(), assetInstance: THIRD }],
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('picks another cover when the cover is removed', async () => {
+      const { sut, album, bobId, photo, remote, read } = await setup();
+      await db.updateTable('album').set({ albumThumbnailAssetId: photo.id }).where('id', '=', album.id).execute();
+
+      await sut.removeAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [{ assetId: photo.id, assetInstance: THIS }],
+      });
+
+      await expect(read()).resolves.toMatchObject({ albumThumbnailAssetId: remote.id });
+    });
+
+    it("passes on Immich's refusal of a viewer", async () => {
+      const { sut, album, bobId, photo, assetIds } = await setup(AlbumUserRole.Viewer);
+
+      await expect(
+        sut.removeAlbumAssets(PEER, album.id, { userId: bobId, assets: [{ assetId: photo.id, assetInstance: THIS }] }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(assetIds()).resolves.toHaveLength(2);
+    });
+  });
+
+  describe('removeAlbumMember', () => {
+    it('lets a user leave', async () => {
+      const { sut, album, bob, bobId, roles } = await setup(AlbumUserRole.Viewer);
+
+      await sut.removeAlbumMember(PEER, album.id, { userId: bobId, member: { userId: bobId, instance: PEER } });
+
+      await expect(roles()).resolves.not.toHaveProperty(bob);
+    });
+
+    it('lets an editor remove a member of a third instance', async () => {
+      const { sut, album, bobId, carol, carolId, roles, addCarol } = await setup();
+      await addCarol();
+
+      await sut.removeAlbumMember(PEER, album.id, { userId: bobId, member: { userId: carolId, instance: THIRD } });
+
+      await expect(roles()).resolves.not.toHaveProperty(carol);
+    });
+
+    it('does not let a viewer remove a member', async () => {
+      const { sut, album, bobId, carol, carolId, roles, addCarol } = await setup(AlbumUserRole.Viewer);
+      await addCarol();
+
+      await expect(
+        sut.removeAlbumMember(PEER, album.id, { userId: bobId, member: { userId: carolId, instance: THIRD } }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(roles()).resolves.toHaveProperty(carol);
+    });
+
+    it('does not remove the owner', async () => {
+      const { sut, album, dan, bobId, roles } = await setup();
+
+      await expect(
+        sut.removeAlbumMember(PEER, album.id, { userId: bobId, member: { userId: dan.id, instance: THIS } }),
+      ).rejects.toThrow(new BadRequestException('Cannot remove the last album owner'));
+      await expect(roles()).resolves.toHaveProperty(dan.id, AlbumUserRole.Owner);
+    });
+
+    it('refuses a member that is not held', async () => {
+      const { sut, album, bobId } = await setup();
+
+      await expect(
+        sut.removeAlbumMember(PEER, album.id, { userId: bobId, member: { userId: randomUUID(), instance: THIRD } }),
+      ).rejects.toThrow(WriteRefusedException);
+    });
+  });
+
+  describe('updateAlbumMember', () => {
+    it("lets an editor change a member's role", async () => {
+      const { sut, album, bobId, carol, carolId, roles, addCarol } = await setup();
+      await addCarol();
+
+      await sut.updateAlbumMember(PEER, album.id, {
+        userId: bobId,
+        member: { userId: carolId, instance: THIRD },
+        role: AlbumUserRole.Editor,
+      });
+
+      await expect(roles()).resolves.toHaveProperty(carol, AlbumUserRole.Editor);
+    });
+
+    it('does not let a viewer change a role', async () => {
+      const { sut, album, bobId, carol, carolId, roles, addCarol } = await setup(AlbumUserRole.Viewer);
+      await addCarol();
+
+      await expect(
+        sut.updateAlbumMember(PEER, album.id, {
+          userId: bobId,
+          member: { userId: carolId, instance: THIRD },
+          role: AlbumUserRole.Editor,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(roles()).resolves.toHaveProperty(carol, AlbumUserRole.Viewer);
+    });
+
+    it("does not change the owner's role", async () => {
+      const { sut, album, dan, bobId, roles } = await setup();
+
+      await expect(
+        sut.updateAlbumMember(PEER, album.id, {
+          userId: bobId,
+          member: { userId: dan.id, instance: THIS },
+          role: AlbumUserRole.Viewer,
+        }),
+      ).rejects.toThrow(new BadRequestException('User is owner'));
+      await expect(roles()).resolves.toHaveProperty(dan.id, AlbumUserRole.Owner);
     });
   });
 });

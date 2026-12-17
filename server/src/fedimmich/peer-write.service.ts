@@ -4,8 +4,9 @@ import { InjectKysely } from 'nestjs-kysely';
 import z from 'zod';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { WriteRefusedException } from 'src/fedimmich/federation-api.js';
+import { findHeldUser } from 'src/fedimmich/peer-album-handlers.js';
 import { findHeldAsset } from 'src/fedimmich/peer-asset-handlers.js';
-import { AlbumWrite } from 'src/fedimmich/peer-write.js';
+import { AlbumAssetsRemove, AlbumMemberRemove, AlbumMemberUpdate, AlbumWrite } from 'src/fedimmich/peer-write.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
@@ -32,11 +33,10 @@ export class PeerWriteService {
   }
 
   async updateAlbum(peer: string, albumId: string, write: AlbumWrite): Promise<void> {
-    const refuse = this.refusal(peer, albumId);
-    const auth = await this.actingUser(peer, write.userId, refuse);
-    await this.checkHome(albumId, refuse);
+    const auth = await this.writer(peer, albumId, write.userId);
     const { thumbnailAssetId: id, thumbnailAssetInstance: instance } = write;
-    const albumThumbnailAssetId = id && instance ? await this.heldAsset(instance, id, refuse) : undefined;
+    const albumThumbnailAssetId =
+      id && instance ? await this.heldAsset(instance, id, this.refusal(peer, albumId)) : undefined;
 
     // Immich's own refusal reaches the peer unchanged.
     await this.albums.update(auth, albumId, {
@@ -48,12 +48,48 @@ export class PeerWriteService {
     });
   }
 
+  /** An asset not held here is skipped, as one that is not in the album is. */
+  async removeAlbumAssets(peer: string, albumId: string, write: AlbumAssetsRemove): Promise<void> {
+    const auth = await this.writer(peer, albumId, write.userId);
+    const ids = await this.remoteAssets.findHeld(
+      this.db,
+      write.assets.map(({ assetId, assetInstance }) => ({ instance: assetInstance, remoteId: assetId })),
+    );
+    // Even with no IDs, so that the album's own permission check runs.
+    await this.albums.removeAssets(auth, albumId, { ids });
+  }
+
+  async removeAlbumMember(peer: string, albumId: string, write: AlbumMemberRemove): Promise<void> {
+    const auth = await this.writer(peer, albumId, write.userId);
+    const userId = await this.heldUser(write.member, this.refusal(peer, albumId));
+    await this.albums.removeUser(auth, albumId, userId);
+  }
+
+  async updateAlbumMember(peer: string, albumId: string, write: AlbumMemberUpdate): Promise<void> {
+    const auth = await this.writer(peer, albumId, write.userId);
+    const userId = await this.heldUser(write.member, this.refusal(peer, albumId));
+    await this.albums.updateUser(auth, albumId, userId, { role: write.role });
+  }
+
   /** Every refusal is the same `WriteRefusedException`; the reason is only logged. */
   private refusal(peer: string, albumId: string): Refuse {
     return (reason) => {
       this.logger.warn(`Refused ${peer} a write to album ${albumId}: ${reason}`);
       throw new WriteRefusedException();
     };
+  }
+
+  /** The peer's user a write acts as, on an album of this instance. */
+  private async writer(peer: string, albumId: string, userId: string): Promise<AuthDto> {
+    const refuse = this.refusal(peer, albumId);
+    const auth = await this.actingUser(peer, userId, refuse);
+    await this.checkHome(albumId, refuse);
+    return auth;
+  }
+
+  private async heldUser({ instance, userId }: { instance: string; userId: string }, refuse: Refuse): Promise<string> {
+    const localId = await findHeldUser(this.shadowUsers, this.db, instance, userId);
+    return localId ?? refuse(`no user ${userId} of ${instance}`);
   }
 
   private async actingUser(peer: string, userId: string, refuse: Refuse): Promise<AuthDto> {

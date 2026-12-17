@@ -25,7 +25,12 @@ import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { SyncRequestDto } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
-import { AlbumWriteDto } from 'src/fedimmich/peer-write.js';
+import {
+  AlbumAssetsRemoveDto,
+  AlbumMemberRemoveDto,
+  AlbumMemberUpdateDto,
+  AlbumWriteDto,
+} from 'src/fedimmich/peer-write.js';
 import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -84,6 +89,28 @@ export class FederationController {
   @FederationRoute()
   updateAlbum(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumWriteDto) {
     return this.peerWrites.updateAlbum(peer, id, body);
+  }
+
+  // Removals are POSTs, since a DELETE body has no defined meaning.
+  @Post('v1/albums/:id/assets/remove')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @FederationRoute()
+  removeAlbumAssets(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumAssetsRemoveDto) {
+    return this.peerWrites.removeAlbumAssets(peer, id, body);
+  }
+
+  @Post('v1/albums/:id/members/remove')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @FederationRoute()
+  removeAlbumMember(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumMemberRemoveDto) {
+    return this.peerWrites.removeAlbumMember(peer, id, body);
+  }
+
+  @Patch('v1/albums/:id/members')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @FederationRoute()
+  updateAlbumMember(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumMemberUpdateDto) {
+    return this.peerWrites.updateAlbumMember(peer, id, body);
   }
 
   // Without the resolver, so a remote path is never fetched for the caller.
