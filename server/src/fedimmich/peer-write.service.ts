@@ -2,18 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import z from 'zod';
-import { BulkIdErrorReason } from 'src/dtos/asset-ids.response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { WriteRefusedException } from 'src/fedimmich/federation-api.js';
 import { findHeldUser } from 'src/fedimmich/peer-album-handlers.js';
 import { findHeldAsset } from 'src/fedimmich/peer-asset-handlers.js';
-import {
-  AlbumAssetsRemove,
-  AlbumMemberRemove,
-  AlbumMemberUpdate,
-  AlbumWrite,
-  AssetWriteResult,
-} from 'src/fedimmich/peer-write.js';
+import { AlbumAssetsRemove, AlbumMemberRemove, AlbumMemberUpdate, AlbumWrite } from 'src/fedimmich/peer-write.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
@@ -55,26 +48,15 @@ export class PeerWriteService {
     });
   }
 
-  /** An asset not held here is `not_found`, as one that is not in the album is. */
-  async removeAssets(peer: string, albumId: string, write: AlbumAssetsRemove): Promise<AssetWriteResult[]> {
+  /** An asset not held here is skipped, as one that is not in the album is. */
+  async removeAssets(peer: string, albumId: string, write: AlbumAssetsRemove): Promise<void> {
     const auth = await this.writer(peer, albumId, write.userId);
-    const held = await this.remoteAssets.findHeld(
+    const ids = await this.remoteAssets.findHeld(
       this.db,
       write.assets.map(({ assetId, assetInstance }) => ({ instance: assetInstance, remoteId: assetId })),
     );
-
-    const ids = held.filter((id) => id !== undefined);
-    const results = ids.length > 0 ? await this.albums.removeAssets(auth, albumId, { ids }) : [];
-
-    // Immich answers one result per ID, in order.
-    let next = 0;
-    return held.map((id) => {
-      if (id === undefined) {
-        return { success: false, error: BulkIdErrorReason.NOT_FOUND };
-      }
-      const { success, error } = results[next++];
-      return { success, error };
-    });
+    // Even with no IDs, so that the album's own permission check runs.
+    await this.albums.removeAssets(auth, albumId, { ids });
   }
 
   async removeMember(peer: string, albumId: string, write: AlbumMemberRemove): Promise<void> {

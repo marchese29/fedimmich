@@ -225,31 +225,37 @@ describe(PeerWriteService.name, () => {
     it("removes a local asset and another instance's", async () => {
       const { sut, album, bobId, photo, remoteId, assetIds } = await setup();
 
-      await expect(
-        sut.removeAssets(PEER, album.id, {
-          userId: bobId,
-          assets: [
-            { assetId: photo.id, assetInstance: THIS },
-            { assetId: remoteId, assetInstance: THIRD },
-          ],
-        }),
-      ).resolves.toEqual([{ success: true }, { success: true }]);
+      await sut.removeAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [
+          { assetId: photo.id, assetInstance: THIS },
+          { assetId: remoteId, assetInstance: THIRD },
+        ],
+      });
+
       await expect(assetIds()).resolves.toEqual([]);
     });
 
-    it('answers not_found, in order, for an asset not held', async () => {
+    it('skips an asset not held', async () => {
       const { sut, album, bobId, photo, remote, assetIds } = await setup();
 
-      await expect(
-        sut.removeAssets(PEER, album.id, {
-          userId: bobId,
-          assets: [
-            { assetId: randomUUID(), assetInstance: THIRD },
-            { assetId: photo.id, assetInstance: THIS },
-          ],
-        }),
-      ).resolves.toEqual([{ success: false, error: 'not_found' }, { success: true }]);
+      await sut.removeAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [
+          { assetId: randomUUID(), assetInstance: THIRD },
+          { assetId: photo.id, assetInstance: THIS },
+        ],
+      });
+
       await expect(assetIds()).resolves.toEqual([remote.id]);
+    });
+
+    it('refuses a viewer even when no asset named is held', async () => {
+      const { sut, album, bobId } = await setup(AlbumUserRole.Viewer);
+
+      await expect(
+        sut.removeAssets(PEER, album.id, { userId: bobId, assets: [{ assetId: randomUUID(), assetInstance: THIRD }] }),
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('picks another cover when the cover is removed', async () => {

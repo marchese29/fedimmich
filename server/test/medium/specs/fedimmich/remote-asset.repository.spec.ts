@@ -280,7 +280,7 @@ describe(RemoteAssetRepository.name, () => {
   });
 
   describe('findHeld', () => {
-    it('answers each ref in order, holding nothing for an unknown one', async () => {
+    it('answers the local IDs of the refs held here', async () => {
       const { sut, ctx, ownerId, upsert } = await setup();
       vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
       const { user } = await ctx.newUser();
@@ -288,16 +288,19 @@ describe(RemoteAssetRepository.name, () => {
       const value = input(ownerId);
       const remote = await upsert(value);
 
-      await expect(
-        sut.findHeld(db, [
-          { instance: OWNER, remoteId: value.remoteId },
-          { instance: OWNER, remoteId: randomUUID() },
-          { instance: 'a.example', remoteId: asset.id },
-          // A remote asset is not one of this instance's, even under its local ID.
-          { instance: 'a.example', remoteId: remote },
-          { instance: 'b.example', remoteId: value.remoteId },
-        ]),
-      ).resolves.toEqual([remote, undefined, asset.id, undefined, undefined]);
+      const held = await sut.findHeld(db, [
+        { instance: OWNER, remoteId: value.remoteId },
+        { instance: OWNER, remoteId: randomUUID() },
+        { instance: 'a.example', remoteId: asset.id },
+        // A remote asset is not one of this instance's, even under its local ID.
+        { instance: 'a.example', remoteId: remote },
+        { instance: 'b.example', remoteId: value.remoteId },
+      ]);
+
+      expect(held.toSorted()).toEqual([remote, asset.id].toSorted());
+      await expect(sut.findHeld(db, [{ instance: OWNER, remoteId: value.remoteId }])).resolves.toEqual([remote]);
+      await expect(sut.findHeld(db, [{ instance: 'a.example', remoteId: asset.id }])).resolves.toEqual([asset.id]);
+      await expect(sut.findHeld(db, [])).resolves.toEqual([]);
       vi.unstubAllEnvs();
     });
   });
