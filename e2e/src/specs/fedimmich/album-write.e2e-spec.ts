@@ -1,4 +1,5 @@
 import { Instance, instances, Login, seed } from 'src/fedimmich/instances.js';
+import { makeRandomImage } from 'src/generators.js';
 import request from 'supertest';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -7,11 +8,30 @@ const { a, b, c } = instances;
 const auth = ({ accessToken }: Login) => ({ Authorization: `Bearer ${accessToken}` });
 
 type Album = { id: string; albumName: string };
+type Detail = Album & { assets: { id: string }[]; albumUsers: { role: string; user: { id: string; name: string } }[] };
 type Candidate = { id: string; name: string };
 
 // Unique per run, so a run against a stack left up by an earlier one does not find its albums.
 const title = `Trip ${Date.now().toString(36)}`;
 const renamed = `${title} renamed`;
+
+const detail = async (instance: Instance, login: Login, id: string) => {
+  const { status, body } = await request(instance.url).get(`/api/albums/${id}`).set(auth(login));
+  expect(status).toBe(200);
+  return body as Detail;
+};
+
+const assetCount = async (instance: Instance, login: Login, id: string) => {
+  const { assets } = await detail(instance, login, id);
+  return assets.length;
+};
+
+const roleOf = async (instance: Instance, login: Login, id: string, name: string) => {
+  const { albumUsers } = await detail(instance, login, id);
+  return albumUsers.find(({ user }) => user.name === name)?.role;
+};
+
+const eventually = <T>(check: () => Promise<T>) => vi.waitFor(check, { timeout: 60_000, interval: 500 });
 
 describe('an album renamed from another instance', () => {
   let dan: Login;
@@ -87,5 +107,68 @@ describe('an album renamed from another instance', () => {
     await rename(c, carol, id, `${title} by Carol`).expect(400);
 
     await findAlbum(a, dan, renamed);
+  });
+
+  describe('removals and role changes', () => {
+    it('removes a photo from A and C when Bob removes it on B', async () => {
+      const now = new Date().toISOString();
+      const upload = await request(a.url)
+        .post('/api/assets')
+        .set(auth(dan))
+        .attach('assetData', makeRandomImage(), 'photo.png')
+        .field('fileCreatedAt', now)
+        .field('fileModifiedAt', now);
+      expect([200, 201]).toContain(upload.status);
+      await request(a.url)
+        .put(`/api/albums/${albumId}/assets`)
+        .set(auth(dan))
+        .send({ ids: [upload.body.id] })
+        .expect(200);
+      const onB = await findAlbum(b, bob, renamed);
+      const onC = await findAlbum(c, carol, renamed);
+      const photoOnB = await eventually(async () => {
+        const album = await detail(b, bob, onB.id);
+        expect(album.assets).toHaveLength(1);
+        return album.assets[0];
+      });
+      await eventually(async () => expect(await assetCount(c, carol, onC.id)).toBe(1));
+
+      await request(b.url)
+        .delete(`/api/albums/${onB.id}/assets`)
+        .set(auth(bob))
+        .send({ ids: [photoOnB.id] })
+        .expect(200);
+
+      expect(await assetCount(a, dan, albumId)).toBe(0);
+      await eventually(async () => expect(await assetCount(c, carol, onC.id)).toBe(0));
+    }, 130_000);
+
+    it("shows Carol's new role on A and C when Bob makes her an editor on B", async () => {
+      const onB = await findAlbum(b, bob, renamed);
+      const onC = await findAlbum(c, carol, renamed);
+      const { albumUsers } = await detail(b, bob, onB.id);
+      const carolOnB = albumUsers.find(({ user }) => user.name === c.user.name)!;
+
+      await request(b.url)
+        .put(`/api/albums/${onB.id}/user/${carolOnB.user.id}`)
+        .set(auth(bob))
+        .send({ role: 'editor' })
+        .expect(200);
+
+      expect(await roleOf(a, dan, albumId, c.user.name)).toBe('editor');
+      await eventually(async () => expect(await roleOf(c, carol, onC.id, c.user.name)).toBe('editor'));
+    }, 70_000);
+
+    it('takes Bob out of the album on A and C when he leaves on B', async () => {
+      const onB = await findAlbum(b, bob, renamed);
+      const onC = await findAlbum(c, carol, renamed);
+
+      await request(b.url).delete(`/api/albums/${onB.id}/user/me`).set(auth(bob)).expect(200);
+
+      const { body } = await request(b.url).get('/api/albums').set(auth(bob));
+      expect((body as Album[]).map(({ id }) => id)).not.toContain(onB.id);
+      expect(await roleOf(a, dan, albumId, b.user.name)).toBeUndefined();
+      await eventually(async () => expect(await roleOf(c, carol, onC.id, b.user.name)).toBeUndefined());
+    }, 70_000);
   });
 });

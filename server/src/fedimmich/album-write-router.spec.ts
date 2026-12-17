@@ -4,6 +4,7 @@ import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { PeerClient, PeerResponseError, WriteRefusedByPeerError } from 'src/fedimmich/peer-client.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 
@@ -14,6 +15,7 @@ describe(AlbumWriteRouter.name, () => {
     {} as Kysely<DB>,
     new RemoteAlbumRepository(),
     new RemoteAssetRepository(),
+    {} as ShadowUserRepository,
     { forInstance: () => ({}) } as unknown as PeerClient,
     { setContext: vi.fn(), warn: vi.fn() } as unknown as LoggingRepository,
   );

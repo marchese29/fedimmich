@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
+import { thisInstanceName } from 'src/fedimmich/config.js';
+import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { buildRemoteUri, isValidPeer, peerHost } from 'src/fedimmich/uri.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
@@ -65,6 +67,14 @@ export class ShadowUserRepository {
       .where('instance', '=', instance)
       .where('remoteId', '=', remoteId)
       .executeTakeFirst();
+  }
+
+  /** The user as other instances know it; a user of this instance is under their own ID. */
+  async getRef(userId: string): Promise<RemoteRef> {
+    const shadow = await this.get(userId);
+    return shadow
+      ? { instance: shadow.instance, remoteId: shadow.remoteId }
+      : { instance: thisInstanceName(), remoteId: userId };
   }
 
   /** True when `userId` is a user of this instance, not a shadow user. */

@@ -13,3 +13,13 @@ Scope in [roadmap.md](../roadmap.md), epic 6 tasks 2 and 5.
 - **For cycle 30:** moving your own photo to the locked folder takes it
   out of every album through `albumRepository.removeAssetsFromAll`, not
   through `AlbumService`, so routing there would not see it.
+
+## 29b: member side
+
+- **Member changes skip `super`.** `removeUser` and `updateUser` change
+  the copy through `albumUserRepository`: if a pull removed the member
+  from the copy first, `super` answers 400 although the write succeeded.
+- **Leaving cannot run over HTTP in the medium test.** The instance calls
+  itself, so "Bob of this instance" resolves to the local Bob at the
+  home, while the real album holds the shadow Bob. The home half is
+  covered in 29a and the whole path in the e2e.

@@ -576,6 +576,9 @@ relayed through another member's instance.
 - One request to remove assets names at most 1000. A larger selection
   takes several requests, and a failure part-way keeps what was already
   removed. The home skips an asset it does not hold.
+- Once the home accepts, the member side changes its copy of a member or
+  a role directly, not through Immich's service: a pull may already have
+  changed the copy, and a change to a row already gone is not an error.
 - The decision "this album's home is a peer, call it instead of writing
   locally" is made in one place, not per endpoint.
 - **Writes to an asset itself** (edit, delete) are refused unless the
