@@ -5,6 +5,7 @@ import { Peer, PeerClient, PeerError, PeerResponseError, WriteRefusedByPeerError
 import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 
@@ -26,6 +27,7 @@ export class AlbumWriteRouter {
     @InjectKysely() private db: Kysely<DB>,
     private remoteAlbums: RemoteAlbumRepository,
     private remoteAssets: RemoteAssetRepository,
+    private shadowUsers: ShadowUserRepository,
     private client: PeerClient,
     private logger: LoggingRepository,
   ) {
@@ -39,6 +41,15 @@ export class AlbumWriteRouter {
 
   assetRef(localId: string): Promise<RemoteRef> {
     return this.remoteAssets.getRef(this.db, localId);
+  }
+
+  /** In the order of `localIds`. */
+  assetRefs(localIds: string[]): Promise<RemoteRef[]> {
+    return this.remoteAssets.getRefs(this.db, localIds);
+  }
+
+  userRef(localId: string): Promise<RemoteRef> {
+    return this.shadowUsers.getRef(localId);
   }
 
   /** Runs `call` against the home, and turns its failures into what the user sees. */

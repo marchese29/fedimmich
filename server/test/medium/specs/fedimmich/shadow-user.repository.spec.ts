@@ -246,6 +246,19 @@ describe(ShadowUserRepository.name, () => {
     });
   });
 
+  describe('getRef', () => {
+    it("is a shadow user's instance and remote ID, and a local user as this instance", async () => {
+      vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
+      const local = '00000000-0000-4000-8000-000000000002';
+      await insertLocalUser(db, local);
+      const userId = await upsert(input());
+
+      await expect(sut.getRef(userId)).resolves.toEqual({ instance: 'b.example', remoteId: ID });
+      await expect(sut.getRef(local)).resolves.toEqual({ instance: 'a.example', remoteId: local });
+      vi.unstubAllEnvs();
+    });
+  });
+
   describe('isIndirect', () => {
     it('follows the trusted list with no write between', async () => {
       const userId = await upsert(input());

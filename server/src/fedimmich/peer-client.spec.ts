@@ -228,6 +228,34 @@ describe(PeerClient.name, () => {
     });
   });
 
+  describe('removals and role changes', () => {
+    const member = { userId: 'carol', instance: 'c.example' };
+
+    it.each([
+      [
+        'removeAlbumAssets',
+        'POST',
+        '/assets/remove',
+        { userId: 'bob', assets: [{ assetId: 'a1', assetInstance: 'a.example' }] },
+      ],
+      ['removeAlbumMember', 'POST', '/members/remove', { userId: 'bob', member }],
+      ['updateAlbumMember', 'PATCH', '/members', { userId: 'bob', member, role: 'editor' }],
+    ] as const)('%s sends a signed %s with the write as its body', async (method, httpMethod, path, write) => {
+      respond = (response) => void response.writeHead(204).end();
+
+      const call = client.forInstance(peer)[method].bind(client.forInstance(peer)) as (
+        id: string,
+        write: unknown,
+      ) => Promise<void>;
+
+      await expect(call('album', write)).resolves.toBeUndefined();
+
+      const request = await verifyReceived();
+      expect(request).toMatchObject({ method: httpMethod, url: `/api/federation/v1/albums/album${path}` });
+      expect(JSON.parse(request.body.toString())).toEqual(write);
+    });
+  });
+
   describe('bytes', () => {
     const DATA = Buffer.from('thumbnail bytes');
 

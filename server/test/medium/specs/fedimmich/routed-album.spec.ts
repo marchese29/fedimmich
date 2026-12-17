@@ -5,7 +5,7 @@ import { json } from 'body-parser';
 import { Kysely } from 'kysely';
 import { ClsService } from 'nestjs-cls';
 import { ZodValidationPipe } from 'nestjs-zod';
-import { UUID } from 'node:crypto';
+import { UUID, randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 import { excludePaths } from 'src/constants.js';
 import { AlbumUserRole, AssetOrder } from 'src/enum.js';
@@ -30,8 +30,10 @@ import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
+import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
+import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -49,13 +51,15 @@ describe(RoutedAlbumService.name, () => {
   const newService = () => {
     const { sut, ctx } = newMediumService(RoutedAlbumService, {
       database: db,
-      real: [AccessRepository, AlbumRepository, AssetRepository, UserRepository],
-      mock: [LoggingRepository],
+      real: [AccessRepository, AlbumRepository, AlbumUserRepository, AssetRepository, UserRepository],
+      mock: [EventRepository, LoggingRepository],
     });
+    ctx.getMock(EventRepository).emit.mockResolvedValue();
     const router = new AlbumWriteRouter(
       db,
       new RemoteAlbumRepository(),
       new RemoteAssetRepository(),
+      new ShadowUserRepository(db),
       // Read at call time: the app that holds the client is built after the service.
       { forInstance: (instance: string) => client.forInstance(instance) } as PeerClient,
       LoggingRepository.create(),
@@ -97,6 +101,22 @@ describe(RoutedAlbumService.name, () => {
     await insertRemoteAssetRow(db, photoCopy.id, name, photo.id as UUID);
     await ctx.newAlbumAsset({ albumId: copy, assetId: photoCopy.id });
 
+    const carol = await insertShadowUser(db, { instance: 'c.example', name: 'Carol' });
+    await ctx.newAlbumUser({ albumId: real.id, userId: carol, role: AlbumUserRole.Viewer });
+    await ctx.newAlbumUser({ albumId: copy, userId: carol, role: AlbumUserRole.Viewer });
+
+    const assetIds = async (albumId: string) => {
+      const rows = await db.selectFrom('album_asset').select('assetId').where('albumId', '=', albumId).execute();
+      return rows.map(({ assetId }) => assetId);
+    };
+    const roles = async (albumId: string) => {
+      const rows = await db
+        .selectFrom('album_user')
+        .select(['userId', 'role'])
+        .where('albumId', '=', albumId)
+        .execute();
+      return Object.fromEntries(rows.map(({ userId, role }) => [userId, role]));
+    };
     const read = (albumId: string) =>
       db
         .selectFrom('album')
@@ -105,7 +125,7 @@ describe(RoutedAlbumService.name, () => {
         .executeTakeFirstOrThrow();
 
     const auth = { user: bob };
-    return { sut, ctx, auth, real, copy, photo, photoCopy, read };
+    return { sut, ctx, auth, bob, real, copy, photo, photoCopy, carol, assetIds, roles, read };
   };
 
   beforeAll(async () => {
@@ -228,6 +248,137 @@ describe(RoutedAlbumService.name, () => {
       userId: auth.user.id,
       thumbnailAssetId: asset.id,
       thumbnailAssetInstance: name,
+    });
+  });
+
+  describe('removeAssets', () => {
+    it('removes the photo from the real album and then the copy', async () => {
+      const { sut, auth, real, copy, photoCopy, assetIds } = await setup();
+
+      await expect(sut.removeAssets(auth, copy, { ids: [photoCopy.id] })).resolves.toEqual([
+        { id: photoCopy.id, success: true },
+      ]);
+
+      await expect(assetIds(real.id)).resolves.toEqual([]);
+      await expect(assetIds(copy)).resolves.toEqual([]);
+    });
+
+    it("gives the home's refusal of a viewer, and changes neither", async () => {
+      const { sut, auth, real, copy, photoCopy, assetIds } = await setup({ role: AlbumUserRole.Viewer });
+
+      await expect(sut.removeAssets(auth, copy, { ids: [photoCopy.id] })).rejects.toThrow(BadRequestException);
+
+      await expect(assetIds(real.id)).resolves.toHaveLength(1);
+      await expect(assetIds(copy)).resolves.toEqual([photoCopy.id]);
+    });
+
+    it('leaves the copy alone when the home cannot be reached', async () => {
+      const home = '127.0.0.1:1';
+      const { sut, auth, copy, photoCopy, assetIds } = await setup({ home });
+      vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${name},${home}`);
+
+      await expect(sut.removeAssets(auth, copy, { ids: [photoCopy.id] })).rejects.toThrow(BadGatewayException);
+
+      await expect(assetIds(copy)).resolves.toEqual([photoCopy.id]);
+    });
+
+    it('removes from the copy a photo that only the copy holds', async () => {
+      const { sut, ctx, auth, copy, photoCopy, assetIds } = await setup();
+      const { asset } = await ctx.newAsset({ ownerId: auth.user.id });
+      await ctx.newAlbumAsset({ albumId: copy, assetId: asset.id });
+
+      await sut.removeAssets(auth, copy, { ids: [asset.id] });
+
+      await expect(assetIds(copy)).resolves.toEqual([photoCopy.id]);
+    });
+
+    it('calls no one for an album whose home is this instance', async () => {
+      const { sut, ctx, auth } = await setup();
+      const { asset } = await ctx.newAsset({ ownerId: auth.user.id });
+      const { album } = await ctx.newAlbum({ ownerId: auth.user.id }, [asset.id]);
+      const call = vi.spyOn(client, 'forInstance');
+
+      await sut.removeAssets(auth, album.id, { ids: [asset.id] });
+
+      expect(call).not.toHaveBeenCalled();
+    });
+
+    it('sends 1000 assets to a request, and keeps what the requests before a failure removed', async () => {
+      const { sut, auth, copy, photoCopy, assetIds } = await setup();
+      const ids = [photoCopy.id, ...Array.from({ length: 1000 }, () => randomUUID())];
+      const removeAlbumAssets = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('stop'));
+      vi.spyOn(client, 'forInstance').mockReturnValue({ removeAlbumAssets } as never);
+
+      await expect(sut.removeAssets(auth, copy, { ids })).rejects.toThrow('stop');
+
+      expect(removeAlbumAssets.mock.calls.map(([, { assets }]) => assets.length)).toEqual([1000, 1]);
+      await expect(assetIds(copy)).resolves.toEqual([]);
+    });
+  });
+
+  describe('removeUser', () => {
+    it('removes a member of another instance from the real album and then the copy', async () => {
+      const { sut, auth, real, copy, carol, roles } = await setup();
+
+      await sut.removeUser(auth, copy, carol);
+
+      await expect(roles(real.id)).resolves.not.toHaveProperty(carol);
+      await expect(roles(copy)).resolves.not.toHaveProperty(carol);
+    });
+
+    it("gives the home's refusal of a viewer, and changes neither", async () => {
+      const { sut, auth, real, copy, carol, roles } = await setup({ role: AlbumUserRole.Viewer });
+
+      await expect(sut.removeUser(auth, copy, carol)).rejects.toThrow(BadRequestException);
+
+      await expect(roles(real.id)).resolves.toHaveProperty(carol);
+      await expect(roles(copy)).resolves.toHaveProperty(carol);
+    });
+
+    it('sends leaving as the user and this instance, and removes the user from the copy', async () => {
+      const { sut, auth, real, copy, roles } = await setup({ role: AlbumUserRole.Viewer });
+      const removeAlbumMember = vi.fn().mockResolvedValue(undefined);
+      vi.spyOn(client, 'forInstance').mockReturnValue({ removeAlbumMember } as never);
+
+      await sut.removeUser(auth, copy, 'me');
+
+      expect(removeAlbumMember).toHaveBeenCalledWith(real.id, {
+        userId: auth.user.id,
+        member: { userId: auth.user.id, instance: name },
+      });
+      await expect(roles(copy)).resolves.not.toHaveProperty(auth.user.id);
+    });
+
+    it('leaves when the pull removed the user from the copy during the call', async () => {
+      const { sut, auth, copy } = await setup({ role: AlbumUserRole.Viewer });
+      const removeAlbumMember = vi.fn(async () => {
+        await db.deleteFrom('album_user').where('albumId', '=', copy).where('userId', '=', auth.user.id).execute();
+      });
+      vi.spyOn(client, 'forInstance').mockReturnValue({ removeAlbumMember } as never);
+
+      await expect(sut.removeUser(auth, copy, 'me')).resolves.toBeUndefined();
+    });
+  });
+
+  describe('updateUser', () => {
+    it("changes a member's role in the real album and then the copy", async () => {
+      const { sut, auth, real, copy, carol, roles } = await setup();
+
+      await sut.updateUser(auth, copy, carol, { role: AlbumUserRole.Editor });
+
+      await expect(roles(real.id)).resolves.toMatchObject({ [carol]: AlbumUserRole.Editor });
+      await expect(roles(copy)).resolves.toMatchObject({ [carol]: AlbumUserRole.Editor });
+    });
+
+    it("gives the home's refusal of a viewer, and changes neither", async () => {
+      const { sut, auth, real, copy, carol, roles } = await setup({ role: AlbumUserRole.Viewer });
+
+      await expect(sut.updateUser(auth, copy, carol, { role: AlbumUserRole.Editor })).rejects.toThrow(
+        BadRequestException,
+      );
+
+      await expect(roles(real.id)).resolves.toMatchObject({ [carol]: AlbumUserRole.Viewer });
+      await expect(roles(copy)).resolves.toMatchObject({ [carol]: AlbumUserRole.Viewer });
     });
   });
 });

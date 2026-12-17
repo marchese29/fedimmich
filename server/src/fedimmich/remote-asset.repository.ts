@@ -89,13 +89,23 @@ export class RemoteAssetRepository {
 
   /** The asset as other instances know it; an asset of this instance is under its own ID. */
   async getRef(db: Kysely<DB>, localId: string): Promise<RemoteRef> {
-    const ref = await db
+    const [ref] = await this.getRefs(db, [localId]);
+    return ref;
+  }
+
+  /** `getRef` of each ID, in order. */
+  async getRefs(db: Kysely<DB>, localIds: string[]): Promise<RemoteRef[]> {
+    if (localIds.length === 0) {
+      return [];
+    }
+    const rows = await db
       .withTables<Tables>()
       .selectFrom(TABLE)
-      .select(['instance', 'remoteId'])
-      .where('assetId', '=', localId)
-      .executeTakeFirst();
-    return ref ?? { instance: thisInstanceName(), remoteId: localId };
+      .select(['assetId', 'instance', 'remoteId'])
+      .where('assetId', 'in', localIds)
+      .execute();
+    const remote = new Map(rows.map(({ assetId, instance, remoteId }) => [assetId, { instance, remoteId }]));
+    return localIds.map((localId) => remote.get(localId) ?? { instance: thisInstanceName(), remoteId: localId });
   }
 
   /** True when `localId` is an asset whose original is on this instance. */

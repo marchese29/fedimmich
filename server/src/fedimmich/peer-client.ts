@@ -13,7 +13,7 @@ import {
   PEER_TIMEOUT_MS,
 } from 'src/fedimmich/federation-api.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
-import { AlbumWrite } from 'src/fedimmich/peer-write.js';
+import { AlbumAssetsRemove, AlbumMemberRemove, AlbumMemberUpdate, AlbumWrite } from 'src/fedimmich/peer-write.js';
 import { signRequest } from 'src/fedimmich/signature.js';
 
 const SILENCE_CODES = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
@@ -86,6 +86,9 @@ export interface Peer {
   assetFile(assetId: string, file: string, grant: string, signal?: AbortSignal): Promise<PeerFile>;
   avatar(userId: string, signal?: AbortSignal): Promise<PeerFile>;
   updateAlbum(albumId: string, write: AlbumWrite): Promise<void>;
+  removeAlbumAssets(albumId: string, write: AlbumAssetsRemove): Promise<void>;
+  removeAlbumMember(albumId: string, write: AlbumMemberRemove): Promise<void>;
+  updateAlbumMember(albumId: string, write: AlbumMemberUpdate): Promise<void>;
 }
 
 /** With a `grant`, the instance need not be on the trusted-instance list. */
@@ -115,6 +118,12 @@ export class PeerClient {
         this.bytes(instance, { method: 'GET', path: `/assets/${assetId}/${file}`, grant }, signal),
       avatar: (userId, signal) => this.bytes(instance, { method: 'GET', path: `/users/${userId}/avatar` }, signal),
       updateAlbum: (albumId, body) => this.write(instance, { method: 'PATCH', path: `/albums/${albumId}`, body }),
+      removeAlbumAssets: (albumId, body) =>
+        this.write(instance, { method: 'POST', path: `/albums/${albumId}/assets/remove`, body }),
+      removeAlbumMember: (albumId, body) =>
+        this.write(instance, { method: 'POST', path: `/albums/${albumId}/members/remove`, body }),
+      updateAlbumMember: (albumId, body) =>
+        this.write(instance, { method: 'PATCH', path: `/albums/${albumId}/members`, body }),
     };
   }
 
