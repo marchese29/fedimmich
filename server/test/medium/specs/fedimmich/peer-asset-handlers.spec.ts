@@ -382,6 +382,29 @@ describe(PeerAssetHandlers.name, () => {
       expect(links.map(({ assetId }) => assetId).toSorted()).toEqual([assetId, local.id].toSorted());
     });
 
+    it('links a run over two albums, and asks to refresh only the albums that gained a link', async () => {
+      const { ctx, sut, link, newAlbum, getLinks } = setup();
+      const a = await newAlbum();
+      const b = await newAlbum();
+      const { user } = await ctx.newUser();
+      const { asset: held } = await ctx.newAsset({ ownerId: user.id });
+      const { asset: added } = await ctx.newAsset({ ownerId: user.id });
+      await link({ albumId: a.remoteId, assetId: held.id, assetInstance: THIS });
+
+      const lines: LinkLine[] = [
+        { albumId: a.remoteId, assetId: held.id, assetInstance: THIS },
+        { albumId: b.remoteId, assetId: added.id, assetInstance: THIS },
+        { albumId: b.remoteId, assetId: added.id, assetInstance: THIS },
+        { albumId: randomUUID(), assetId: added.id, assetInstance: THIS },
+        { albumId: b.remoteId, assetId: randomUUID(), assetInstance: THIS },
+      ];
+      const effects = await db.transaction().execute((trx) => sut.link.apply(trx, PEER, lines));
+
+      expect(effects).toEqual([{ type: 'assets', albumId: b.albumId }]);
+      expect(await getLinks(a.albumId)).toEqual([{ assetId: held.id }]);
+      expect(await getLinks(b.albumId)).toEqual([{ assetId: added.id }]);
+    });
+
     it('costs the same number of queries for 1000 lines as for 10', async () => {
       const { ctx, sut, newAlbum, getLinks } = setup();
       const { user } = await ctx.newUser();
@@ -458,6 +481,32 @@ describe(PeerAssetHandlers.name, () => {
       expect(await getLinks(albumId)).toEqual([]);
       await expect(find(line)).resolves.toBe(assetId);
       expect(await db.selectFrom('asset').select('id').where('id', '=', local.id).execute()).toHaveLength(1);
+    });
+
+    it('unlinks a run over two albums', async () => {
+      const { ctx, sut, link, newAlbum, getLinks } = setup();
+      const a = await newAlbum();
+      const b = await newAlbum();
+      const { user } = await ctx.newUser();
+      const { asset: first } = await ctx.newAsset({ ownerId: user.id });
+      const { asset: second } = await ctx.newAsset({ ownerId: user.id });
+      for (const album of [a, b]) {
+        await link({ albumId: album.remoteId, assetId: first.id, assetInstance: THIS });
+        await link({ albumId: album.remoteId, assetId: second.id, assetInstance: THIS });
+      }
+
+      const effects = await db.transaction().execute((trx) =>
+        sut.linkDelete.apply(trx, PEER, [
+          { albumId: a.remoteId, assetId: first.id, assetInstance: THIS },
+          { albumId: a.remoteId, assetId: second.id, assetInstance: THIS },
+          { albumId: b.remoteId, assetId: first.id, assetInstance: THIS },
+          { albumId: b.remoteId, assetId: second.id, assetInstance: THIS },
+        ]),
+      );
+
+      expect(effects).toEqual([]);
+      expect(await getLinks(a.albumId)).toEqual([]);
+      expect(await getLinks(b.albumId)).toEqual([]);
     });
 
     it('skips an album of another home, and an asset not known', async () => {

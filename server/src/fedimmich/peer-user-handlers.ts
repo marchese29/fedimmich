@@ -7,7 +7,7 @@ import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 /** `user` and `userDelete` lines, under the design's authority rule. */
 @Injectable()
 export class PeerUserHandlers {
-  constructor(private shadowUsers: ShadowUserRepository) {}
+  constructor(private shadowUserRepository: ShadowUserRepository) {}
 
   user: LineHandler<UserLine> = {
     apply: eachLine(async (trx, peer, line) => {
@@ -18,7 +18,7 @@ export class PeerUserHandlers {
         return;
       }
 
-      const shadow = await this.shadowUsers.findForWrite(trx, line.instance, line.id);
+      const shadow = await this.shadowUserRepository.findForWrite(trx, line.instance, line.id);
 
       // A co-member of a trusted instance is kept up to date by that instance's own directory.
       const isPeersUser = line.instance === peer;
@@ -38,13 +38,15 @@ export class PeerUserHandlers {
         deletedAt: line.deletedAt ? new Date(line.deletedAt) : null,
         avatar,
       };
-      await (shadow ? this.shadowUsers.update(trx, shadow, input) : this.shadowUsers.create(trx, input));
+      await (shadow
+        ? this.shadowUserRepository.update(trx, shadow, input)
+        : this.shadowUserRepository.create(trx, input));
     }),
   };
 
   userDelete: LineHandler<{ userId: string }> = {
     apply: eachLine(async (trx, peer, { userId }) => {
-      await this.shadowUsers.delete(trx, peer, userId);
+      await this.shadowUserRepository.delete(trx, peer, userId);
     }),
   };
 }
