@@ -18,6 +18,9 @@ type Tables = {
   [REMOTE_ALBUM]: { albumId: string; home: string; remoteId: string };
 };
 
+/** An asset as other instances name it: its ID on the instance holding its original. */
+export type AssetOrigin = { assetId: string; assetInstance: string };
+
 /** An asset as its owner's instance sends it, with local IDs filled in. `remoteId` is its ID on `instance`. */
 export type RemoteAssetInput = {
   instance: string;
@@ -87,25 +90,24 @@ export class RemoteAssetRepository {
     return rows.map(({ id }) => id);
   }
 
-  /** The asset as other instances know it; an asset of this instance is under its own ID. */
-  async getRef(db: Kysely<DB>, localId: string): Promise<RemoteRef> {
-    const [ref] = await this.getRefs(db, [localId]);
-    return ref;
-  }
-
-  /** `getRef` of each ID, in order. */
-  async getRefs(db: Kysely<DB>, localIds: string[]): Promise<RemoteRef[]> {
-    if (localIds.length === 0) {
+  /**
+  The instance holding each asset's original, and the asset's ID there. The result has one origin per ID,
+  in the order of `assetIds`. An asset with no remote row is taken to be this instance's own.
+  */
+  async originsOf(db: Kysely<DB>, assetIds: string[]): Promise<AssetOrigin[]> {
+    if (assetIds.length === 0) {
       return [];
     }
     const rows = await db
       .withTables<Tables>()
       .selectFrom(TABLE)
       .select(['assetId', 'instance', 'remoteId'])
-      .where('assetId', 'in', localIds)
+      .where('assetId', 'in', assetIds)
       .execute();
-    const remote = new Map(rows.map(({ assetId, instance, remoteId }) => [assetId, { instance, remoteId }]));
-    return localIds.map((localId) => remote.get(localId) ?? { instance: thisInstanceName(), remoteId: localId });
+    const remote = new Map(
+      rows.map(({ assetId, instance, remoteId }) => [assetId, { assetId: remoteId, assetInstance: instance }]),
+    );
+    return assetIds.map((assetId) => remote.get(assetId) ?? { assetId, assetInstance: thisInstanceName() });
   }
 
   /** True when `localId` is an asset whose original is on this instance. */

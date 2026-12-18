@@ -305,8 +305,8 @@ describe(RemoteAssetRepository.name, () => {
     });
   });
 
-  describe('getRefs', () => {
-    it('answers the ref of each asset in order, a local asset as this instance', async () => {
+  describe('originsOf', () => {
+    it('answers the origin of each asset in order, a local asset as this instance', async () => {
       const { sut, ctx, ownerId, upsert } = await setup();
       vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
       const { user } = await ctx.newUser();
@@ -314,11 +314,11 @@ describe(RemoteAssetRepository.name, () => {
       const value = input(ownerId);
       const remote = await upsert(value);
 
-      await expect(sut.getRefs(db, [asset.id, remote])).resolves.toEqual([
-        { instance: 'a.example', remoteId: asset.id },
-        { instance: OWNER, remoteId: value.remoteId },
+      await expect(sut.originsOf(db, [asset.id, remote])).resolves.toEqual([
+        { assetId: asset.id, assetInstance: 'a.example' },
+        { assetId: value.remoteId, assetInstance: OWNER },
       ]);
-      await expect(sut.getRefs(db, [])).resolves.toEqual([]);
+      await expect(sut.originsOf(db, [])).resolves.toEqual([]);
       vi.unstubAllEnvs();
     });
   });
