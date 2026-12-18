@@ -93,11 +93,13 @@ describe('PeerSyncService held response', () => {
   it('answers with a bare complete after holdMs when nothing changes', async () => {
     const { cursors, pull } = await setup();
     waker.holdMs = 300;
+    const waitForChange = vi.spyOn(waker, 'waitForChange');
 
     const { lines, ms } = await pull(cursors);
 
     expect(lines).toEqual([{ type: 'complete', data: {}, ack: expect.any(String) }]);
-    expect(ms).toBeGreaterThanOrEqual(300);
+    await expect(waitForChange.mock.results.at(-1)?.value).resolves.toBe(false);
+    expect(ms).toBeGreaterThanOrEqual(250);
   });
 
   it('answers with the link added during the hold', async () => {

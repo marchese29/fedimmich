@@ -27,11 +27,11 @@ describe(createFetcher.name, () => {
 });
 
 describe('fedimmichProviders', () => {
-  it("replaces Immich's AlbumService with the routed one, which has the router", async () => {
+  it("replaces Immich's AlbumService with the routed one, which has the album write router", async () => {
     const override = fedimmichProviders.find((provider) => 'provide' in provider && provider.provide === AlbumService)!;
-    const router = {};
+    const albumWriteRouter = {};
     const moduleRef = await Test.createTestingModule({
-      providers: [AlbumService, override, { provide: AlbumWriteRouter, useValue: router }],
+      providers: [AlbumService, override, { provide: AlbumWriteRouter, useValue: albumWriteRouter }],
     })
       .useMocker(() => ({ setContext: () => {} }))
       .compile();
@@ -39,7 +39,7 @@ describe('fedimmichProviders', () => {
     const service = moduleRef.get(AlbumService);
 
     expect(service).toBeInstanceOf(RoutedAlbumService);
-    expect(service).toMatchObject({ router });
+    expect(service).toMatchObject({ albumWriteRouter });
   });
 });
 

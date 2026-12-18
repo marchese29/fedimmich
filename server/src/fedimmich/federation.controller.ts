@@ -42,9 +42,9 @@ export class FederationController {
   constructor(
     private peerSyncService: PeerSyncService,
     private grantService: GrantService,
-    private peerAssetFiles: PeerAssetFileService,
-    private peerAvatars: PeerAvatarService,
-    private peerWrites: PeerWriteService,
+    private peerAssetFileService: PeerAssetFileService,
+    private peerAvatarService: PeerAvatarService,
+    private peerWriteService: PeerWriteService,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(FederationController.name);
@@ -88,7 +88,7 @@ export class FederationController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @FederationRoute()
   updateAlbum(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumWriteDto) {
-    return this.peerWrites.updateAlbum(peer, id, body);
+    return this.peerWriteService.updateAlbum(peer, id, body);
   }
 
   // Removals are POSTs, since a DELETE body has no defined meaning.
@@ -96,21 +96,21 @@ export class FederationController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @FederationRoute()
   removeAlbumAssets(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumAssetsRemoveDto) {
-    return this.peerWrites.removeAlbumAssets(peer, id, body);
+    return this.peerWriteService.removeAlbumAssets(peer, id, body);
   }
 
   @Post('v1/albums/:id/members/remove')
   @HttpCode(HttpStatus.NO_CONTENT)
   @FederationRoute()
   removeAlbumMember(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumMemberRemoveDto) {
-    return this.peerWrites.removeAlbumMember(peer, id, body);
+    return this.peerWriteService.removeAlbumMember(peer, id, body);
   }
 
   @Patch('v1/albums/:id/members')
   @HttpCode(HttpStatus.NO_CONTENT)
   @FederationRoute()
   updateAlbumMember(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumMemberUpdateDto) {
-    return this.peerWrites.updateAlbumMember(peer, id, body);
+    return this.peerWriteService.updateAlbumMember(peer, id, body);
   }
 
   // Without the resolver, so a remote path is never fetched for the caller.
@@ -124,14 +124,14 @@ export class FederationController {
     @Next() next: NextFunction,
   ) {
     const noFile = (error?: unknown) => next(error instanceof NotFoundException ? new NoFileException() : error);
-    await sendFile(res, noFile, () => this.peerAssetFiles.getFileForGrant(grant, id, file), this.logger);
+    await sendFile(res, noFile, () => this.peerAssetFileService.getFileForGrant(grant, id, file), this.logger);
   }
 
   @Get('v1/users/:id/avatar')
   @FederationRoute()
   async avatar(@Peer() peer: string, @Param('id') id: string, @Res() res: Response, @Next() next: NextFunction) {
     const noFile = (error?: unknown) => next(error instanceof NotFoundException ? new NoFileException() : error);
-    await sendFile(res, noFile, () => this.peerAvatars.getAvatar(peer, id), this.logger);
+    await sendFile(res, noFile, () => this.peerAvatarService.getAvatar(peer, id), this.logger);
   }
 
   // Unguarded: the key document already publishes the version.
