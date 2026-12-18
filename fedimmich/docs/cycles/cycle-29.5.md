@@ -15,3 +15,18 @@ Fork-wide cleanup, in three pull requests.
   may fire a millisecond early against `Date.now()`, so the test asserts
   that `waitForChange` ran to its deadline and that at least 250 ms of
   300 passed.
+
+## 29.5b: the sync receiving side
+
+- **Handlers hold records, not IDs.** A repository's `find` returns the
+  row the handler decides on (`RemoteAlbum`, `RemoteAsset`, and
+  `ShadowUserRecord` from `findForWrite`); the handler calls `create` or
+  `update`. `upsert`, `getOwner`, `hasMember` and `isLocal` are gone.
+  `update` compares the record with the line and writes only a change.
+- **`AlbumUserRepository.upsert` returns whether the member is new**
+  (`xmax = 0`), so the member handler invites only on an insert.
+- **A run of lines is one call.** `LineHandler.apply` takes the
+  consecutive lines of one type; control lines do not end a run.
+  `eachLine` adapts a handler that works one line at a time. Link and
+  link-delete lines resolve their albums and assets in one query each and
+  write one array per album, so 1000 lines cost the queries 10 do.

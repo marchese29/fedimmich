@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AlbumUserRole } from 'src/enum.js';
 import { localAssetIdOf } from 'src/fedimmich/peer-asset-handlers.js';
-import { LineHandler } from 'src/fedimmich/peer-sync-applier.js';
+import { LineHandler, eachLine } from 'src/fedimmich/peer-sync-applier.js';
 import { AlbumLine, MemberDeleteLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
@@ -21,7 +21,7 @@ export class PeerAlbumHandlers {
   }
 
   album: LineHandler<AlbumLine> = {
-    apply: async (trx, peer, line) => {
+    apply: eachLine(async (trx, peer, line) => {
       const skip = (reason: string) => this.logger.debug(`Skipping ${peer} album ${line.id}: ${reason}`);
 
       // The owner is the home's user, so a peer cannot give an album to another instance's user.
@@ -56,11 +56,11 @@ export class PeerAlbumHandlers {
       await (album
         ? this.remoteAlbumRepository.update(trx, album, input)
         : this.remoteAlbumRepository.create(trx, peer, input));
-    },
+    }),
   };
 
   member: LineHandler<MemberLine> = {
-    apply: async (trx, peer, line) => {
+    apply: eachLine(async (trx, peer, line) => {
       const skip = (reason: string) =>
         this.logger.debug(
           `Skipping member ${line.userId}@${line.instance} of ${peer} album ${line.albumId}: ${reason}`,
@@ -88,11 +88,11 @@ export class PeerAlbumHandlers {
       if (isNew && user.isLocal) {
         return { type: 'invite', albumId: album.id, userId: user.userId };
       }
-    },
+    }),
   };
 
   albumDelete: LineHandler<{ albumId: string }> = {
-    apply: async (trx, peer, line) => {
+    apply: eachLine(async (trx, peer, line) => {
       // Found by the peer as home, so a peer cannot delete another home's album.
       const album = await this.remoteAlbumRepository.find(trx, peer, line.albumId);
       if (!album) {
@@ -100,11 +100,11 @@ export class PeerAlbumHandlers {
         return;
       }
       await this.remoteAlbumRepository.delete(trx, album.id);
-    },
+    }),
   };
 
   memberDelete: LineHandler<MemberDeleteLine> = {
-    apply: async (trx, peer, line) => {
+    apply: eachLine(async (trx, peer, line) => {
       const skip = (reason: string) =>
         this.logger.debug(
           `Skipping removal of ${line.userId}@${line.instance} from ${peer} album ${line.albumId}: ${reason}`,
@@ -126,6 +126,6 @@ export class PeerAlbumHandlers {
       }
 
       await this.remoteAlbumRepository.removeMember(trx, album.id, user.userId);
-    },
+    }),
   };
 }

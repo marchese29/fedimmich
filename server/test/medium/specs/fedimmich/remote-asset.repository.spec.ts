@@ -343,8 +343,8 @@ describe(RemoteAssetRepository.name, () => {
       );
       await expect(sut.getAlbumHomes(db, video)).resolves.toEqual([]);
 
-      await db.transaction().execute((trx) => sut.link(trx, remote, still));
-      await db.transaction().execute((trx) => sut.link(trx, remote, still));
+      await db.transaction().execute((trx) => sut.link(trx, remote, [still]));
+      await db.transaction().execute((trx) => sut.link(trx, remote, [still]));
       await ctx.newAlbumAsset({ albumId: local.id, assetId: video });
 
       const homes = await sut.getAlbumHomes(db, video);
@@ -402,9 +402,9 @@ describe(RemoteAssetRepository.name, () => {
       await expect(sut.getRemoteAlbums(db, video)).resolves.toEqual([]);
 
       await ctx.newAlbumAsset({ albumId: local.id, assetId: video });
-      await db.transaction().execute((trx) => sut.link(trx, first.albumId, video));
-      await db.transaction().execute((trx) => sut.link(trx, first.albumId, still));
-      await db.transaction().execute((trx) => sut.link(trx, second.albumId, still));
+      await db.transaction().execute((trx) => sut.link(trx, first.albumId, [video]));
+      await db.transaction().execute((trx) => sut.link(trx, first.albumId, [still]));
+      await db.transaction().execute((trx) => sut.link(trx, second.albumId, [still]));
 
       const expected = [first, second]
         .toSorted((a, b) => a.albumId.localeCompare(b.albumId))

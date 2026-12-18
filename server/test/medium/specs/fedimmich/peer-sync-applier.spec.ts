@@ -65,9 +65,12 @@ const setup = (overrides: LineHandlers = {}) => {
     sql`INSERT INTO applier_scratch (id, peer) VALUES (${id}, ${peer})`.execute(trx);
 
   const recordLink: LineHandler<LinkData> = {
-    apply: async (trx, _peer, { assetId }) => {
-      applied.push(assetId);
-      await insert(trx, assetId);
+    apply: async (trx, _peer, lines) => {
+      for (const { assetId } of lines) {
+        applied.push(assetId);
+        await insert(trx, assetId);
+      }
+      return [];
     },
   };
 
@@ -95,6 +98,27 @@ describe(PeerSyncApplier.name, () => {
 
     expect(await rows()).toHaveLength(last);
     expect(await cursors.get(peer)).toEqual([toAck('link', idAt(last)), toAck('user', idAt(1))]);
+  });
+
+  it('hands consecutive lines of one type to their handler as a run, control lines included', async () => {
+    const runs: { type: string; ids: string[] }[] = [];
+    const recording = (type: string): LineHandler<LinkData> => ({
+      apply: (_trx, _peer, lines) => {
+        runs.push({ type, ids: lines.map(({ assetId: id }) => id) });
+        return Promise.resolve([]);
+      },
+    });
+    const { apply } = setup({ link: recording('link'), linkDelete: recording('linkDelete') });
+    const unlink = (n: number) => ({ ...link(n), type: 'linkDelete' });
+    const control = { type: 'ack', data: {}, ack: toAck('user', idAt(1)) };
+
+    await apply([link(1), link(2), control, link(3), unlink(4), unlink(5), link(6)]);
+
+    expect(runs).toEqual([
+      { type: 'link', ids: [assetId(1), assetId(2), assetId(3)] },
+      { type: 'linkDelete', ids: [assetId(4), assetId(5)] },
+      { type: 'link', ids: [assetId(6)] },
+    ]);
   });
 
   it('commits a batch before reading the next', async () => {
@@ -130,11 +154,14 @@ describe(PeerSyncApplier.name, () => {
 
   it('keeps earlier batches when a later one fails', async () => {
     const recordLink: LineHandler<LinkData> = {
-      apply: async (trx, _peer, { assetId: id }) => {
-        await insert(trx, id);
-        if (id === assetId(BATCH_SIZE + 10)) {
-          throw new Error('disk full');
+      apply: async (trx, _peer, lines) => {
+        for (const { assetId: id } of lines) {
+          await insert(trx, id);
+          if (id === assetId(BATCH_SIZE + 10)) {
+            throw new Error('disk full');
+          }
         }
+        return [];
       },
     };
     const { peer, cursors, rows, apply, insert } = setup({ link: recordLink });
@@ -151,9 +178,11 @@ describe(PeerSyncApplier.name, () => {
       seen.push(await cursors.get(peer));
     });
     const affecting: LineHandler<LinkData> = {
-      apply: async (trx, _peer, { assetId: id }) => {
-        await insert(trx, id);
-        return { type: 'assets', albumId: id };
+      apply: async (trx, _peer, lines) => {
+        for (const { assetId: id } of lines) {
+          await insert(trx, id);
+        }
+        return lines.map(({ assetId: id }) => ({ type: 'assets' as const, albumId: id }));
       },
     };
     const { peer, cursors, insert } = setup();
@@ -232,7 +261,7 @@ describe(PeerSyncApplier.name, () => {
 
   it('pulls nothing new after applying a full stream', async () => {
     const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
-    const record: LineHandler<unknown> = { apply: () => Promise.resolve() };
+    const record: LineHandler<unknown> = { apply: () => Promise.resolve([]) };
     const handlers: LineHandlers = {
       user: record,
       userDelete: record,
