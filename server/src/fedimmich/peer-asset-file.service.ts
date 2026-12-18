@@ -22,9 +22,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export class PeerAssetFileService {
   constructor(
     @InjectKysely() private db: Kysely<DB>,
-    private remoteAlbums: RemoteAlbumRepository,
-    private albumAssets: AlbumAssetRepository,
-    private assetFiles: AssetFileRepository,
+    private remoteAlbumRepository: RemoteAlbumRepository,
+    private albumAssetRepository: AlbumAssetRepository,
+    private assetFileRepository: AssetFileRepository,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(PeerAssetFileService.name);
@@ -43,7 +43,7 @@ export class PeerAssetFileService {
     if (!albumId) {
       return refuse(`no album ${grant.album} from ${grant.issuer}`);
     }
-    const originalPath = await this.albumAssets.getSharedOriginalPath(albumId, assetId);
+    const originalPath = await this.albumAssetRepository.getSharedOriginalPath(albumId, assetId);
     if (!originalPath) {
       return refuse(`not in album ${albumId}`);
     }
@@ -60,9 +60,9 @@ export class PeerAssetFileService {
   /** The local ID of the granted album. An issuer only reaches albums whose home it is. */
   private async getGrantedAlbumId({ issuer, album }: GrantedAccess): Promise<string | undefined> {
     if (!isThisInstance(issuer)) {
-      return this.remoteAlbums.find(this.db, issuer, album);
+      return this.remoteAlbumRepository.find(this.db, issuer, album);
     }
-    return (await this.remoteAlbums.isLocal(this.db, album)) ? album : undefined;
+    return (await this.remoteAlbumRepository.isLocal(this.db, album)) ? album : undefined;
   }
 
   private async getFilePath(assetId: string, originalPath: string, file: string): Promise<string | undefined> {
@@ -73,7 +73,7 @@ export class PeerAssetFileService {
     if (!wanted) {
       return undefined;
     }
-    const [found] = await this.assetFiles.search({ assetId, type: wanted.type, isEdited: wanted.isEdited });
+    const [found] = await this.assetFileRepository.search({ assetId, type: wanted.type, isEdited: wanted.isEdited });
     return found?.path;
   }
 }

@@ -127,7 +127,7 @@ const setup = () => {
     return { userId, remoteId };
   };
 
-  /** A held album whose home is `home`, and its ID there. */
+  /** A known album whose home is `home`, and its ID there. */
   const newAlbum = async (home = PEER) => {
     const remoteId = randomUUID();
     const ownerId = await insertShadowUser(db, { instance: home, name: 'Bob' });
@@ -209,7 +209,7 @@ describe(PeerAssetHandlers.name, () => {
       });
     });
 
-    it('skips an asset whose owner is not held', async () => {
+    it('skips an asset whose owner is not known', async () => {
       const { asset, find } = setup();
       const line = assetLine(PEER, randomUUID());
 
@@ -287,7 +287,7 @@ describe(PeerAssetHandlers.name, () => {
       await expect(find(second)).resolves.toBeUndefined();
     });
 
-    it('links a still to its video half, or to none when the video is not held', async () => {
+    it('links a still to its video half, or to none when the video is not known', async () => {
       const { asset, getAsset, newAsset } = setup();
       const { line: video, assetId: videoId } = await newAsset(PEER, {
         type: AssetType.Video,
@@ -381,8 +381,8 @@ describe(PeerAssetHandlers.name, () => {
     });
 
     it.each([
-      ['a remote asset not held', OTHER],
-      ['a local asset not held', THIS],
+      ['a remote asset not known', OTHER],
+      ['a local asset not known', THIS],
     ])('skips %s', async (_, instance) => {
       const { link, newAlbum, getLinks } = setup();
       const { albumId, remoteId } = await newAlbum();
@@ -402,7 +402,7 @@ describe(PeerAssetHandlers.name, () => {
       expect(await getLinks(albumId)).toEqual([]);
     });
 
-    it('skips an album not held, and an album of another home', async () => {
+    it('skips an album not known, and an album of another home', async () => {
       const { link, newAlbum, newAsset, getLinks } = setup();
       const { line } = await newAsset(OTHER);
       const { albumId, remoteId } = await newAlbum(THIRD);
@@ -432,7 +432,7 @@ describe(PeerAssetHandlers.name, () => {
       expect(await db.selectFrom('asset').select('id').where('id', '=', local.id).execute()).toHaveLength(1);
     });
 
-    it('skips an album of another home, and an asset not held', async () => {
+    it('skips an album of another home, and an asset not known', async () => {
       const { link, linkDelete, newAlbum, newAsset, getLinks } = setup();
       const { line, assetId } = await newAsset(OTHER);
       const { albumId, remoteId } = await newAlbum(THIRD);

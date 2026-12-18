@@ -8,8 +8,8 @@ import { isRemote } from 'src/fedimmich/uri.js';
 /** Turns an asset file path, local or `fedimmich://`, into something Immich can read. */
 export class Resolver {
   constructor(
-    private cache: RemoteContentCache,
-    private fetcher: RemoteFetcher,
+    private remoteContentCache: RemoteContentCache,
+    private remoteFetcher: RemoteFetcher,
   ) {}
 
   /** Calls `fn` with a local path that stays valid until `fn` settles. */
@@ -25,7 +25,7 @@ export class Resolver {
   /** Like `withLocalFile`, for a stream that outlives the call. The caller must `release`. */
   async acquire(path: string): Promise<CachePin> {
     if (isRemote(path)) {
-      return this.cache.acquire(path);
+      return this.remoteContentCache.acquire(path);
     }
     return { path, release: () => Promise.resolve() };
   }
@@ -33,7 +33,7 @@ export class Resolver {
   /** Always reads from the source: a remote file is fetched from its peer and not stored. */
   async openStream(path: string): Promise<{ stream: Readable; length: number }> {
     if (isRemote(path)) {
-      const { stream, length } = await this.fetcher.fetch(path);
+      const { stream, length } = await this.remoteFetcher.fetch(path);
       return { stream, length };
     }
     const { size } = await stat(path);
@@ -42,7 +42,7 @@ export class Resolver {
 
   async evict(path: string): Promise<void> {
     if (isRemote(path)) {
-      await this.cache.evict(path);
+      await this.remoteContentCache.evict(path);
     }
   }
 }

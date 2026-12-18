@@ -18,10 +18,10 @@ export class DepartedInstanceSweep {
   constructor(
     @InjectKysely() private db: Kysely<DB>,
     private resolver: Resolver,
-    private albums: RemoteAlbumRepository,
-    private assets: RemoteAssetRepository,
-    private users: ShadowUserRepository,
-    private cursors: PeerCursorRepository,
+    private remoteAlbumRepository: RemoteAlbumRepository,
+    private remoteAssetRepository: RemoteAssetRepository,
+    private shadowUserRepository: ShadowUserRepository,
+    private peerCursorRepository: PeerCursorRepository,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(DepartedInstanceSweep.name);
@@ -32,7 +32,7 @@ export class DepartedInstanceSweep {
     this.report('assets', await this.deleteAssets(trusted));
     this.report('users', await this.deleteUsers(trusted));
     this.report('avatars', await this.clearAvatars(trusted));
-    this.report('cursor rows', await this.cursors.clearExcept(trusted));
+    this.report('cursor rows', await this.peerCursorRepository.clearExcept(trusted));
   }
 
   private report(what: string, count: number) {
@@ -42,9 +42,9 @@ export class DepartedInstanceSweep {
   }
 
   private async deleteAlbums(trusted: string[]): Promise<number> {
-    const albumIds = await this.albums.getUnlisted(this.db, trusted);
+    const albumIds = await this.remoteAlbumRepository.getUnlisted(this.db, trusted);
     for (const albumId of albumIds) {
-      await this.db.transaction().execute((trx) => this.albums.delete(trx, albumId));
+      await this.db.transaction().execute((trx) => this.remoteAlbumRepository.delete(trx, albumId));
     }
     return albumIds.length;
   }
@@ -52,11 +52,11 @@ export class DepartedInstanceSweep {
   private async deleteAssets(trusted: string[]): Promise<number> {
     let total = 0;
     for (;;) {
-      const ids = await this.assets.getUnlinkedOfUnlisted(this.db, trusted, this.chunkSize);
+      const ids = await this.remoteAssetRepository.getUnlinkedOfUnlisted(this.db, trusted, this.chunkSize);
       if (ids.length === 0) {
         return total;
       }
-      await this.evictAll(await this.assets.deleteAll(this.db, ids));
+      await this.evictAll(await this.remoteAssetRepository.deleteAll(this.db, ids));
       total += ids.length;
     }
   }
@@ -64,7 +64,7 @@ export class DepartedInstanceSweep {
   private async deleteUsers(trusted: string[]): Promise<number> {
     let total = 0;
     for (;;) {
-      const paths = await this.users.deleteUnusedOfUnlisted(trusted, this.chunkSize);
+      const paths = await this.shadowUserRepository.deleteUnusedOfUnlisted(trusted, this.chunkSize);
       if (paths.length === 0) {
         return total;
       }
@@ -74,7 +74,7 @@ export class DepartedInstanceSweep {
   }
 
   private async clearAvatars(trusted: string[]): Promise<number> {
-    const paths = await this.users.clearAvatarsOfUnlisted(trusted);
+    const paths = await this.shadowUserRepository.clearAvatarsOfUnlisted(trusted);
     await this.evictAll(paths);
     return paths.length;
   }

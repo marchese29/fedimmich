@@ -78,7 +78,7 @@ const setup = async () => {
       .orderBy('createId')
       .execute();
 
-  /** A held album of the peer, owned by the peer's owner. */
+  /** A known album of the peer, owned by the peer's owner. */
   const newAlbum = async () => {
     const line = albumLine();
     await album(line);
@@ -171,7 +171,7 @@ describe(PeerAlbumHandlers.name, () => {
       await expect(find(line.id)).resolves.toBeUndefined();
     });
 
-    it('skips a line naming another owner for a held album', async () => {
+    it('skips a line naming another owner for a known album', async () => {
       const { owner, albumLine, album, getAlbum, getMembers } = await setup();
       const line = albumLine();
       await album(line);
@@ -274,7 +274,7 @@ describe(PeerAlbumHandlers.name, () => {
       expect(await getMembers(albumId)).toContainEqual(expect.objectContaining({ userId, role: AlbumUserRole.Viewer }));
     });
 
-    it('skips a member of an album not held', async () => {
+    it('skips a member of an album not known', async () => {
       const { ctx, member } = await setup();
       const { user } = await ctx.newUser();
       const albumId = randomUUID();
@@ -336,7 +336,7 @@ describe(PeerAlbumHandlers.name, () => {
   });
 
   describe('albumDelete', () => {
-    it('deletes a held album with its members and links, and keeps the assets', async () => {
+    it('deletes a known album with its members and links, and keeps the assets', async () => {
       const { ctx, owner, member, albumDelete, find, newAlbum } = await setup();
       const { albumId } = await newAlbum();
       const localId = (await find(albumId))!;
@@ -414,7 +414,7 @@ describe(PeerAlbumHandlers.name, () => {
       ).toContainEqual({ userId: user.id });
     });
 
-    it('skips a user not held', async () => {
+    it('skips a user not known', async () => {
       const { owner, memberDelete, getMembers, newAlbum } = await setup();
       const { albumId } = await newAlbum();
 

@@ -26,9 +26,9 @@ const missing = (uri: string, reason: string, options?: ErrorOptions) =>
 export class PeerFetcher implements RemoteFetcher {
   constructor(
     @InjectKysely() private db: Kysely<DB>,
-    private remoteAssets: RemoteAssetRepository,
-    private grants: GrantHolder,
-    private client: PeerClient,
+    private remoteAssetRepository: RemoteAssetRepository,
+    private grantHolder: GrantHolder,
+    private peerClient: PeerClient,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(PeerFetcher.name);
@@ -41,11 +41,11 @@ export class PeerFetcher implements RemoteFetcher {
     }
     const { peer, assetId, file } = parts;
 
-    const asset = await this.remoteAssets.findForFetch(this.db, peer, assetId);
+    const asset = await this.remoteAssetRepository.findForFetch(this.db, peer, assetId);
     if (!asset) {
       throw missing(uri, 'no such asset');
     }
-    const albums = await this.remoteAssets.getRemoteAlbums(this.db, asset.localId);
+    const albums = await this.remoteAssetRepository.getRemoteAlbums(this.db, asset.localId);
     if (albums.length === 0) {
       throw missing(uri, 'in no remote album');
     }
@@ -54,7 +54,7 @@ export class PeerFetcher implements RemoteFetcher {
     for (const { home, remoteId } of albums) {
       let grant: string;
       try {
-        grant = await this.grants.get(home, remoteId, peer);
+        grant = await this.grantHolder.get(home, remoteId, peer);
       } catch (error) {
         if (error instanceof NoGrantByPeerError) {
           refusal = error;
@@ -65,13 +65,13 @@ export class PeerFetcher implements RemoteFetcher {
 
       let fetched: RemoteFile;
       try {
-        fetched = await this.client.forInstance(peer).assetFile(assetId, file, grant);
+        fetched = await this.peerClient.forInstance(peer).assetFile(assetId, file, grant);
       } catch (error) {
         if (error instanceof NoFileByPeerError) {
           throw missing(uri, 'the origin has no such file', { cause: error });
         }
         if (error instanceof BadGrantByPeerError) {
-          this.grants.forget(home, remoteId, peer);
+          this.grantHolder.forget(home, remoteId, peer);
         }
         throw error;
       }
@@ -87,7 +87,7 @@ export class PeerFetcher implements RemoteFetcher {
   /** An avatar needs no grant, only a listed peer. */
   private async fetchAvatar(uri: string, peer: string, userId: string): Promise<RemoteFile> {
     try {
-      return await this.client.forInstance(peer).avatar(userId);
+      return await this.peerClient.forInstance(peer).avatar(userId);
     } catch (error) {
       if (error instanceof NoFileByPeerError || error instanceof InstanceNotTrustedError) {
         throw missing(uri, 'the origin has no such avatar', { cause: error });

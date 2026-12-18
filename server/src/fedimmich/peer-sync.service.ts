@@ -52,9 +52,9 @@ type Stream = {
 @Injectable()
 export class PeerSyncService {
   constructor(
-    private repository: PeerSyncRepository,
+    private peerSyncRepository: PeerSyncRepository,
     private logger: LoggingRepository,
-    private waker: PeerSyncWaker,
+    private peerSyncWaker: PeerSyncWaker,
   ) {
     this.logger.setContext(PeerSyncService.name);
   }
@@ -80,12 +80,12 @@ export class PeerSyncService {
   }
 
   private async streamInternal(s: Stream) {
-    const deadline = Date.now() + this.waker.holdMs;
+    const deadline = Date.now() + this.peerSyncWaker.holdMs;
 
     for (;;) {
       // Taken before the queries, so a change committed during them is not missed.
-      const mark = await this.waker.mark();
-      s.nowId = await this.repository.getNowId();
+      const mark = await this.peerSyncWaker.mark();
+      s.nowId = await this.peerSyncRepository.getNowId();
 
       const complete = s.cursors.complete;
       const now = ackTime({ type: 'complete', updateId: s.nowId, extraId: '' });
@@ -105,7 +105,7 @@ export class PeerSyncService {
         break;
       }
       // Blocks until a notification after `mark`, or the deadline.
-      const woken = await this.waker.waitForChange(mark, deadline, s.response);
+      const woken = await this.peerSyncWaker.waitForChange(mark, deadline, s.response);
       if (!woken) {
         break;
       }
@@ -116,7 +116,7 @@ export class PeerSyncService {
   }
 
   private async syncUsers(s: Stream) {
-    const { user } = this.repository;
+    const { user } = this.peerSyncRepository;
     for await (const { id, userId } of user.getDeletes(this.range(s, 'userDelete'))) {
       await this.write(s, { type: 'userDelete', data: { userId }, ack: toAck('userDelete', id) });
     }
@@ -127,7 +127,7 @@ export class PeerSyncService {
   }
 
   private async syncAssets(s: Stream) {
-    const { asset } = this.repository;
+    const { asset } = this.peerSyncRepository;
     const assetCreate = s.cursors.assetCreate;
 
     await this.backfill(
@@ -155,7 +155,7 @@ export class PeerSyncService {
   }
 
   private async syncAlbums(s: Stream) {
-    const { album } = this.repository;
+    const { album } = this.peerSyncRepository;
     for await (const { id, albumId } of album.getDeletes(s.peer, this.range(s, 'albumDelete'))) {
       await this.write(s, { type: 'albumDelete', data: { albumId }, ack: toAck('albumDelete', id) });
     }
@@ -165,7 +165,7 @@ export class PeerSyncService {
   }
 
   private async syncMembers(s: Stream) {
-    const { member } = this.repository;
+    const { member } = this.peerSyncRepository;
     for await (const row of member.getDeletes(s.peer, this.range(s, 'memberDelete'))) {
       const data = {
         albumId: row.albumId,
@@ -202,7 +202,7 @@ export class PeerSyncService {
   }
 
   private async syncLinks(s: Stream) {
-    const { link } = this.repository;
+    const { link } = this.peerSyncRepository;
     type LinkRow = { albumId: string; assetId: string; remoteId: string | null; instance: string | null };
     const toLink = ({ albumId, assetId, remoteId, instance }: LinkRow) => ({
       albumId,
@@ -238,7 +238,7 @@ export class PeerSyncService {
   ) {
     const checkpoint = s.cursors[type];
     const upTo = s.cursors[upToType];
-    const albums = await this.repository.album.getJoined(s.peer, s.nowId, checkpoint?.updateId);
+    const albums = await this.peerSyncRepository.album.getJoined(s.peer, s.nowId, checkpoint?.updateId);
 
     if (!upTo) {
       const last = albums.at(-1)?.joinId;

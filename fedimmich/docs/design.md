@@ -486,8 +486,8 @@ ID and that instance, never its local ID. Each user or asset ID on a
 line has a sibling field naming its instance, and a local row is named
 by this instance and its own ID. An album ID needs none: only the
 album's home sends it. An `album` line names its owner, a user of the
-home, so no album is held without one. An album's thumbnail is kept when the asset is
-held here, and is otherwise null, so Immich picks one.
+home, so no album is known here without one. An album's thumbnail is kept when this
+instance has the asset, and is otherwise null, so Immich picks one.
 
 ### Applying a pulled stream
 
@@ -535,7 +535,7 @@ Per line:
 | `user` of P | Always |
 | `user` of another instance | Sent as a co-member. Not a user of this instance. A row whose instance is on the trusted-instance list is left as it is: that instance's own directory fills it |
 | `userDelete` | The user is a shadow user of P |
-| `album` | The album is new, or its home is P. Its owner is a held shadow user of P, and the album's owner already if it is held |
+| `album` | The album is new, or its home is P. Its owner is a shadow user of P that this instance has, and the album's owner already if this instance has the album |
 | `albumDelete` | The album's home is P |
 | `member`, `memberDelete` | The album's home is P |
 | `asset` | The owner is a shadow user. A change comes from the owner's instance, or from the home of an album holding the asset or the still it is the video half of, or no album holds either |

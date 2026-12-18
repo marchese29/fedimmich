@@ -34,7 +34,7 @@ export const receivedRequest = (
 @Injectable()
 export class FederationGuard implements CanActivate {
   constructor(
-    private peerKeys: PeerKeyRepository,
+    private peerKeyRepository: PeerKeyRepository,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(FederationGuard.name);
@@ -57,7 +57,7 @@ export class FederationGuard implements CanActivate {
 
     try {
       const received = receivedRequest(request, settings, settings.instanceName);
-      await this.peerKeys.withKey(
+      await this.peerKeyRepository.withKey(
         caller,
         (key) => verifyRequest(received, key),
         (error) => error instanceof SignatureError,

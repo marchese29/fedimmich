@@ -30,14 +30,14 @@ const describeIssues = ({ issues }: z.ZodError) =>
 export class PeerSyncApplier {
   constructor(
     private db: Kysely<DB>,
-    private cursors: PeerCursorRepository,
-    private handlers: LineHandlers,
-    private effects: PeerEffectRunnerLike,
+    private peerCursorRepository: PeerCursorRepository,
+    private lineHandlers: LineHandlers,
+    private peerEffectRunner: PeerEffectRunnerLike,
   ) {}
 
   /** True when the stream reached `complete` or `reset`. */
   async apply(peer: string, lines: AsyncIterable<unknown>): Promise<boolean> {
-    const runner = this.effects.forResponse();
+    const runner = this.peerEffectRunner.forResponse();
     let batch: Line[] = [];
     let unacked = 0;
     let lastAcked = -1;
@@ -110,13 +110,13 @@ export class PeerSyncApplier {
           acks.set(ack.type, ack);
         }
       }
-      await (reset ? this.cursors.clear(trx, peer) : this.cursors.save(trx, peer, acks.values().toArray()));
+      await (reset ? this.peerCursorRepository.clear(trx, peer) : this.peerCursorRepository.save(trx, peer, acks.values().toArray()));
     });
     await runner.run(effects);
   }
 
   private handlerFor(type: LineType) {
-    const handler = this.handlers[type as DataLine['type']] as LineHandler<unknown> | undefined;
+    const handler = this.lineHandlers[type as DataLine['type']] as LineHandler<unknown> | undefined;
     if (!handler) {
       throw new Error(`No handler for ${type} lines`);
     }

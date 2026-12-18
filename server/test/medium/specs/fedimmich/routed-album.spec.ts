@@ -55,7 +55,7 @@ describe(RoutedAlbumService.name, () => {
       mock: [EventRepository, LoggingRepository],
     });
     ctx.getMock(EventRepository).emit.mockResolvedValue();
-    const router = new AlbumWriteRouter(
+    const albumWriteRouter = new AlbumWriteRouter(
       db,
       new RemoteAlbumRepository(),
       // Read at call time: the app that holds the client is built after the service.
@@ -63,10 +63,10 @@ describe(RoutedAlbumService.name, () => {
       LoggingRepository.create(),
     );
     Object.assign(sut, {
-      router,
+      albumWriteRouter,
       db,
-      remoteAssets: new RemoteAssetRepository(),
-      shadowUsers: new ShadowUserRepository(db),
+      remoteAssetRepository: new RemoteAssetRepository(),
+      shadowUserRepository: new ShadowUserRepository(db),
     });
     return { sut, ctx };
   };
