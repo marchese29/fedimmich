@@ -28,11 +28,11 @@ export class PeerPullService implements OnApplicationBootstrap, OnModuleDestroy 
   constructor(
     private configRepository: ConfigRepository,
     private logger: LoggingRepository,
-    private client: PeerClient,
-    private cursors: PeerCursorRepository,
-    private applier: PeerSyncApplier,
-    private lock: PeerPullLock,
-    private sweep: DepartedInstanceSweep,
+    private peerClient: PeerClient,
+    private peerCursorRepository: PeerCursorRepository,
+    private peerSyncApplier: PeerSyncApplier,
+    private peerPullLock: PeerPullLock,
+    private departedInstanceSweep: DepartedInstanceSweep,
   ) {
     this.logger.setContext(PeerPullService.name);
   }
@@ -60,10 +60,10 @@ export class PeerPullService implements OnApplicationBootstrap, OnModuleDestroy 
     const held: string[] = [];
     try {
       for (const peer of [...trusted].sort()) {
-        await this.lock.acquire(peer, signal);
+        await this.peerPullLock.acquire(peer, signal);
         held.push(peer);
       }
-      await this.sweep.run(trusted);
+      await this.departedInstanceSweep.run(trusted);
     } catch (error) {
       if (signal.aborted) {
         return;
@@ -71,7 +71,7 @@ export class PeerPullService implements OnApplicationBootstrap, OnModuleDestroy 
       this.logger.warn(`Sweeping departed instances failed: ${messageOf(error)}`);
     } finally {
       for (const peer of held) {
-        await this.lock.release(peer).catch((error: unknown) => {
+        await this.peerPullLock.release(peer).catch((error: unknown) => {
           this.logger.debug(`Could not release the pull lock for ${peer}: ${messageOf(error)}`);
         });
       }
@@ -83,24 +83,24 @@ export class PeerPullService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Pulls until the peer's stream completes. False when another process holds the peer. */
   async pullOnce(peer: string, signal: AbortSignal): Promise<boolean> {
-    if (!(await this.lock.tryAcquire(peer))) {
+    if (!(await this.peerPullLock.tryAcquire(peer))) {
       return false;
     }
 
     // Losing the lock ends this pull only, so the loop can take the lock again.
     const lost = new AbortController();
-    const forgetLost = this.lock.onLost(() => lost.abort());
+    const forgetLost = this.peerPullLock.onLost(() => lost.abort());
 
     try {
-      const cursors = await this.cursors.get(peer);
-      const lines = this.client.forInstance(peer).sync(cursors, AbortSignal.any([signal, lost.signal]));
-      if (!(await this.applier.apply(peer, lines))) {
+      const cursors = await this.peerCursorRepository.get(peer);
+      const lines = this.peerClient.forInstance(peer).sync(cursors, AbortSignal.any([signal, lost.signal]));
+      if (!(await this.peerSyncApplier.apply(peer, lines))) {
         throw new Error(`${peer} ended its stream before it was complete`);
       }
       return true;
     } finally {
       forgetLost();
-      await this.lock.release(peer).catch((error: unknown) => {
+      await this.peerPullLock.release(peer).catch((error: unknown) => {
         this.logger.debug(`Could not release the pull lock for ${peer}: ${messageOf(error)}`);
       });
     }

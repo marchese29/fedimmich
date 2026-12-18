@@ -30,7 +30,7 @@ export class NullPeerEffectRunner implements PeerEffectRunnerLike {
 export class PeerEffectRunner implements PeerEffectRunnerLike {
   constructor(
     private albumRepository: AlbumRepository,
-    private shadowUsers: ShadowUserRepository,
+    private shadowUserRepository: ShadowUserRepository,
     private eventRepository: EventRepository,
     private resolver: Resolver,
     private logger: LoggingRepository,
@@ -92,7 +92,7 @@ export class PeerEffectRunner implements PeerEffectRunnerLike {
 
   private async assets(id: string, invited: Set<string>) {
     const album = await this.albumRepository.getById(id);
-    const userIds = await this.shadowUsers.localIds(album?.albumUsers.map(({ user }) => user.id) ?? []);
+    const userIds = await this.shadowUserRepository.localIds(album?.albumUsers.map(({ user }) => user.id) ?? []);
     if (userIds.length === 0) {
       return;
     }

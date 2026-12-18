@@ -146,12 +146,12 @@ describe(DepartedInstanceSweep.name, () => {
     const ownerId = await insertShadowUser(db, { instance: GONE, name: 'Owner' });
     const video = await remoteAssetOf(ownerId, GONE);
     const still = await remoteAssetOf(ownerId, GONE, video.id);
-    const held = await remoteAssetOf(ownerId, GONE);
-    await remoteAlbum(LISTED, [still.id, held.id]);
+    const kept = await remoteAssetOf(ownerId, GONE);
+    await remoteAlbum(LISTED, [still.id, kept.id]);
 
     await sut.run([LISTED]);
 
-    expect(await assetExists(held.id)).toBe(true);
+    expect(await assetExists(kept.id)).toBe(true);
     expect(await assetExists(still.id)).toBe(true);
     expect(await assetExists(video.id)).toBe(true);
   });

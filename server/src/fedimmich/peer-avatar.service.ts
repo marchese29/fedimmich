@@ -14,8 +14,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 @Injectable()
 export class PeerAvatarService {
   constructor(
-    private users: UserRepository,
-    private shadowUsers: ShadowUserRepository,
+    private userRepository: UserRepository,
+    private shadowUserRepository: ShadowUserRepository,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(PeerAvatarService.name);
@@ -30,11 +30,11 @@ export class PeerAvatarService {
     if (!UUID_RE.test(userId)) {
       return refuse('not an ID');
     }
-    const user = await this.users.get(userId, { withDeleted: false });
+    const user = await this.userRepository.get(userId, { withDeleted: false });
     if (!user) {
       return refuse('no such user');
     }
-    if (await this.shadowUsers.isShadow(userId)) {
+    if (await this.shadowUserRepository.isShadow(userId)) {
       return refuse('not a user of this instance');
     }
     if (!user.profileImagePath) {

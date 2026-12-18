@@ -8,13 +8,13 @@ import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 @Injectable()
 export class GrantService {
   constructor(
-    private peerSync: PeerSyncRepository,
+    private peerSyncRepository: PeerSyncRepository,
     private instanceKeyRepository: InstanceKeyRepository,
   ) {}
 
   /** Grants `peer` access to `album` at `audience`, if one of the peer's users is a member of it. */
   async issue(peer: string, { album, audience }: { album: string; audience: string }) {
-    if (!(await this.peerSync.album.inScope(peer, album))) {
+    if (!(await this.peerSyncRepository.album.inScope(peer, album))) {
       throw new NoGrantException();
     }
     const { privateKey } = await this.instanceKeyRepository.getOrCreate();

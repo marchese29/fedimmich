@@ -30,8 +30,8 @@ trusted-instance list, and signed by the grant's holder. The holder need not be 
 @Injectable()
 export class GrantGuard implements CanActivate {
   constructor(
-    private instanceKeys: InstanceKeyRepository,
-    private peerKeys: PeerKeyRepository,
+    private instanceKeyRepository: InstanceKeyRepository,
+    private peerKeyRepository: PeerKeyRepository,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(GrantGuard.name);
@@ -73,7 +73,7 @@ export class GrantGuard implements CanActivate {
     }
     try {
       const received = receivedRequest(request, settings, instanceName);
-      await this.peerKeys.withKey(
+      await this.peerKeyRepository.withKey(
         grant.holder,
         (key) => verifyRequest(received, key),
         (error) => error instanceof SignatureError,
@@ -94,10 +94,10 @@ export class GrantGuard implements CanActivate {
     const expected = { issuer, audience: instanceName };
     // This instance issued the grant, so its own key verifies it.
     if (issuer === instanceName) {
-      const { publicKey } = await this.instanceKeys.getOrCreate();
+      const { publicKey } = await this.instanceKeyRepository.getOrCreate();
       return verifyGrant(token, publicKey, expected);
     }
-    return this.peerKeys.withKey(
+    return this.peerKeyRepository.withKey(
       issuer,
       (key) => verifyGrant(token, key, expected),
       (error) => error instanceof GrantSignatureError,

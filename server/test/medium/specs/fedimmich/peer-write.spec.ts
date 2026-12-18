@@ -199,7 +199,7 @@ describe(PeerWriteService.name, () => {
       await expect(read()).resolves.toMatchObject({ albumThumbnailAssetId: remote.id });
     });
 
-    it('refuses a cover that is not held', async () => {
+    it('refuses a cover that is not known', async () => {
       const { sut, album, bobId } = await setup();
 
       await expect(
@@ -236,7 +236,7 @@ describe(PeerWriteService.name, () => {
       await expect(assetIds()).resolves.toEqual([]);
     });
 
-    it('skips an asset not held', async () => {
+    it('skips an asset not known', async () => {
       const { sut, album, bobId, photo, remote, assetIds } = await setup();
 
       await sut.removeAlbumAssets(PEER, album.id, {
@@ -250,7 +250,7 @@ describe(PeerWriteService.name, () => {
       await expect(assetIds()).resolves.toEqual([remote.id]);
     });
 
-    it('refuses a viewer even when no asset named is held', async () => {
+    it('refuses a viewer even when no asset named is known', async () => {
       const { sut, album, bobId } = await setup(AlbumUserRole.Viewer);
 
       await expect(
@@ -320,7 +320,7 @@ describe(PeerWriteService.name, () => {
       await expect(roles()).resolves.toHaveProperty(dan.id, AlbumUserRole.Owner);
     });
 
-    it('refuses a member that is not held', async () => {
+    it('refuses a member that is not known', async () => {
       const { sut, album, bobId } = await setup();
 
       await expect(

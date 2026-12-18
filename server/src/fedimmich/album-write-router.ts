@@ -23,8 +23,8 @@ const refusalOf = (error: unknown): string | undefined => {
 export class AlbumWriteRouter {
   constructor(
     @InjectKysely() private db: Kysely<DB>,
-    private remoteAlbums: RemoteAlbumRepository,
-    private client: PeerClient,
+    private remoteAlbumRepository: RemoteAlbumRepository,
+    private peerClient: PeerClient,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(AlbumWriteRouter.name);
@@ -32,13 +32,13 @@ export class AlbumWriteRouter {
 
   /** Nothing for an album whose home is this instance. */
   homeOf(albumId: string): Promise<RemoteRef | undefined> {
-    return this.remoteAlbums.getHome(this.db, albumId);
+    return this.remoteAlbumRepository.getHome(this.db, albumId);
   }
 
   /** Runs `call` against the home, and turns its failures into what the user sees. */
   async send({ instance: home }: RemoteRef, call: (peer: Peer) => Promise<void>): Promise<void> {
     try {
-      await call(this.client.forInstance(home));
+      await call(this.peerClient.forInstance(home));
     } catch (error) {
       const refusal = refusalOf(error);
       if (refusal !== undefined) {

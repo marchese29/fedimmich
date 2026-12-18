@@ -57,8 +57,8 @@ export class RemoteAssetRepository {
     return row?.assetId;
   }
 
-  /** The local IDs of the assets in `refs` held here: this instance's own, and remote assets. */
-  async findHeld(db: Kysely<DB>, refs: RemoteRef[]): Promise<string[]> {
+  /** The local IDs of the assets in `refs` this instance has: this instance's own, and remote assets. */
+  async localIdsOf(db: Kysely<DB>, refs: RemoteRef[]): Promise<string[]> {
     if (refs.length === 0) {
       return [];
     }
@@ -251,7 +251,7 @@ export class RemoteAssetRepository {
           eb.exists(
             eb
               .selectFrom('asset as still')
-              .innerJoin('album_asset as held', 'held.assetId', 'still.id')
+              .innerJoin('album_asset as inAlbum', 'inAlbum.assetId', 'still.id')
               .select('still.id')
               .whereRef('still.livePhotoVideoId', '=', `${TABLE}.assetId`),
           ),
