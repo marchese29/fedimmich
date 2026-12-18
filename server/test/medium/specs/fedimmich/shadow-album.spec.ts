@@ -164,9 +164,9 @@ describe('shadow album', () => {
     await expect(apply(lines)).resolves.toBe(true);
 
     const remoteAssets = new RemoteAssetRepository();
-    const albumId = (await new RemoteAlbumRepository().find(db, PEER, album.id))!;
+    const albumId = (await new RemoteAlbumRepository().find(db, PEER, album.id))!.id;
     const [photoId, stillId, videoId] = await Promise.all(
-      [photo, still, video].map(async ({ id }) => (await remoteAssets.find(db, PEER, id))!),
+      [photo, still, video].map(async ({ id }) => (await remoteAssets.find(db, PEER, id))!.assetId),
     );
     const before = await getUpdateIds(albumId, [photoId, stillId, videoId]);
     const auth = factory.auth({ user: { id: alice.id } });
@@ -218,7 +218,7 @@ describe('shadow album', () => {
     await expect(apply(lines)).resolves.toBe(true);
 
     const remoteAssets = new RemoteAssetRepository();
-    const albumId = (await new RemoteAlbumRepository().find(db, PEER, album.id))!;
+    const albumId = (await new RemoteAlbumRepository().find(db, PEER, album.id))!.id;
     const auth = factory.auth({ user: { id: alice.id } });
     const { sut: albums } = newMediumService(AlbumService, {
       database: db,

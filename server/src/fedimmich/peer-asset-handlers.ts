@@ -19,10 +19,8 @@ export const localAssetIdOf = async (
   instance: string,
   id: string,
 ): Promise<string | undefined> => {
-  if (isThisInstance(instance)) {
-    return (await remoteAssets.isLocal(trx, id)) ? id : undefined;
-  }
-  return remoteAssets.find(trx, instance, id);
+  const [found] = await remoteAssets.localIdsOf(trx, [{ instance, remoteId: id }]);
+  return found?.localId;
 };
 
 /** The first of the line's paths that is not this asset's at its owner's instance, named for a log line. */
@@ -114,9 +112,9 @@ export class PeerAssetHandlers {
       }
 
       // A change to a known asset comes from its owner's instance, or the home of an album containing it.
-      const localId = await this.remoteAssetRepository.find(trx, ownerInstance, line.id);
-      if (localId && peer !== ownerInstance) {
-        const homes = await this.remoteAssetRepository.getAlbumHomes(trx, localId);
+      const asset = await this.remoteAssetRepository.find(trx, ownerInstance, line.id);
+      if (asset && peer !== ownerInstance) {
+        const homes = await this.remoteAssetRepository.getAlbumHomes(trx, asset.assetId);
         if (homes.length > 0 && !homes.includes(peer)) {
           return skip("neither the owner's instance nor the home of an album containing it");
         }
@@ -124,17 +122,19 @@ export class PeerAssetHandlers {
 
       // Postgres allows one asset per checksum and owner outside a library.
       const checksum = Buffer.from(line.checksum, 'base64');
-      if (await this.remoteAssetRepository.hasChecksum(trx, owner.userId, checksum, localId)) {
+      if (await this.remoteAssetRepository.hasChecksum(trx, owner.userId, checksum, asset?.assetId)) {
         return skip('the owner has another asset with this checksum');
       }
 
       // The video half is sent just before its still; if it was skipped, the still has none.
-      const videoLocalId =
+      const video =
         line.livePhotoVideoId && (await this.remoteAssetRepository.find(trx, ownerInstance, line.livePhotoVideoId));
-      const { stalePaths } = await this.remoteAssetRepository.upsert(
-        trx,
-        toInput(line, owner.userId, videoLocalId || null),
-      );
+      const input = toInput(line, owner.userId, video ? video.assetId : null);
+      if (!asset) {
+        await this.remoteAssetRepository.create(trx, input);
+        return;
+      }
+      const { stalePaths } = await this.remoteAssetRepository.update(trx, asset, input);
       if (stalePaths.length > 0) {
         return { type: 'evict', paths: stalePaths };
       }
@@ -149,16 +149,16 @@ export class PeerAssetHandlers {
         );
 
       // Found by the peer as home, so a peer cannot link into another home's album.
-      const albumId = await this.remoteAlbumRepository.find(trx, peer, line.albumId);
-      if (!albumId) {
+      const album = await this.remoteAlbumRepository.find(trx, peer, line.albumId);
+      if (!album) {
         return skip('album not known');
       }
       const localId = await localAssetIdOf(this.remoteAssetRepository, trx, line.assetInstance, line.assetId);
       if (!localId) {
         return skip('asset not known');
       }
-      if (await this.remoteAssetRepository.link(trx, albumId, localId)) {
-        return { type: 'assets', albumId };
+      if (await this.remoteAssetRepository.link(trx, album.id, localId)) {
+        return { type: 'assets', albumId: album.id };
       }
     },
   };
@@ -171,15 +171,15 @@ export class PeerAssetHandlers {
           `Skipping unlink of ${line.assetId}@${line.assetInstance} from ${peer} album ${line.albumId}: ${reason}`,
         );
 
-      const albumId = await this.remoteAlbumRepository.find(trx, peer, line.albumId);
-      if (!albumId) {
+      const album = await this.remoteAlbumRepository.find(trx, peer, line.albumId);
+      if (!album) {
         return skip('album not known');
       }
       const localId = await localAssetIdOf(this.remoteAssetRepository, trx, line.assetInstance, line.assetId);
       if (!localId) {
         return skip('asset not known');
       }
-      await this.remoteAssetRepository.unlink(trx, albumId, localId);
+      await this.remoteAssetRepository.unlink(trx, album.id, localId);
     },
   };
 }

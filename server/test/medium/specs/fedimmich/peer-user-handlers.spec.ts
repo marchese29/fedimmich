@@ -15,7 +15,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser, newNoHoldWaker, wait } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, newNoHoldWaker, upsertRemoteAlbum, wait } from 'test/utils.js';
 
 const THIS = 'a.example';
 const PEER = 'b.example';
@@ -165,7 +165,7 @@ describe(PeerUserHandlers.name, () => {
       const remoteAlbums = new RemoteAlbumRepository();
       const albumRemoteId = randomUUID();
       const albumId = await db.transaction().execute((trx) =>
-        remoteAlbums.upsert(trx, PEER, {
+        upsertRemoteAlbum(trx, PEER, {
           remoteId: albumRemoteId,
           ownerId: owner,
           albumName: 'Trip',

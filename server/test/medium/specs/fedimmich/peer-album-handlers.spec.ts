@@ -63,7 +63,10 @@ const setup = async () => {
     db.transaction().execute((trx) => sut.albumDelete.apply(trx, PEER, { albumId }));
   const memberDelete = (line: MemberDeleteLine) =>
     db.transaction().execute((trx) => sut.memberDelete.apply(trx, PEER, line));
-  const find = (remoteId: string, home = PEER) => remoteAlbums.find(db, home, remoteId);
+  const find = async (remoteId: string, home = PEER) => {
+    const album = await remoteAlbums.find(db, home, remoteId);
+    return album?.id;
+  };
   const getAlbum = async (remoteId: string, home = PEER) =>
     db
       .selectFrom('album')
@@ -355,7 +358,9 @@ describe(PeerAlbumHandlers.name, () => {
       expect(await db.selectFrom('album').select('id').where('id', '=', localId).execute()).toEqual([]);
       expect(await db.selectFrom('album_user').select('userId').where('albumId', '=', localId).execute()).toEqual([]);
       expect(await db.selectFrom('album_asset').select('assetId').where('albumId', '=', localId).execute()).toEqual([]);
-      await expect(new RemoteAssetRepository().find(db, PEER, assetRemoteId)).resolves.toBe(asset.id);
+      await expect(new RemoteAssetRepository().find(db, PEER, assetRemoteId)).resolves.toMatchObject({
+        assetId: asset.id,
+      });
     });
 
     it('skips an album of another home, and an unknown album', async () => {
@@ -403,7 +408,7 @@ describe(PeerAlbumHandlers.name, () => {
       await insertShadowUser(db, { instance: OTHER, remoteId: ownerRemoteId, name: 'Bob' });
       const line = albumLine();
       await album(line, OTHER);
-      const localId = (await new RemoteAlbumRepository().find(db, OTHER, line.id))!;
+      const localId = (await new RemoteAlbumRepository().find(db, OTHER, line.id))!.id;
       const { user } = await ctx.newUser();
       await ctx.newAlbumUser({ albumId: localId, userId: user.id });
 

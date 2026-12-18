@@ -18,13 +18,11 @@ export class PeerUserHandlers {
         return;
       }
 
+      const shadow = await this.shadowUsers.findForWrite(trx, line.instance, line.id);
+
       // A co-member of a trusted instance is kept up to date by that instance's own directory.
       const isPeersUser = line.instance === peer;
-      if (
-        !isPeersUser &&
-        trustedInstances.includes(line.instance) &&
-        (await this.shadowUsers.find(trx, line.instance, line.id))
-      ) {
+      if (!isPeersUser && trustedInstances.includes(line.instance) && shadow) {
         return;
       }
 
@@ -33,13 +31,14 @@ export class PeerUserHandlers {
         isPeersUser && line.avatar
           ? { changedAt: new Date(line.avatar.changedAt), extension: line.avatar.extension }
           : undefined;
-      await this.shadowUsers.upsert(trx, {
+      const input = {
         instance: line.instance,
         remoteId: line.id,
         name: line.name,
         deletedAt: line.deletedAt ? new Date(line.deletedAt) : null,
         avatar,
-      });
+      };
+      await (shadow ? this.shadowUsers.update(trx, shadow, input) : this.shadowUsers.create(trx, input));
     },
   };
 

@@ -11,7 +11,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, upsertRemoteAlbum } from 'test/utils.js';
 
 const THIS = 'a.example';
 const PEER = 'b.example';
@@ -112,7 +112,10 @@ const setup = () => {
   const link = (line: LinkLine, peer = PEER) => db.transaction().execute((trx) => sut.link.apply(trx, peer, line));
   const linkDelete = (line: LinkLine, peer = PEER) =>
     db.transaction().execute((trx) => sut.linkDelete.apply(trx, peer, line));
-  const find = (line: AssetLine) => remoteAssets.find(db, line.ownerInstance, line.id);
+  const find = async (line: AssetLine) => {
+    const asset = await remoteAssets.find(db, line.ownerInstance, line.id);
+    return asset?.assetId;
+  };
   const getAsset = async (line: AssetLine) =>
     db
       .selectFrom('asset')
@@ -132,7 +135,7 @@ const setup = () => {
     const remoteId = randomUUID();
     const ownerId = await insertShadowUser(db, { instance: home, name: 'Bob' });
     const albumId = await db.transaction().execute((trx) =>
-      remoteAlbums.upsert(trx, home, {
+      upsertRemoteAlbum(trx, home, {
         remoteId,
         ownerId,
         albumName: 'Trip',

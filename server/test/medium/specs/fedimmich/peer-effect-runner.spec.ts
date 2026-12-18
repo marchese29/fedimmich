@@ -146,7 +146,7 @@ const setup = async (stubResolver?: Pick<Resolver, 'evict'>) => {
     const { user } = await ctx.newUser();
     return user.id;
   };
-  const localAlbumId = async () => (await new RemoteAlbumRepository().find(db, peer, albumId))!;
+  const localAlbumId = async () => (await new RemoteAlbumRepository().find(db, peer, albumId))!.id;
 
   return {
     emit,

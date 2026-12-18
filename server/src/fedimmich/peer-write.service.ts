@@ -4,7 +4,6 @@ import { InjectKysely } from 'nestjs-kysely';
 import z from 'zod';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { WriteRefusedException } from 'src/fedimmich/federation-api.js';
-import { localUserIdOf } from 'src/fedimmich/peer-album-handlers.js';
 import { localAssetIdOf } from 'src/fedimmich/peer-asset-handlers.js';
 import { AlbumAssetsRemove, AlbumMemberRemove, AlbumMemberUpdate, AlbumWrite } from 'src/fedimmich/peer-write.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
@@ -51,10 +50,11 @@ export class PeerWriteService {
   /** An asset not known here is skipped, as one that is not in the album is. */
   async removeAlbumAssets(peer: string, albumId: string, write: AlbumAssetsRemove): Promise<void> {
     const auth = await this.writer(peer, albumId, write.userId);
-    const ids = await this.remoteAssetRepository.localIdsOf(
+    const found = await this.remoteAssetRepository.localIdsOf(
       this.db,
       write.assets.map(({ assetId, assetInstance }) => ({ instance: assetInstance, remoteId: assetId })),
     );
+    const ids = found.map(({ localId }) => localId);
     // Even with no IDs, so that the album's own permission check runs.
     await this.albumService.removeAssets(auth, albumId, { ids });
   }
@@ -88,8 +88,8 @@ export class PeerWriteService {
   }
 
   private async userIdOf({ instance, userId }: { instance: string; userId: string }, refuse: Refuse): Promise<string> {
-    const localId = await localUserIdOf(this.shadowUserRepository, this.db, instance, userId);
-    return localId ?? refuse(`no user ${userId} of ${instance}`);
+    const user = await this.shadowUserRepository.findUser(this.db, { instance, userId });
+    return user?.userId ?? refuse(`no user ${userId} of ${instance}`);
   }
 
   private async actingUser(peer: string, userId: string, refuse: Refuse): Promise<AuthDto> {
