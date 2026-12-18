@@ -8,7 +8,7 @@ const { a, b, c } = instances;
 const auth = ({ accessToken }: Login) => ({ Authorization: `Bearer ${accessToken}` });
 
 type Album = { id: string; albumName: string };
-type Detail = Album & { assets: { id: string }[]; albumUsers: { role: string; user: { id: string; name: string } }[] };
+type Detail = Album & { albumUsers: { role: string; user: { id: string; name: string } }[] };
 type Candidate = { id: string; name: string };
 
 // Unique per run, so a run against a stack left up by an earlier one does not find its albums.
@@ -21,9 +21,13 @@ const detail = async (instance: Instance, login: Login, id: string) => {
   return body as Detail;
 };
 
-const assetCount = async (instance: Instance, login: Login, id: string) => {
-  const { assets } = await detail(instance, login, id);
-  return assets.length;
+const albumAssetIds = async (instance: Instance, login: Login, albumId: string) => {
+  const { status, body } = await request(instance.url)
+    .post('/api/search/metadata')
+    .set(auth(login))
+    .send({ albumIds: [albumId] });
+  expect(status).toBe(200);
+  return (body.assets.items as { id: string }[]).map(({ id }) => id);
 };
 
 const roleOf = async (instance: Instance, login: Login, id: string, name: string) => {
@@ -127,20 +131,21 @@ describe('an album renamed from another instance', () => {
       const onB = await findAlbum(b, bob, renamed);
       const onC = await findAlbum(c, carol, renamed);
       const photoOnB = await eventually(async () => {
-        const album = await detail(b, bob, onB.id);
-        expect(album.assets).toHaveLength(1);
-        return album.assets[0];
+        const ids = await albumAssetIds(b, bob, onB.id);
+        expect(ids).toHaveLength(1);
+        return ids[0];
       });
-      await eventually(async () => expect(await assetCount(c, carol, onC.id)).toBe(1));
+      await eventually(async () => expect(await albumAssetIds(c, carol, onC.id)).toHaveLength(1));
 
       await request(b.url)
         .delete(`/api/albums/${onB.id}/assets`)
         .set(auth(bob))
-        .send({ ids: [photoOnB.id] })
+        .send({ ids: [photoOnB] })
         .expect(200);
 
-      expect(await assetCount(a, dan, albumId)).toBe(0);
-      await eventually(async () => expect(await assetCount(c, carol, onC.id)).toBe(0));
+      await expect(albumAssetIds(a, dan, albumId)).resolves.toEqual([]);
+      await expect(albumAssetIds(b, bob, onB.id)).resolves.toEqual([]);
+      await eventually(async () => expect(await albumAssetIds(c, carol, onC.id)).toEqual([]));
     }, 130_000);
 
     it("shows Carol's new role on A and C when Bob makes her an editor on B", async () => {
@@ -153,7 +158,7 @@ describe('an album renamed from another instance', () => {
         .put(`/api/albums/${onB.id}/user/${carolOnB.user.id}`)
         .set(auth(bob))
         .send({ role: 'editor' })
-        .expect(200);
+        .expect(204);
 
       expect(await roleOf(a, dan, albumId, c.user.name)).toBe('editor');
       await eventually(async () => expect(await roleOf(c, carol, onC.id, c.user.name)).toBe('editor'));
@@ -163,7 +168,7 @@ describe('an album renamed from another instance', () => {
       const onB = await findAlbum(b, bob, renamed);
       const onC = await findAlbum(c, carol, renamed);
 
-      await request(b.url).delete(`/api/albums/${onB.id}/user/me`).set(auth(bob)).expect(200);
+      await request(b.url).delete(`/api/albums/${onB.id}/user/me`).set(auth(bob)).expect(204);
 
       const { body } = await request(b.url).get('/api/albums').set(auth(bob));
       expect((body as Album[]).map(({ id }) => id)).not.toContain(onB.id);
