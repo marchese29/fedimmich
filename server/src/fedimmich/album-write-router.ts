@@ -4,7 +4,6 @@ import { InjectKysely } from 'nestjs-kysely';
 import { Peer, PeerClient, PeerError, PeerResponseError, WriteRefusedByPeerError } from 'src/fedimmich/peer-client.js';
 import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
-import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 
@@ -25,7 +24,6 @@ export class AlbumWriteRouter {
   constructor(
     @InjectKysely() private db: Kysely<DB>,
     private remoteAlbums: RemoteAlbumRepository,
-    private remoteAssets: RemoteAssetRepository,
     private client: PeerClient,
     private logger: LoggingRepository,
   ) {
@@ -35,10 +33,6 @@ export class AlbumWriteRouter {
   /** Nothing for an album whose home is this instance. */
   homeOf(albumId: string): Promise<RemoteRef | undefined> {
     return this.remoteAlbums.getHome(this.db, albumId);
-  }
-
-  assetRef(localId: string): Promise<RemoteRef> {
-    return this.remoteAssets.getRef(this.db, localId);
   }
 
   /** Runs `call` against the home, and turns its failures into what the user sees. */

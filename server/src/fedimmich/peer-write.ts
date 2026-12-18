@@ -52,8 +52,8 @@ export class AlbumMemberRemoveDto extends createZodDto(AlbumMemberRemoveSchema) 
 export const AlbumMemberUpdateSchema = z.object({
   userId: z.uuid(),
   member: MemberSchema,
-  // An album has one owner, and ownership does not move.
-  role: z.enum(AlbumUserRole).refine((role) => role !== AlbumUserRole.Owner, 'Ownership cannot be given'),
+  // An album has one owner, and ownership does not move. The `boolean` keeps the type that of Immich's role.
+  role: z.enum(AlbumUserRole).refine((role): boolean => role !== AlbumUserRole.Owner, 'Ownership cannot be given'),
 });
 
 export type AlbumMemberUpdate = z.infer<typeof AlbumMemberUpdateSchema>;

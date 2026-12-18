@@ -305,6 +305,24 @@ describe(RemoteAssetRepository.name, () => {
     });
   });
 
+  describe('originsOf', () => {
+    it('answers the origin of each asset in order, a local asset as this instance', async () => {
+      const { sut, ctx, ownerId, upsert } = await setup();
+      vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
+      const { user } = await ctx.newUser();
+      const { asset } = await ctx.newAsset({ ownerId: user.id });
+      const value = input(ownerId);
+      const remote = await upsert(value);
+
+      await expect(sut.originsOf(db, [asset.id, remote])).resolves.toEqual([
+        { assetId: asset.id, assetInstance: 'a.example' },
+        { assetId: value.remoteId, assetInstance: OWNER },
+      ]);
+      await expect(sut.originsOf(db, [])).resolves.toEqual([]);
+      vi.unstubAllEnvs();
+    });
+  });
+
   describe('getAlbumHomes', () => {
     it('returns the home of each album containing the asset or its still, null for a local album', async () => {
       const { sut, ctx, ownerId, upsert } = await setup();

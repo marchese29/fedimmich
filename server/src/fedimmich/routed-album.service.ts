@@ -1,7 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { AlbumResponseDto, UpdateAlbumDto } from 'src/dtos/album.dto.js';
+import { Kysely } from 'kysely';
+import { chunk } from 'lodash-es';
+import { InjectKysely } from 'nestjs-kysely';
+import { AlbumResponseDto, UpdateAlbumDto, UpdateAlbumUserDto } from 'src/dtos/album.dto.js';
+import { BulkIdResponseDto, BulkIdsDto } from 'src/dtos/asset-ids.response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
+import { MAX_ASSETS_PER_WRITE } from 'src/fedimmich/peer-write.js';
+import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
+import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
 
 /**
@@ -10,13 +18,18 @@ and is made to the local copy only once the home accepts it.
 */
 @Injectable()
 export class RoutedAlbumService extends AlbumService {
-  // A property, so that the constructor stays Immich's.
+  // Properties, so that the constructor stays Immich's.
   @Inject(AlbumWriteRouter) private router!: AlbumWriteRouter;
+  @InjectKysely() private db!: Kysely<DB>;
+  @Inject(RemoteAssetRepository) private remoteAssets!: RemoteAssetRepository;
+  @Inject(ShadowUserRepository) private shadowUsers!: ShadowUserRepository;
 
   override async update(auth: AuthDto, id: string, dto: UpdateAlbumDto): Promise<AlbumResponseDto> {
     const home = await this.router.homeOf(id);
     if (home) {
-      const cover = dto.albumThumbnailAssetId ? await this.router.assetRef(dto.albumThumbnailAssetId) : undefined;
+      const [cover] = dto.albumThumbnailAssetId
+        ? await this.remoteAssets.originsOf(this.db, [dto.albumThumbnailAssetId])
+        : [];
       await this.router.send(home, (peer) =>
         peer.updateAlbum(home.remoteId, {
           userId: auth.user.id,
@@ -24,11 +37,51 @@ export class RoutedAlbumService extends AlbumService {
           description: dto.description,
           order: dto.order,
           isActivityEnabled: dto.isActivityEnabled,
-          thumbnailAssetId: cover?.remoteId,
-          thumbnailAssetInstance: cover?.instance,
+          thumbnailAssetId: cover?.assetId,
+          thumbnailAssetInstance: cover?.assetInstance,
         }),
       );
     }
     return super.update(auth, id, dto);
+  }
+
+  /** A selection goes in requests of a bounded size. A failure part-way keeps what was already removed. */
+  override async removeAssets(auth: AuthDto, id: string, dto: BulkIdsDto): Promise<BulkIdResponseDto[]> {
+    const home = await this.router.homeOf(id);
+    if (!home) {
+      return super.removeAssets(auth, id, dto);
+    }
+    const results: BulkIdResponseDto[] = [];
+    for (const ids of chunk(dto.ids, MAX_ASSETS_PER_WRITE)) {
+      const assets = await this.remoteAssets.originsOf(this.db, ids);
+      await this.router.send(home, (peer) => peer.removeAlbumAssets(home.remoteId, { userId: auth.user.id, assets }));
+      results.push(...(await super.removeAssets(auth, id, { ids })));
+    }
+    return results;
+  }
+
+  // The pull may change the copy's members before the home answers, so the copy is changed
+  // with `albumUserRepository`, which does nothing for a row that is gone, not with `super`.
+  override async removeUser(auth: AuthDto, id: string, userId: string | 'me'): Promise<void> {
+    const home = await this.router.homeOf(id);
+    if (!home) {
+      return super.removeUser(auth, id, userId);
+    }
+    const memberId = userId === 'me' ? auth.user.id : userId;
+    const member = await this.shadowUsers.originOf(memberId);
+    await this.router.send(home, (peer) => peer.removeAlbumMember(home.remoteId, { userId: auth.user.id, member }));
+    await this.albumUserRepository.delete({ albumId: id, userId: memberId });
+  }
+
+  override async updateUser(auth: AuthDto, id: string, userId: string, dto: UpdateAlbumUserDto): Promise<void> {
+    const home = await this.router.homeOf(id);
+    if (!home) {
+      return super.updateUser(auth, id, userId, dto);
+    }
+    const member = await this.shadowUsers.originOf(userId);
+    await this.router.send(home, (peer) =>
+      peer.updateAlbumMember(home.remoteId, { userId: auth.user.id, member, role: dto.role }),
+    );
+    await this.albumUserRepository.update({ albumId: id, userId }, { role: dto.role });
   }
 }
