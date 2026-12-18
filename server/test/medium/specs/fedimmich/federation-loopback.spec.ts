@@ -358,7 +358,7 @@ describe('federation loopback', () => {
       return path;
     };
 
-    const link = (albumId: string, localId: string) => inTrx((trx) => remoteAssets.link(trx, albumId, localId));
+    const link = (albumId: string, localId: string) => inTrx((trx) => remoteAssets.link(trx, albumId, [localId]));
 
     /** A shared asset with an original and a thumbnail on disk, and its copy in a copy of the album. */
     const setup = async ({ checksum = sha1(BYTES) } = {}) => {

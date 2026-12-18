@@ -57,12 +57,12 @@ const setup = async () => {
     ...overrides,
   });
 
-  const album = (line: AlbumLine, peer = PEER) => db.transaction().execute((trx) => sut.album.apply(trx, peer, line));
-  const member = (line: MemberLine) => db.transaction().execute((trx) => sut.member.apply(trx, PEER, line));
+  const album = (line: AlbumLine, peer = PEER) => db.transaction().execute((trx) => sut.album.apply(trx, peer, [line]));
+  const member = (line: MemberLine) => db.transaction().execute((trx) => sut.member.apply(trx, PEER, [line]));
   const albumDelete = (albumId: string) =>
-    db.transaction().execute((trx) => sut.albumDelete.apply(trx, PEER, { albumId }));
+    db.transaction().execute((trx) => sut.albumDelete.apply(trx, PEER, [{ albumId }]));
   const memberDelete = (line: MemberDeleteLine) =>
-    db.transaction().execute((trx) => sut.memberDelete.apply(trx, PEER, line));
+    db.transaction().execute((trx) => sut.memberDelete.apply(trx, PEER, [line]));
   const find = async (remoteId: string, home = PEER) => {
     const album = await remoteAlbums.find(db, home, remoteId);
     return album?.id;

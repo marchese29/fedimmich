@@ -46,7 +46,7 @@ const holdsAsset = (eb: ExpressionBuilder<DB, 'album_asset'>, localId: string) =
 
 const hashOf = (input: RemoteAssetInput) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 
-const keyOf = (instance: string, remoteId: string) => JSON.stringify([instance, remoteId]);
+export const keyOf = (instance: string, remoteId: string) => JSON.stringify([instance, remoteId]);
 
 /** Assets whose owner is a user of another instance, keyed by that instance and the asset's ID there. */
 @Injectable()
@@ -286,20 +286,15 @@ export class RemoteAssetRepository {
     return [...originals.map(({ originalPath }) => originalPath), ...files.map(({ path }) => path)];
   }
 
-  /** True when the asset was not yet in the album. */
-  async link(trx: Kysely<DB>, albumId: string, localId: string): Promise<boolean> {
-    const db = inTransaction(trx, 'A remote link');
-    const existing = await db
-      .selectFrom('album_asset')
-      .select('assetId')
-      .where('albumId', '=', albumId)
-      .where('assetId', '=', localId)
-      .executeTakeFirst();
-    await new AlbumRepository(db).addAssetIds(albumId, [localId]);
-    return existing === undefined;
+  /** True when any of the assets was not yet in the album. */
+  async link(trx: Kysely<DB>, albumId: string, localIds: string[]): Promise<boolean> {
+    const albums = new AlbumRepository(inTransaction(trx, 'A remote link'));
+    const existing = await albums.getAssetIds(albumId, localIds);
+    await albums.addAssetIds(albumId, localIds);
+    return localIds.some((id) => !existing.has(id));
   }
 
-  async unlink(trx: Kysely<DB>, albumId: string, localId: string): Promise<void> {
-    await new AlbumRepository(inTransaction(trx, 'A remote link')).removeAssetIds(albumId, [localId]);
+  async unlink(trx: Kysely<DB>, albumId: string, localIds: string[]): Promise<void> {
+    await new AlbumRepository(inTransaction(trx, 'A remote link')).removeAssetIds(albumId, localIds);
   }
 }

@@ -52,9 +52,10 @@ const setup = () => {
     db
       .transaction()
       .execute((trx) =>
-        sut.user.apply(trx, PEER, { id: randomUUID(), instance: PEER, name: 'Bob', deletedAt: null, ...line }),
+        sut.user.apply(trx, PEER, [{ id: randomUUID(), instance: PEER, name: 'Bob', deletedAt: null, ...line }]),
       );
-  const userDelete = (userId: string) => db.transaction().execute((trx) => sut.userDelete.apply(trx, PEER, { userId }));
+  const userDelete = (userId: string) =>
+    db.transaction().execute((trx) => sut.userDelete.apply(trx, PEER, [{ userId }]));
   const getUser = (id: string) => db.selectFrom('user').selectAll().where('id', '=', id).executeTakeFirst();
 
   return { user, userDelete, getUser };
