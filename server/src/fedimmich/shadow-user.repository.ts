@@ -3,7 +3,6 @@ import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
 import { thisInstanceName } from 'src/fedimmich/config.js';
-import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { buildRemoteUri, isValidPeer, peerHost } from 'src/fedimmich/uri.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
@@ -27,6 +26,9 @@ export const SHADOW_USER_LOCK = 73_431_002;
 
 /** `userId` is the local `user.id`; `remoteId` is the user's ID on `instance`. */
 export type ShadowUser = { userId: string; instance: string; remoteId: string; handle: string };
+
+/** A user as other instances name them: their ID on their own instance. */
+export type UserOrigin = { userId: string; instance: string };
 
 export type ShadowUserInput = {
   instance: string;
@@ -69,12 +71,10 @@ export class ShadowUserRepository {
       .executeTakeFirst();
   }
 
-  /** The user as other instances know it; a user of this instance is under their own ID. */
-  async getRef(userId: string): Promise<RemoteRef> {
+  /** The user's instance and ID there. A user with no shadow row is this instance's own. */
+  async originOf(userId: string): Promise<UserOrigin> {
     const shadow = await this.get(userId);
-    return shadow
-      ? { instance: shadow.instance, remoteId: shadow.remoteId }
-      : { instance: thisInstanceName(), remoteId: userId };
+    return shadow ? { userId: shadow.remoteId, instance: shadow.instance } : { userId, instance: thisInstanceName() };
   }
 
   /** True when `userId` is a user of this instance, not a shadow user. */

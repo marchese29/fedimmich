@@ -58,13 +58,16 @@ describe(RoutedAlbumService.name, () => {
     const router = new AlbumWriteRouter(
       db,
       new RemoteAlbumRepository(),
-      new RemoteAssetRepository(),
-      new ShadowUserRepository(db),
       // Read at call time: the app that holds the client is built after the service.
       { forInstance: (instance: string) => client.forInstance(instance) } as PeerClient,
       LoggingRepository.create(),
     );
-    Object.assign(sut, { router });
+    Object.assign(sut, {
+      router,
+      db,
+      remoteAssets: new RemoteAssetRepository(),
+      shadowUsers: new ShadowUserRepository(db),
+    });
     return { sut, ctx };
   };
 
