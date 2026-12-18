@@ -21,7 +21,7 @@ Fork-wide cleanup, in three pull requests.
 - **Handlers hold records, not IDs.** A repository's `find` returns the
   row the handler decides on (`RemoteAlbum`, `RemoteAsset`, and
   `ShadowUserRecord` from `findForWrite`); the handler calls `create` or
-  `update`. `upsert`, `getOwner`, `hasMember` and `isLocal` are gone.
+  `update`. `upsert`, `upsertMember`, `getOwner`, `hasMember`, and the asset and shadow-user `isLocal` are gone.
   `update` compares the record with the line and writes only a change.
 - **`AlbumUserRepository.upsert` returns whether the member is new**
   (`xmax = 0`), so the member handler invites only on an insert.
