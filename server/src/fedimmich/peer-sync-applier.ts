@@ -110,7 +110,9 @@ export class PeerSyncApplier {
           acks.set(ack.type, ack);
         }
       }
-      await (reset ? this.peerCursorRepository.clear(trx, peer) : this.peerCursorRepository.save(trx, peer, acks.values().toArray()));
+      await (reset
+        ? this.peerCursorRepository.clear(trx, peer)
+        : this.peerCursorRepository.save(trx, peer, acks.values().toArray()));
     });
     await runner.run(effects);
   }

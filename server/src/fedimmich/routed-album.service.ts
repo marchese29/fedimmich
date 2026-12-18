@@ -52,7 +52,9 @@ export class RoutedAlbumService extends AlbumService {
     const results: BulkIdResponseDto[] = [];
     for (const ids of chunk(dto.ids, MAX_ASSETS_PER_WRITE)) {
       const assets = await this.remoteAssetRepository.originsOf(this.db, ids);
-      await this.albumWriteRouter.send(home, (peer) => peer.removeAlbumAssets(home.remoteId, { userId: auth.user.id, assets }));
+      await this.albumWriteRouter.send(home, (peer) =>
+        peer.removeAlbumAssets(home.remoteId, { userId: auth.user.id, assets }),
+      );
       results.push(...(await super.removeAssets(auth, id, { ids })));
     }
     return results;
@@ -67,7 +69,9 @@ export class RoutedAlbumService extends AlbumService {
     }
     const memberId = userId === 'me' ? auth.user.id : userId;
     const member = await this.shadowUserRepository.originOf(memberId);
-    await this.albumWriteRouter.send(home, (peer) => peer.removeAlbumMember(home.remoteId, { userId: auth.user.id, member }));
+    await this.albumWriteRouter.send(home, (peer) =>
+      peer.removeAlbumMember(home.remoteId, { userId: auth.user.id, member }),
+    );
     await this.albumUserRepository.delete({ albumId: id, userId: memberId });
   }
 
