@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
-import { thisInstanceName } from 'src/fedimmich/config.js';
+import { isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { buildRemoteUri, isValidPeer, peerHost } from 'src/fedimmich/uri.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
@@ -26,6 +26,16 @@ export const SHADOW_USER_LOCK = 73_431_002;
 
 /** `userId` is the local `user.id`; `remoteId` is the user's ID on `instance`. */
 export type ShadowUser = { userId: string; instance: string; remoteId: string; handle: string };
+
+/** A shadow user's `user` row: its local ID and the fields a write compares. */
+export type ShadowUserRecord = {
+  id: string;
+  name: string;
+  email: string;
+  profileImagePath: string;
+  profileChangedAt: Date;
+  deletedAt: Date | null;
+};
 
 /** A user as other instances name them: their ID on their own instance. */
 export type UserOrigin = { userId: string; instance: string };
@@ -77,17 +87,29 @@ export class ShadowUserRepository {
     return shadow ? { userId: shadow.remoteId, instance: shadow.instance } : { userId, instance: thisInstanceName() };
   }
 
-  /** True when `userId` is a user of this instance, not a shadow user. */
-  async isLocal(trx: Kysely<DB>, userId: string): Promise<boolean> {
-    const row = await trx
-      .withTables<Tables>()
-      .selectFrom('user')
-      .leftJoin(TABLE, `${TABLE}.userId`, 'user.id')
-      .select('user.id')
-      .where('user.id', '=', userId)
-      .where(`${TABLE}.userId`, 'is', null)
+  /** The local user a user ID names: for this instance, one of its own users; otherwise the shadow user of `instance`. */
+  async findUser(
+    trx: Kysely<DB>,
+    { instance, userId }: { instance: string; userId: string },
+  ): Promise<{ userId: string; isLocal: boolean } | undefined> {
+    const db = trx.withTables<Tables>();
+    if (isThisInstance(instance)) {
+      const row = await db
+        .selectFrom('user')
+        .leftJoin(TABLE, `${TABLE}.userId`, 'user.id')
+        .select('user.id')
+        .where('user.id', '=', userId)
+        .where(`${TABLE}.userId`, 'is', null)
+        .executeTakeFirst();
+      return row && { userId: row.id, isLocal: true };
+    }
+    const shadow = await db
+      .selectFrom(TABLE)
+      .select('userId')
+      .where('instance', '=', instance)
+      .where('remoteId', '=', userId)
       .executeTakeFirst();
-    return row !== undefined;
+    return shadow && { userId: shadow.userId, isLocal: false };
   }
 
   /** The IDs in `userIds` that are not shadow users. */
@@ -126,11 +148,65 @@ export class ShadowUserRepository {
       .execute();
   }
 
-  /** Creates or updates the shadow user, and returns its local user ID. */
-  async upsert(trx: Kysely<DB>, input: ShadowUserInput): Promise<string> {
+  /**
+  The shadow user of `instance` with this remote ID, with the fields of its user that a write compares.
+  Takes the lock that serialises writes of one user, so the caller creates or updates it without a race.
+  */
+  async findForWrite(trx: Kysely<DB>, instance: string, remoteId: string): Promise<ShadowUserRecord | undefined> {
+    const db = inTransaction<Tables>(trx, 'A shadow user');
+    validate({ instance, remoteId });
+
+    // A row that does not exist yet cannot be locked, so concurrent writes of one user queue here instead.
+    await sql`SELECT pg_advisory_xact_lock(${SHADOW_USER_LOCK}, hashtext(${`${instance} ${remoteId}`}))`.execute(db);
+
+    return db
+      .selectFrom(TABLE)
+      .innerJoin('user', 'user.id', `${TABLE}.userId`)
+      .select([
+        'user.id',
+        'user.name',
+        'user.email',
+        'user.profileImagePath',
+        'user.profileChangedAt',
+        'user.deletedAt',
+      ])
+      .where(`${TABLE}.instance`, '=', instance)
+      .where(`${TABLE}.remoteId`, '=', remoteId)
+      .executeTakeFirst();
+  }
+
+  /** Creates the shadow user, and returns its local user ID. */
+  async create(trx: Kysely<DB>, input: ShadowUserInput): Promise<string> {
     const db = inTransaction<Tables>(trx, 'A shadow user');
     validate(input);
-    return this.write(db, input);
+    const { instance, remoteId } = input;
+    const handle = `${remoteId}@${peerHost(instance)}`;
+
+    const group = await new ClusterGroupRepository(db).create();
+    const { id } = await new UserRepository(db).create({
+      ...(await toFields(db, input, handle)),
+      password: null,
+      oauthId: null,
+      pinCode: null,
+      storageLabel: null,
+      isAdmin: false,
+      shouldChangePassword: false,
+      clusterGroupId: group.id,
+    });
+    await db.insertInto(TABLE).values({ userId: id, instance, remoteId, handle }).execute();
+    return id;
+  }
+
+  /** Writes the user's fields that changed, and returns its local user ID. */
+  async update(trx: Kysely<DB>, shadow: ShadowUserRecord, input: ShadowUserInput): Promise<string> {
+    const db = inTransaction<Tables>(trx, 'A shadow user');
+    validate(input);
+    const handle = `${input.remoteId}@${peerHost(input.instance)}`;
+    const fields = await toFields(db, input, handle, shadow);
+    if (isChanged(shadow, fields)) {
+      await new UserRepository(db).updateWithDeleted(shadow.id, fields);
+    }
+    return shadow.id;
   }
 
   /** Deletes the shadow user of `instance` with this remote ID, if there is one. */
@@ -193,58 +269,6 @@ export class ShadowUserRepository {
       .execute();
     return rows.map(({ path }) => path);
   }
-
-  private async write(trx: FedimmichDB, input: ShadowUserInput): Promise<string> {
-    const { instance, remoteId, name } = input;
-    const handle = `${remoteId}@${peerHost(instance)}`;
-
-    // A row that does not exist yet cannot be locked, so concurrent upserts of one user queue here instead.
-    await sql`SELECT pg_advisory_xact_lock(${SHADOW_USER_LOCK}, hashtext(${`${instance} ${remoteId}`}))`.execute(trx);
-
-    const user = await trx
-      .selectFrom(TABLE)
-      .innerJoin('user', 'user.id', `${TABLE}.userId`)
-      .select([
-        'user.id',
-        'user.name',
-        'user.email',
-        'user.profileImagePath',
-        'user.profileChangedAt',
-        'user.deletedAt',
-      ])
-      .where(`${TABLE}.instance`, '=', instance)
-      .where(`${TABLE}.remoteId`, '=', remoteId)
-      .executeTakeFirst();
-
-    const fields = {
-      name,
-      email: await chooseEmail(trx, input, handle, user?.id),
-      deletedAt: input.deletedAt ?? null,
-      ...toProfile(input, user?.profileImagePath),
-    };
-
-    const users = new UserRepository(trx);
-    if (user) {
-      if (isChanged(user, fields)) {
-        await users.updateWithDeleted(user.id, fields);
-      }
-      return user.id;
-    }
-
-    const group = await new ClusterGroupRepository(trx).create();
-    const { id } = await users.create({
-      ...fields,
-      password: null,
-      oauthId: null,
-      pinCode: null,
-      storageLabel: null,
-      isAdmin: false,
-      shouldChangePassword: false,
-      clusterGroupId: group.id,
-    });
-    await trx.insertInto(TABLE).values({ userId: id, instance, remoteId, handle }).execute();
-    return id;
-  }
 }
 
 type Profile = { profileImagePath: string; profileChangedAt?: Date };
@@ -255,7 +279,7 @@ const invalid = (what: string): never => {
   throw new InvalidShadowUserError(`Invalid shadow user: bad ${what}`);
 };
 
-const validate = ({ instance, remoteId }: ShadowUserInput) => {
+const validate = ({ instance, remoteId }: Pick<ShadowUserInput, 'instance' | 'remoteId'>) => {
   if (!isValidPeer(instance)) {
     invalid('instance');
   }
@@ -280,6 +304,18 @@ const chooseEmail = async (trx: FedimmichDB, { instance, name }: ShadowUserInput
   }
   return `${handle}.invalid`;
 };
+
+const toFields = async (
+  trx: FedimmichDB,
+  input: ShadowUserInput,
+  handle: string,
+  shadow?: ShadowUserRecord,
+): Promise<Fields> => ({
+  name: input.name,
+  email: await chooseEmail(trx, input, handle, shadow?.id),
+  deletedAt: input.deletedAt ?? null,
+  ...toProfile(input, shadow?.profileImagePath),
+});
 
 /** `profileChangedAt` is left out when nothing about the avatar changes. */
 const toProfile = ({ instance, remoteId, avatar }: ShadowUserInput, currentPath?: string): Profile => {

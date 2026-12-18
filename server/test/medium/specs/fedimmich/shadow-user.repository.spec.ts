@@ -56,7 +56,12 @@ describe(ShadowUserRepository.name, () => {
   beforeEach(async () => {
     db = await newDatabase();
     sut = new ShadowUserRepository(db);
-    upsert = (value, on = db) => on.transaction().execute((trx) => new ShadowUserRepository(on).upsert(trx, value));
+    upsert = (value, on = db) =>
+      on.transaction().execute(async (trx) => {
+        const repository = new ShadowUserRepository(on);
+        const shadow = await repository.findForWrite(trx, value.instance, value.remoteId);
+        return shadow ? repository.update(trx, shadow, value) : repository.create(trx, value);
+      });
     find = (instance, remoteId) => sut.find(db, instance, remoteId);
   });
 
@@ -181,7 +186,7 @@ describe(ShadowUserRepository.name, () => {
     it("rolls back with the caller's transaction", async () => {
       await expect(
         db.transaction().execute(async (trx) => {
-          await sut.upsert(trx, input());
+          await sut.create(trx, input());
           expect(await sut.find(trx, 'b.example', ID)).toBeDefined();
           throw new Error('rolled back');
         }),
@@ -191,7 +196,8 @@ describe(ShadowUserRepository.name, () => {
     });
 
     it('refuses to run outside a transaction', async () => {
-      await expect(sut.upsert(db, input())).rejects.toThrow('inside a transaction');
+      await expect(sut.create(db, input())).rejects.toThrow('inside a transaction');
+      await expect(sut.findForWrite(db, 'b.example', ID)).rejects.toThrow('inside a transaction');
       expect(await count(db, 'fedimmich_shadow_user')).toBe(0);
     });
 
@@ -232,6 +238,35 @@ describe(ShadowUserRepository.name, () => {
 
       expect(await count(db, 'user')).toBe(users + 1);
       expect(await count(db, 'fedimmich_shadow_user')).toBe(1);
+    });
+  });
+
+  describe('findUser', () => {
+    it('answers a shadow user by its instance and remote ID, and a local user by its ID on this instance', async () => {
+      vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
+      const local = '00000000-0000-4000-8000-000000000002';
+      await insertLocalUser(db, local);
+      const userId = await upsert(input());
+
+      await expect(
+        db.transaction().execute((trx) => sut.findUser(trx, { instance: 'b.example', userId: ID })),
+      ).resolves.toEqual({
+        userId,
+        isLocal: false,
+      });
+      await expect(
+        db.transaction().execute((trx) => sut.findUser(trx, { instance: 'a.example', userId: local })),
+      ).resolves.toEqual({
+        userId: local,
+        isLocal: true,
+      });
+      await expect(
+        db.transaction().execute((trx) => sut.findUser(trx, { instance: 'a.example', userId })),
+      ).resolves.toBeUndefined();
+      await expect(
+        db.transaction().execute((trx) => sut.findUser(trx, { instance: 'c.example', userId: ID })),
+      ).resolves.toBeUndefined();
+      vi.unstubAllEnvs();
     });
   });
 

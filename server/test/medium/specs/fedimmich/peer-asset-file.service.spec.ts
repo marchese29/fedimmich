@@ -12,7 +12,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, upsertRemoteAlbum } from 'test/utils.js';
 
 const THIS = 'a.example';
 const UPDATED = '2026-03-04T05:06:07.000Z';
@@ -72,7 +72,7 @@ const setup = async () => {
 
   const remoteAlbum = (home: string) =>
     db.transaction().execute((trx) =>
-      remoteAlbums.upsert(trx, home, {
+      upsertRemoteAlbum(trx, home, {
         remoteId: randomUUID(),
         ownerId: user.id,
         albumName: 'Trip',

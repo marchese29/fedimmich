@@ -31,6 +31,9 @@ export type RemoteAssetInput = {
   edits: Omit<Insertable<DB['asset_edit']>, 'assetId'>[];
 };
 
+/** The row that ties an asset to its ID at its owner's instance, with a hash of the last input applied. */
+export type RemoteAsset = { assetId: string; lineHash: string };
+
 const holdsAsset = (eb: ExpressionBuilder<DB, 'album_asset'>, localId: string) =>
   eb.or([
     eb('album_asset.assetId', '=', localId),
@@ -43,22 +46,23 @@ const holdsAsset = (eb: ExpressionBuilder<DB, 'album_asset'>, localId: string) =
 
 const hashOf = (input: RemoteAssetInput) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 
+const keyOf = (instance: string, remoteId: string) => JSON.stringify([instance, remoteId]);
+
 /** Assets whose owner is a user of another instance, keyed by that instance and the asset's ID there. */
 @Injectable()
 export class RemoteAssetRepository {
-  async find(trx: Kysely<DB>, instance: string, remoteId: string): Promise<string | undefined> {
-    const row = await trx
+  async find(trx: Kysely<DB>, instance: string, remoteId: string): Promise<RemoteAsset | undefined> {
+    return trx
       .withTables<Tables>()
       .selectFrom(TABLE)
-      .select('assetId')
+      .select(['assetId', 'lineHash'])
       .where('instance', '=', instance)
       .where('remoteId', '=', remoteId)
       .executeTakeFirst();
-    return row?.assetId;
   }
 
-  /** The local IDs of the assets in `refs` this instance has: this instance's own, and remote assets. */
-  async localIdsOf(db: Kysely<DB>, refs: RemoteRef[]): Promise<string[]> {
+  /** Each of `refs` this instance has, with its local ID: this instance's own assets, and remote assets. */
+  async localIdsOf(db: Kysely<DB>, refs: RemoteRef[]): Promise<(RemoteRef & { localId: string })[]> {
     if (refs.length === 0) {
       return [];
     }
@@ -69,7 +73,7 @@ export class RemoteAssetRepository {
     const rows = await db
       .withTables<Tables>()
       .selectFrom(TABLE)
-      .select('assetId as id')
+      .select(['instance', 'remoteId', 'assetId as localId'])
       .where(({ eb, refTuple, tuple, lit }) =>
         remote.length === 0
           ? lit(false)
@@ -82,12 +86,26 @@ export class RemoteAssetRepository {
       .unionAll((eb) =>
         eb
           .selectFrom('asset')
-          .select('asset.id')
+          .select([
+            sql<string>`cast(${thisInstanceName()} as text)`.as('instance'),
+            'asset.id as remoteId',
+            'asset.id as localId',
+          ])
           .where((eb) => (own.length === 0 ? eb.lit(false) : eb('asset.id', 'in', own)))
           .where(notRemote('asset.originalPath')),
       )
       .execute();
-    return rows.map(({ id }) => id);
+
+    const found = new Map(rows.map(({ instance, remoteId, localId }) => [keyOf(instance, remoteId), localId]));
+    const result = new Map<string, RemoteRef & { localId: string }>();
+    for (const ref of refs) {
+      const key = keyOf(isThisInstance(ref.instance) ? thisInstanceName() : ref.instance, ref.remoteId);
+      const localId = found.get(key);
+      if (localId !== undefined) {
+        result.set(key, { ...ref, localId });
+      }
+    }
+    return result.values().toArray();
   }
 
   /**
@@ -108,17 +126,6 @@ export class RemoteAssetRepository {
       rows.map(({ assetId, instance, remoteId }) => [assetId, { assetId: remoteId, assetInstance: instance }]),
     );
     return assetIds.map((assetId) => remote.get(assetId) ?? { assetId, assetInstance: thisInstanceName() });
-  }
-
-  /** True when `localId` is an asset whose original is on this instance. */
-  async isLocal(trx: Kysely<DB>, localId: string): Promise<boolean> {
-    const row = await trx
-      .selectFrom('asset')
-      .select('id')
-      .where('id', '=', localId)
-      .where(notRemote('asset.originalPath'))
-      .executeTakeFirst();
-    return row !== undefined;
   }
 
   /** The home of each album that contains the asset, or the still it is the video half of; null for a local album. */
@@ -179,33 +186,39 @@ export class RemoteAssetRepository {
     return row !== undefined;
   }
 
-  /** Creates or rewrites the asset with its EXIF, files and edits. Returns its local ID, and the old file paths the input no longer has. An input matching the last one applied writes nothing. */
-  async upsert(trx: Kysely<DB>, input: RemoteAssetInput): Promise<{ localId: string; stalePaths: string[] }> {
+  /** Creates the asset with its EXIF, files and edits, and returns its local ID. */
+  async create(trx: Kysely<DB>, input: RemoteAssetInput): Promise<string> {
     const db = inTransaction<Tables>(trx, 'A remote asset');
-    const assets = new AssetRepository(trx);
-    const { instance, remoteId, row, exif, files, edits } = input;
+    const { instance, remoteId, row } = input;
+    const { id: localId } = await new AssetRepository(trx).create(row);
+    await db
+      .insertInto(TABLE)
+      .values({ assetId: localId, instance, remoteId, lineHash: hashOf(input) })
+      .execute();
+    await this.writeParts(db, trx, localId, input);
+    return localId;
+  }
+
+  /** Rewrites the asset, and returns the old file paths the input no longer has. An input matching the last one applied writes nothing. */
+  async update(trx: Kysely<DB>, asset: RemoteAsset, input: RemoteAssetInput): Promise<{ stalePaths: string[] }> {
+    const db = inTransaction<Tables>(trx, 'A remote asset');
     const lineHash = hashOf(input);
-
-    const current = await db
-      .selectFrom(TABLE)
-      .select(['assetId', 'lineHash'])
-      .where('instance', '=', instance)
-      .where('remoteId', '=', remoteId)
-      .executeTakeFirst();
-    if (current?.lineHash === lineHash) {
-      return { localId: current.assetId, stalePaths: [] };
+    if (asset.lineHash === lineHash) {
+      return { stalePaths: [] };
     }
 
-    let localId: string;
-    if (current) {
-      localId = current.assetId;
-      await assets.updateAll([localId], row);
-      await db.updateTable(TABLE).set({ lineHash }).where('assetId', '=', localId).execute();
-    } else {
-      ({ id: localId } = await assets.create(row));
-      await db.insertInto(TABLE).values({ assetId: localId, instance, remoteId, lineHash }).execute();
-    }
+    await new AssetRepository(trx).updateAll([asset.assetId], input.row);
+    await db.updateTable(TABLE).set({ lineHash }).where('assetId', '=', asset.assetId).execute();
+    return { stalePaths: await this.writeParts(db, trx, asset.assetId, input) };
+  }
 
+  private async writeParts(
+    db: Kysely<DB & Tables>,
+    trx: Kysely<DB>,
+    localId: string,
+    { exif, files, edits }: RemoteAssetInput,
+  ): Promise<string[]> {
+    const assets = new AssetRepository(trx);
     if (exif) {
       await assets.upsertExif({ exif: { assetId: localId, ...exif }, lockedPropertiesBehavior: 'override' });
     } else {
@@ -226,7 +239,7 @@ export class RemoteAssetRepository {
         .execute();
     }
 
-    return { localId, stalePaths };
+    return stalePaths;
   }
 
   /** Up to `limit` assets of instances not in `trusted` that no album holds, directly or as the video half of a still. */

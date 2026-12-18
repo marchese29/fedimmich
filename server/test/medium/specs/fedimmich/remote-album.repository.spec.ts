@@ -6,7 +6,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB } from 'test/utils.js';
+import { getKyselyDB, upsertRemoteAlbum } from 'test/utils.js';
 
 const HOME = 'b.example';
 
@@ -34,9 +34,9 @@ const setup = async () => {
   const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
   const { user: owner } = await ctx.newUser();
   const upsert = (value: RemoteAlbumInput, home = HOME) =>
-    db.transaction().execute((trx) => sut.upsert(trx, home, value));
-  const upsertMember = (albumId: string, userId: string, role: AlbumUserRole) =>
-    db.transaction().execute((trx) => sut.upsertMember(trx, albumId, userId, role));
+    db.transaction().execute((trx) => upsertRemoteAlbum(trx, home, value));
+  const addMember = (albumId: string, userId: string, role: AlbumUserRole) =>
+    db.transaction().execute((trx) => sut.addMember(trx, { id: albumId }, userId, role));
   const getAlbum = (id: string) => db.selectFrom('album').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
   const getMember = (albumId: string, userId: string) =>
     db
@@ -45,11 +45,11 @@ const setup = async () => {
       .where('albumId', '=', albumId)
       .where('userId', '=', userId)
       .executeTakeFirstOrThrow();
-  return { sut, ctx, owner, upsert, upsertMember, getAlbum, getMember };
+  return { sut, ctx, owner, upsert, addMember, getAlbum, getMember };
 };
 
 describe(RemoteAlbumRepository.name, () => {
-  describe('upsert', () => {
+  describe('create', () => {
     it('creates the album under a local ID, with its home, remote ID and owner', async () => {
       const { sut, owner, upsert, getAlbum } = await setup();
       const value = input(owner.id, { description: 'Summer' });
@@ -66,10 +66,27 @@ describe(RemoteAlbumRepository.name, () => {
         isActivityEnabled: true,
         order: AssetOrder.Desc,
       });
-      await expect(sut.find(db, HOME, value.remoteId)).resolves.toBe(albumId);
-      await expect(sut.getOwner(db, albumId)).resolves.toBe(owner.id);
+      await expect(sut.find(db, HOME, value.remoteId)).resolves.toMatchObject({ id: albumId, ownerId: owner.id });
     });
 
+    it('keeps the same remote ID from two homes apart', async () => {
+      const { owner, upsert } = await setup();
+      const value = input(owner.id);
+
+      const first = await upsert(value);
+      const second = await upsert(value, 'c.example');
+
+      expect(second).not.toBe(first);
+    });
+
+    it('refuses to run outside a transaction', async () => {
+      await expect(new RemoteAlbumRepository().create(db, HOME, input(randomUUID()))).rejects.toThrow(
+        'inside a transaction',
+      );
+    });
+  });
+
+  describe('update', () => {
     it('updates a changed album', async () => {
       const { owner, upsert, getAlbum } = await setup();
       const value = input(owner.id);
@@ -95,48 +112,72 @@ describe(RemoteAlbumRepository.name, () => {
       expect(await getAlbum(albumId)).toMatchObject({ updateId, updatedAt: value.updatedAt });
     });
 
-    it('keeps the same remote ID from two homes apart', async () => {
-      const { owner, upsert } = await setup();
-      const value = input(owner.id);
-
-      const first = await upsert(value);
-      const second = await upsert(value, 'c.example');
-
-      expect(second).not.toBe(first);
-    });
-
     it('refuses to run outside a transaction', async () => {
-      await expect(new RemoteAlbumRepository().upsert(db, HOME, input(randomUUID()))).rejects.toThrow(
-        'inside a transaction',
-      );
+      const { sut, owner, upsert } = await setup();
+      const value = input(owner.id);
+      await upsert(value);
+      const album = (await sut.find(db, HOME, value.remoteId))!;
+
+      await expect(sut.update(db, album, value)).rejects.toThrow('inside a transaction');
     });
   });
 
-  describe('upsertMember', () => {
+  describe('find', () => {
+    it('returns the album with its owner, and nothing for another home or an unknown album', async () => {
+      const { sut, owner, upsert } = await setup();
+      const value = input(owner.id);
+      const albumId = await upsert(value);
+
+      await expect(sut.find(db, HOME, value.remoteId)).resolves.toEqual({
+        id: albumId,
+        ownerId: owner.id,
+        albumName: 'Trip',
+        description: null,
+        createdAt: value.createdAt,
+        albumThumbnailAssetId: null,
+        isActivityEnabled: true,
+        order: AssetOrder.Desc,
+      });
+      await expect(sut.find(db, 'c.example', value.remoteId)).resolves.toBeUndefined();
+      await expect(sut.find(db, HOME, randomUUID())).resolves.toBeUndefined();
+    });
+  });
+
+  describe('localIdsOf', () => {
+    it('maps the remote IDs of one home to local IDs, leaving out other homes and unknown IDs', async () => {
+      const { sut, owner, upsert } = await setup();
+      const first = input(owner.id);
+      const second = input(owner.id);
+      const other = input(owner.id);
+      const firstId = await upsert(first);
+      const secondId = await upsert(second);
+      await upsert(other, 'c.example');
+
+      const ids = await sut.localIdsOf(db, HOME, [first.remoteId, second.remoteId, other.remoteId, randomUUID()]);
+
+      expect(ids).toEqual(
+        new Map([
+          [first.remoteId, firstId],
+          [second.remoteId, secondId],
+        ]),
+      );
+      await expect(sut.localIdsOf(db, HOME, [])).resolves.toEqual(new Map());
+    });
+  });
+
+  describe('addMember', () => {
     it('adds a member, changes its role, and leaves an unchanged one alone', async () => {
-      const { ctx, owner, upsert, upsertMember, getMember } = await setup();
+      const { ctx, owner, upsert, addMember, getMember } = await setup();
       const { user } = await ctx.newUser();
       const albumId = await upsert(input(owner.id));
 
-      await upsertMember(albumId, user.id, AlbumUserRole.Viewer);
+      await expect(addMember(albumId, user.id, AlbumUserRole.Viewer)).resolves.toBe(true);
       const { updateId } = await getMember(albumId, user.id);
-      await upsertMember(albumId, user.id, AlbumUserRole.Viewer);
+      await expect(addMember(albumId, user.id, AlbumUserRole.Viewer)).resolves.toBe(false);
       expect(await getMember(albumId, user.id)).toMatchObject({ role: AlbumUserRole.Viewer, updateId });
 
-      await upsertMember(albumId, user.id, AlbumUserRole.Editor);
+      await expect(addMember(albumId, user.id, AlbumUserRole.Editor)).resolves.toBe(false);
       expect(await getMember(albumId, user.id)).toMatchObject({ role: AlbumUserRole.Editor });
-    });
-  });
-
-  describe('getOwner', () => {
-    it('returns the owner, if there is one', async () => {
-      const { sut, owner, upsert } = await setup();
-      const albumId = await upsert(input(owner.id));
-      await expect(sut.getOwner(db, albumId)).resolves.toBe(owner.id);
-
-      await db.deleteFrom('album_user').where('albumId', '=', albumId).execute();
-
-      await expect(sut.getOwner(db, albumId)).resolves.toBeUndefined();
     });
   });
 });

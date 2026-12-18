@@ -39,7 +39,7 @@ import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AuthService } from 'src/services/auth.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertRemoteAssetRow, insertShadowUser } from 'test/utils.js';
+import { getKyselyDB, insertRemoteAssetRow, insertShadowUser, upsertRemoteAlbum } from 'test/utils.js';
 
 /** An instance that calls itself: one album is both the real one and, as a second row, a copy of it. */
 describe(RoutedAlbumService.name, () => {
@@ -84,7 +84,7 @@ describe(RoutedAlbumService.name, () => {
 
     const shadowDan = await insertShadowUser(db, { instance: name, name: 'Dan' });
     const copy = await db.transaction().execute((trx) =>
-      new RemoteAlbumRepository().upsert(trx, home, {
+      upsertRemoteAlbum(trx, home, {
         remoteId: real.id,
         ownerId: shadowDan,
         albumName: 'Trip',

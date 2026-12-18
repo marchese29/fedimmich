@@ -27,35 +27,58 @@ export type RemoteAlbumInput = {
   order: AssetOrder;
 };
 
-const findAlbum = (db: Kysely<DB & Tables>, home: string, remoteId: string) =>
-  db
-    .selectFrom(TABLE)
-    .innerJoin('album', 'album.id', `${TABLE}.albumId`)
-    .select([
-      'album.id',
-      'album.albumName',
-      'album.description',
-      'album.createdAt',
-      'album.albumThumbnailAssetId',
-      'album.isActivityEnabled',
-      'album.order',
-    ])
-    .where(`${TABLE}.home`, '=', home)
-    .where(`${TABLE}.remoteId`, '=', remoteId)
-    .executeTakeFirst();
+/** A remote album as this instance has it, with its owner's local ID. */
+export type RemoteAlbum = {
+  id: string;
+  ownerId: string;
+  albumName: string;
+  description: string | null;
+  createdAt: Date;
+  albumThumbnailAssetId: string | null;
+  isActivityEnabled: boolean;
+  order: AssetOrder;
+};
 
 /** Albums whose home is another instance, keyed by home and the album's ID there. */
 @Injectable()
 export class RemoteAlbumRepository {
-  async find(trx: Kysely<DB>, home: string, remoteId: string): Promise<string | undefined> {
-    const row = await trx
+  /** The album of `home` with this remote ID, with its owner. */
+  async find(trx: Kysely<DB>, home: string, remoteId: string): Promise<RemoteAlbum | undefined> {
+    return trx
       .withTables<Tables>()
       .selectFrom(TABLE)
-      .select('albumId')
-      .where('home', '=', home)
-      .where('remoteId', '=', remoteId)
+      .innerJoin('album', 'album.id', `${TABLE}.albumId`)
+      .innerJoin('album_user', (join) =>
+        join.onRef('album_user.albumId', '=', 'album.id').on('album_user.role', '=', AlbumUserRole.Owner),
+      )
+      .select([
+        'album.id',
+        'album_user.userId as ownerId',
+        'album.albumName',
+        'album.description',
+        'album.createdAt',
+        'album.albumThumbnailAssetId',
+        'album.isActivityEnabled',
+        'album.order',
+      ])
+      .where(`${TABLE}.home`, '=', home)
+      .where(`${TABLE}.remoteId`, '=', remoteId)
       .executeTakeFirst();
-    return row?.albumId;
+  }
+
+  /** The local ID of each album of `home` among `remoteIds`, by remote ID. */
+  async localIdsOf(trx: Kysely<DB>, home: string, remoteIds: string[]): Promise<Map<string, string>> {
+    if (remoteIds.length === 0) {
+      return new Map();
+    }
+    const rows = await trx
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .select(['remoteId', 'albumId'])
+      .where('home', '=', home)
+      .where('remoteId', 'in', remoteIds)
+      .execute();
+    return new Map(rows.map(({ remoteId, albumId }) => [remoteId, albumId]));
   }
 
   /** The home of the album and its ID there; nothing when this instance is its home. */
@@ -81,28 +104,27 @@ export class RemoteAlbumRepository {
     return row !== undefined;
   }
 
-  /** Creates or updates the album, and returns its local ID. A change to `updatedAt` alone is not written. */
-  async upsert(trx: Kysely<DB>, home: string, input: RemoteAlbumInput): Promise<string> {
+  /** Creates the album, and returns its local ID. */
+  async create(trx: Kysely<DB>, home: string, input: RemoteAlbumInput): Promise<string> {
     const db = inTransaction<Tables>(trx, 'A remote album');
-    const albums = new AlbumRepository(trx);
-    const { remoteId, ownerId, updatedAt, ...fields } = input;
-
-    const album = await findAlbum(db, home, remoteId);
-    if (album) {
-      if (isChanged(album, fields)) {
-        await albums.update(album.id, fields, ownerId);
-      }
-      return album.id;
-    }
-
-    const { id } = await albums.create(
-      { ...fields, updatedAt },
+    const { remoteId, ownerId, ...fields } = input;
+    const { id } = await new AlbumRepository(trx).create(
+      fields,
       [],
       [{ userId: ownerId, role: AlbumUserRole.Owner }],
       ownerId,
     );
     await db.insertInto(TABLE).values({ albumId: id, home, remoteId }).execute();
     return id;
+  }
+
+  /** A change to `updatedAt` alone is not written. */
+  async update(trx: Kysely<DB>, album: RemoteAlbum, input: RemoteAlbumInput): Promise<void> {
+    inTransaction(trx, 'A remote album');
+    const { remoteId: _remoteId, ownerId, updatedAt: _updatedAt, ...fields } = input;
+    if (isChanged<typeof fields>(album, fields)) {
+      await new AlbumRepository(trx).update(album.id, fields, ownerId);
+    }
   }
 
   /** The albums whose home is not in `trusted`. */
@@ -116,18 +138,18 @@ export class RemoteAlbumRepository {
     return rows.map(({ albumId }) => albumId);
   }
 
-  async hasMember(trx: Kysely<DB>, albumId: string, userId: string): Promise<boolean> {
-    const row = await trx
-      .selectFrom('album_user')
-      .select('userId')
-      .where('albumId', '=', albumId)
-      .where('userId', '=', userId)
-      .executeTakeFirst();
-    return row !== undefined;
-  }
-
-  async upsertMember(trx: Kysely<DB>, albumId: string, userId: string, role: AlbumUserRole): Promise<void> {
-    await new AlbumUserRepository(inTransaction(trx, 'A remote album member')).upsert({ albumId, userId, role });
+  /** True when the user was not yet a member. */
+  async addMember(
+    trx: Kysely<DB>,
+    album: Pick<RemoteAlbum, 'id'>,
+    userId: string,
+    role: AlbumUserRole,
+  ): Promise<boolean> {
+    return new AlbumUserRepository(inTransaction(trx, 'A remote album member')).upsert({
+      albumId: album.id,
+      userId,
+      role,
+    });
   }
 
   async removeMember(trx: Kysely<DB>, albumId: string, userId: string): Promise<void> {
@@ -137,15 +159,5 @@ export class RemoteAlbumRepository {
   /** Foreign keys remove its members, links and remote album row. */
   async delete(trx: Kysely<DB>, albumId: string): Promise<void> {
     await new AlbumRepository(inTransaction(trx, 'A remote album')).delete(albumId);
-  }
-
-  async getOwner(trx: Kysely<DB>, albumId: string): Promise<string | undefined> {
-    const row = await trx
-      .selectFrom('album_user')
-      .select('userId')
-      .where('albumId', '=', albumId)
-      .where('role', '=', AlbumUserRole.Owner)
-      .executeTakeFirst();
-    return row?.userId;
   }
 }
