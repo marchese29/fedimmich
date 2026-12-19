@@ -37,12 +37,10 @@ export class PeerAlbumHandlers {
         return skip('album has another owner');
       }
 
-      const { thumbnailAssetId: thumbnail, thumbnailAssetInstance: instance } = line;
-      const [cover] =
-        thumbnail && instance
-          ? await this.remoteAssetRepository.localIdsOf(trx, [{ instance, remoteId: thumbnail }])
-          : [];
-      const albumThumbnailAssetId = cover?.localId;
+      const { thumbnailAssetId: assetId, thumbnailAssetInstance: assetInstance } = line;
+      const cover = assetId && assetInstance ? { assetId, assetInstance } : undefined;
+      const covers = await this.remoteAssetRepository.localIdsOf(trx, cover ? [cover] : []);
+      const albumThumbnailAssetId = cover && covers.get(cover);
 
       const input = {
         remoteId: line.id,

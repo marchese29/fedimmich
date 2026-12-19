@@ -7,7 +7,7 @@ import type { PeerEffect } from 'src/fedimmich/peer-effect-runner.js';
 import { LineHandler, eachLine } from 'src/fedimmich/peer-sync-applier.js';
 import { AssetLine, LinkLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
-import { RemoteAssetInput, RemoteAssetRepository, keyOf } from 'src/fedimmich/remote-asset.repository.js';
+import { RemoteAssetInput, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { parseRemoteUri } from 'src/fedimmich/uri.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -169,13 +169,10 @@ export class PeerAssetHandlers {
     const albums = await this.remoteAlbumRepository.localIdsOf(trx, peer, [
       ...new Set(lines.map(({ albumId }) => albumId)),
     ]);
-    const assets = await this.remoteAssetRepository.localIdsOf(
+    const localIds = await this.remoteAssetRepository.localIdsOf(
       trx,
-      lines
-        .filter(({ albumId }) => albums.has(albumId))
-        .map(({ assetInstance, assetId }) => ({ instance: assetInstance, remoteId: assetId })),
+      lines.filter(({ albumId }) => albums.has(albumId)),
     );
-    const localIds = new Map(assets.map(({ instance, remoteId, localId }) => [keyOf(instance, remoteId), localId]));
 
     const links = new Map<string, string[]>();
     for (const line of lines) {
@@ -188,7 +185,7 @@ export class PeerAssetHandlers {
         skip('album not known');
         continue;
       }
-      const localId = localIds.get(keyOf(line.assetInstance, line.assetId));
+      const localId = localIds.get(line);
       if (!localId) {
         skip('asset not known');
         continue;
