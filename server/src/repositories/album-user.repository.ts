@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Insertable, Kysely, Updateable } from 'kysely';
+import { sql, type Insertable, type Kysely, type Updateable } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AlbumUserRole } from 'src/enum.js';
@@ -34,9 +34,9 @@ export class AlbumUserRepository {
       .execute();
   }
 
-  /** Adds the member, or changes its role. An unchanged role writes nothing. */
-  async upsert({ albumId, userId, role }: AlbumPermissionId & { role: AlbumUserRole }): Promise<void> {
-    await this.db
+  /** Adds the member, or changes its role. An unchanged role writes nothing. True when the member is new. */
+  async upsert({ albumId, userId, role }: AlbumPermissionId & { role: AlbumUserRole }): Promise<boolean> {
+    const row = await this.db
       .insertInto('album_user')
       .values({ albumId, userId, role })
       .onConflict((oc) =>
@@ -45,7 +45,9 @@ export class AlbumUserRepository {
           .doUpdateSet({ role })
           .where('album_user.role', 'is distinct from', (eb) => eb.ref('excluded.role')),
       )
-      .execute();
+      .returning(sql<boolean>`xmax = 0`.as('isNew'))
+      .executeTakeFirst();
+    return row?.isNew ?? false;
   }
 
   @GenerateSql({ params: [{ userId: DummyValue.UUID, albumId: DummyValue.UUID }] })

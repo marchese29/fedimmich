@@ -2,13 +2,12 @@ import { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { AssetEditAction } from 'src/dtos/editing.dto.js';
 import { AssetFileType, AssetOrder, AssetStatus, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
-import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetInput, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, upsertRemoteAlbum, upsertRemoteAsset } from 'test/utils.js';
 
 const OWNER = 'c.example';
 
@@ -91,7 +90,7 @@ const setup = async () => {
   const sut = new RemoteAssetRepository();
   const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
   const ownerId = await insertShadowUser(db, { instance: OWNER, name: 'Carol' });
-  const write = (value: RemoteAssetInput) => db.transaction().execute((trx) => sut.upsert(trx, value));
+  const write = (value: RemoteAssetInput) => db.transaction().execute((trx) => upsertRemoteAsset(trx, value));
   const upsert = async (value: RemoteAssetInput) => {
     const { localId } = await write(value);
     return localId;
@@ -134,7 +133,7 @@ const setup = async () => {
 };
 
 describe(RemoteAssetRepository.name, () => {
-  describe('upsert', () => {
+  describe('create and update', () => {
     it('creates the asset with its EXIF, files and edits, under a local ID', async () => {
       const { sut, ownerId, upsert, getAsset, getFiles, getEdits } = await setup();
       const value = input(ownerId);
@@ -142,7 +141,7 @@ describe(RemoteAssetRepository.name, () => {
       const assetId = await upsert(value);
 
       expect(assetId).not.toBe(value.remoteId);
-      await expect(sut.find(db, OWNER, value.remoteId)).resolves.toBe(assetId);
+      await expect(sut.find(db, OWNER, value.remoteId)).resolves.toMatchObject({ assetId });
       expect(await getAsset(assetId)).toMatchObject({
         ...value.row,
         isEdited: true,
@@ -262,20 +261,7 @@ describe(RemoteAssetRepository.name, () => {
 
     it('refuses to run outside a transaction', async () => {
       const { sut, ownerId } = await setup();
-      await expect(sut.upsert(db, input(ownerId))).rejects.toThrow('inside a transaction');
-    });
-  });
-
-  describe('isLocal', () => {
-    it('is true for a local asset, and false for a remote or unknown one', async () => {
-      const { sut, ctx, ownerId, upsert } = await setup();
-      const { user } = await ctx.newUser();
-      const { asset } = await ctx.newAsset({ ownerId: user.id });
-      const remote = await upsert(input(ownerId));
-
-      await expect(sut.isLocal(db, asset.id)).resolves.toBe(true);
-      await expect(sut.isLocal(db, remote)).resolves.toBe(false);
-      await expect(sut.isLocal(db, randomUUID())).resolves.toBe(false);
+      await expect(sut.create(db, input(ownerId))).rejects.toThrow('inside a transaction');
     });
   });
 
@@ -297,9 +283,19 @@ describe(RemoteAssetRepository.name, () => {
         { instance: 'b.example', remoteId: value.remoteId },
       ]);
 
-      expect(localIds.toSorted()).toEqual([remote, asset.id].toSorted());
-      await expect(sut.localIdsOf(db, [{ instance: OWNER, remoteId: value.remoteId }])).resolves.toEqual([remote]);
-      await expect(sut.localIdsOf(db, [{ instance: 'a.example', remoteId: asset.id }])).resolves.toEqual([asset.id]);
+      expect(localIds).toHaveLength(2);
+      expect(localIds).toEqual(
+        expect.arrayContaining([
+          { instance: OWNER, remoteId: value.remoteId, localId: remote },
+          { instance: 'a.example', remoteId: asset.id, localId: asset.id },
+        ]),
+      );
+      await expect(sut.localIdsOf(db, [{ instance: OWNER, remoteId: value.remoteId }])).resolves.toEqual([
+        { instance: OWNER, remoteId: value.remoteId, localId: remote },
+      ]);
+      await expect(sut.localIdsOf(db, [{ instance: 'a.example', remoteId: asset.id }])).resolves.toEqual([
+        { instance: 'a.example', remoteId: asset.id, localId: asset.id },
+      ]);
       await expect(sut.localIdsOf(db, [])).resolves.toEqual([]);
       vi.unstubAllEnvs();
     });
@@ -333,7 +329,7 @@ describe(RemoteAssetRepository.name, () => {
       const { user } = await ctx.newUser();
       const { album: local } = await ctx.newAlbum({ ownerId: user.id });
       const remote = await db.transaction().execute((trx) =>
-        new RemoteAlbumRepository().upsert(trx, 'b.example', {
+        upsertRemoteAlbum(trx, 'b.example', {
           remoteId: randomUUID(),
           ownerId: user.id,
           albumName: 'Trip',
@@ -347,8 +343,8 @@ describe(RemoteAssetRepository.name, () => {
       );
       await expect(sut.getAlbumHomes(db, video)).resolves.toEqual([]);
 
-      await db.transaction().execute((trx) => sut.link(trx, remote, still));
-      await db.transaction().execute((trx) => sut.link(trx, remote, still));
+      await db.transaction().execute((trx) => sut.link(trx, remote, [still]));
+      await db.transaction().execute((trx) => sut.link(trx, remote, [still]));
       await ctx.newAlbumAsset({ albumId: local.id, assetId: video });
 
       const homes = await sut.getAlbumHomes(db, video);
@@ -387,7 +383,7 @@ describe(RemoteAssetRepository.name, () => {
       const remoteAlbum = async (home: string) => {
         const remoteId = randomUUID();
         const albumId = await db.transaction().execute((trx) =>
-          new RemoteAlbumRepository().upsert(trx, home, {
+          upsertRemoteAlbum(trx, home, {
             remoteId,
             ownerId: user.id,
             albumName: 'Trip',
@@ -406,9 +402,9 @@ describe(RemoteAssetRepository.name, () => {
       await expect(sut.getRemoteAlbums(db, video)).resolves.toEqual([]);
 
       await ctx.newAlbumAsset({ albumId: local.id, assetId: video });
-      await db.transaction().execute((trx) => sut.link(trx, first.albumId, video));
-      await db.transaction().execute((trx) => sut.link(trx, first.albumId, still));
-      await db.transaction().execute((trx) => sut.link(trx, second.albumId, still));
+      await db.transaction().execute((trx) => sut.link(trx, first.albumId, [video]));
+      await db.transaction().execute((trx) => sut.link(trx, first.albumId, [still]));
+      await db.transaction().execute((trx) => sut.link(trx, second.albumId, [still]));
 
       const expected = [first, second]
         .toSorted((a, b) => a.albumId.localeCompare(b.albumId))

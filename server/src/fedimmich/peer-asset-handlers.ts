@@ -3,10 +3,11 @@ import { Kysely } from 'kysely';
 import { AssetEditParameters } from 'src/dtos/editing.dto.js';
 import { AssetStatus } from 'src/enum.js';
 import { isThisInstance } from 'src/fedimmich/config.js';
-import { LineHandler } from 'src/fedimmich/peer-sync-applier.js';
+import type { PeerEffect } from 'src/fedimmich/peer-effect-runner.js';
+import { LineHandler, eachLine } from 'src/fedimmich/peer-sync-applier.js';
 import { AssetLine, LinkLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
-import { RemoteAssetInput, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { RemoteAssetInput, RemoteAssetRepository, keyOf } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { parseRemoteUri } from 'src/fedimmich/uri.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -19,10 +20,8 @@ export const localAssetIdOf = async (
   instance: string,
   id: string,
 ): Promise<string | undefined> => {
-  if (isThisInstance(instance)) {
-    return (await remoteAssets.isLocal(trx, id)) ? id : undefined;
-  }
-  return remoteAssets.find(trx, instance, id);
+  const [found] = await remoteAssets.localIdsOf(trx, [{ instance, remoteId: id }]);
+  return found?.localId;
 };
 
 /** The first of the line's paths that is not this asset's at its owner's instance, named for a log line. */
@@ -91,7 +90,7 @@ export class PeerAssetHandlers {
   }
 
   asset: LineHandler<AssetLine> = {
-    apply: async (trx, peer, line) => {
+    apply: eachLine(async (trx, peer, line) => {
       const { ownerInstance } = line;
       const skip = (reason: string) =>
         this.logger.debug(`Skipping asset ${line.id}@${ownerInstance} from ${peer}: ${reason}`);
@@ -114,9 +113,9 @@ export class PeerAssetHandlers {
       }
 
       // A change to a known asset comes from its owner's instance, or the home of an album containing it.
-      const localId = await this.remoteAssetRepository.find(trx, ownerInstance, line.id);
-      if (localId && peer !== ownerInstance) {
-        const homes = await this.remoteAssetRepository.getAlbumHomes(trx, localId);
+      const asset = await this.remoteAssetRepository.find(trx, ownerInstance, line.id);
+      if (asset && peer !== ownerInstance) {
+        const homes = await this.remoteAssetRepository.getAlbumHomes(trx, asset.assetId);
         if (homes.length > 0 && !homes.includes(peer)) {
           return skip("neither the owner's instance nor the home of an album containing it");
         }
@@ -124,62 +123,94 @@ export class PeerAssetHandlers {
 
       // Postgres allows one asset per checksum and owner outside a library.
       const checksum = Buffer.from(line.checksum, 'base64');
-      if (await this.remoteAssetRepository.hasChecksum(trx, owner.userId, checksum, localId)) {
+      if (await this.remoteAssetRepository.hasChecksum(trx, owner.userId, checksum, asset?.assetId)) {
         return skip('the owner has another asset with this checksum');
       }
 
       // The video half is sent just before its still; if it was skipped, the still has none.
-      const videoLocalId =
+      const video =
         line.livePhotoVideoId && (await this.remoteAssetRepository.find(trx, ownerInstance, line.livePhotoVideoId));
-      const { stalePaths } = await this.remoteAssetRepository.upsert(
-        trx,
-        toInput(line, owner.userId, videoLocalId || null),
-      );
+      const input = toInput(line, owner.userId, video ? video.assetId : null);
+      if (!asset) {
+        await this.remoteAssetRepository.create(trx, input);
+        return;
+      }
+      const { stalePaths } = await this.remoteAssetRepository.update(trx, asset, input);
       if (stalePaths.length > 0) {
         return { type: 'evict', paths: stalePaths };
       }
-    },
+    }),
   };
 
   link: LineHandler<LinkLine> = {
-    apply: async (trx, peer, line) => {
-      const skip = (reason: string) =>
-        this.logger.debug(
-          `Skipping link of ${line.assetId}@${line.assetInstance} to ${peer} album ${line.albumId}: ${reason}`,
-        );
-
-      // Found by the peer as home, so a peer cannot link into another home's album.
-      const albumId = await this.remoteAlbumRepository.find(trx, peer, line.albumId);
-      if (!albumId) {
-        return skip('album not known');
+    apply: async (trx, peer, lines) => {
+      const effects: PeerEffect[] = [];
+      const links = await this.resolveLinks(trx, peer, lines, 'link of', 'to');
+      for (const [albumId, localIds] of links) {
+        if (await this.remoteAssetRepository.link(trx, albumId, localIds)) {
+          effects.push({ type: 'assets', albumId });
+        }
       }
-      const localId = await localAssetIdOf(this.remoteAssetRepository, trx, line.assetInstance, line.assetId);
-      if (!localId) {
-        return skip('asset not known');
-      }
-      if (await this.remoteAssetRepository.link(trx, albumId, localId)) {
-        return { type: 'assets', albumId };
-      }
+      return effects;
     },
   };
 
   /** The asset row stays, even in no album. */
   linkDelete: LineHandler<LinkLine> = {
-    apply: async (trx, peer, line) => {
-      const skip = (reason: string) =>
-        this.logger.debug(
-          `Skipping unlink of ${line.assetId}@${line.assetInstance} from ${peer} album ${line.albumId}: ${reason}`,
-        );
-
-      const albumId = await this.remoteAlbumRepository.find(trx, peer, line.albumId);
-      if (!albumId) {
-        return skip('album not known');
+    apply: async (trx, peer, lines) => {
+      const links = await this.resolveLinks(trx, peer, lines, 'unlink of', 'from');
+      for (const [albumId, localIds] of links) {
+        await this.remoteAssetRepository.unlink(trx, albumId, localIds);
       }
-      const localId = await localAssetIdOf(this.remoteAssetRepository, trx, line.assetInstance, line.assetId);
-      if (!localId) {
-        return skip('asset not known');
-      }
-      await this.remoteAssetRepository.unlink(trx, albumId, localId);
+      return [];
     },
   };
+
+  /**
+  The local assets of a run of link lines, by local album. Albums are found by the peer as home, so a
+  peer cannot link into another home's album.
+  */
+  private async resolveLinks(
+    trx: Kysely<DB>,
+    peer: string,
+    lines: LinkLine[],
+    action: string,
+    preposition: string,
+  ): Promise<Map<string, string[]>> {
+    const albums = await this.remoteAlbumRepository.localIdsOf(trx, peer, [
+      ...new Set(lines.map(({ albumId }) => albumId)),
+    ]);
+    const assets = await this.remoteAssetRepository.localIdsOf(
+      trx,
+      lines
+        .filter(({ albumId }) => albums.has(albumId))
+        .map(({ assetInstance, assetId }) => ({ instance: assetInstance, remoteId: assetId })),
+    );
+    const localIds = new Map(assets.map(({ instance, remoteId, localId }) => [keyOf(instance, remoteId), localId]));
+
+    const links = new Map<string, string[]>();
+    for (const line of lines) {
+      const skip = (reason: string) =>
+        this.logger.debug(
+          `Skipping ${action} ${line.assetId}@${line.assetInstance} ${preposition} ${peer} album ${line.albumId}: ${reason}`,
+        );
+      const albumId = albums.get(line.albumId);
+      if (!albumId) {
+        skip('album not known');
+        continue;
+      }
+      const localId = localIds.get(keyOf(line.assetInstance, line.assetId));
+      if (!localId) {
+        skip('asset not known');
+        continue;
+      }
+      const ids = links.get(albumId);
+      if (ids) {
+        ids.push(localId);
+      } else {
+        links.set(albumId, [localId]);
+      }
+    }
+    return links;
+  }
 }

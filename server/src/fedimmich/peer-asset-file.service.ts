@@ -60,7 +60,8 @@ export class PeerAssetFileService {
   /** The local ID of the granted album. An issuer only reaches albums whose home it is. */
   private async getGrantedAlbumId({ issuer, album }: GrantedAccess): Promise<string | undefined> {
     if (!isThisInstance(issuer)) {
-      return this.remoteAlbumRepository.find(this.db, issuer, album);
+      const found = await this.remoteAlbumRepository.find(this.db, issuer, album);
+      return found?.id;
     }
     return (await this.remoteAlbumRepository.isLocal(this.db, album)) ? album : undefined;
   }

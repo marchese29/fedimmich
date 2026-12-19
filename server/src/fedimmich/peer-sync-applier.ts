@@ -13,7 +13,22 @@ const CONTROL_TYPES = new Set<string>(['ack', 'reset', 'complete']);
 
 type DataLine = Exclude<PeerSyncLine, { type: 'ack' | 'reset' | 'complete' }>;
 
-export type LineHandler<T> = { apply(trx: Kysely<DB>, peer: string, data: T): Promise<PeerEffect | void> };
+/** Applies a run of consecutive lines of one type, in order. */
+export type LineHandler<T> = { apply(trx: Kysely<DB>, peer: string, lines: T[]): Promise<PeerEffect[]> };
+
+/** A handler that applies one line at a time. */
+export const eachLine =
+  <T>(apply: (trx: Kysely<DB>, peer: string, line: T) => Promise<PeerEffect | void>): LineHandler<T>['apply'] =>
+  async (trx, peer, lines) => {
+    const effects: PeerEffect[] = [];
+    for (const line of lines) {
+      const effect = await apply(trx, peer, line);
+      if (effect) {
+        effects.push(effect);
+      }
+    }
+    return effects;
+  };
 
 export type LineHandlers = { [L in DataLine as L['type']]?: LineHandler<L['data']> };
 
@@ -99,17 +114,27 @@ export class PeerSyncApplier {
     const effects: PeerEffect[] = [];
     await this.db.transaction().execute(async (trx) => {
       const acks = new Map<CursorType, PeerAck>();
+      let run: { type: LineType; data: unknown[] } | undefined;
+      const flush = async () => {
+        if (!run) {
+          return;
+        }
+        effects.push(...(await this.handlerFor(run.type).apply(trx, peer, run.data)));
+        run = undefined;
+      };
       for (const { type, data, ack } of lines) {
         if (!CONTROL_TYPES.has(type)) {
-          const effect = await this.handlerFor(type).apply(trx, peer, data);
-          if (effect) {
-            effects.push(effect);
+          if (run?.type !== type) {
+            await flush();
+            run = { type, data: [] };
           }
+          run.data.push(data);
         }
         if (ack) {
           acks.set(ack.type, ack);
         }
       }
+      await flush();
       await (reset
         ? this.peerCursorRepository.clear(trx, peer)
         : this.peerCursorRepository.save(trx, peer, acks.values().toArray()));

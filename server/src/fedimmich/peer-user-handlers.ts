@@ -1,16 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { parseFedimmichSettings } from 'src/fedimmich/config.js';
-import { LineHandler } from 'src/fedimmich/peer-sync-applier.js';
+import { LineHandler, eachLine } from 'src/fedimmich/peer-sync-applier.js';
 import { UserLine } from 'src/fedimmich/peer-sync-payload.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 
 /** `user` and `userDelete` lines, under the design's authority rule. */
 @Injectable()
 export class PeerUserHandlers {
-  constructor(private shadowUsers: ShadowUserRepository) {}
+  constructor(private shadowUserRepository: ShadowUserRepository) {}
 
   user: LineHandler<UserLine> = {
-    apply: async (trx, peer, line) => {
+    apply: eachLine(async (trx, peer, line) => {
       const { instanceName, trustedInstances } = parseFedimmichSettings();
 
       // This instance's own users are never shadowed.
@@ -18,13 +18,11 @@ export class PeerUserHandlers {
         return;
       }
 
+      const shadow = await this.shadowUserRepository.findForWrite(trx, line.instance, line.id);
+
       // A co-member of a trusted instance is kept up to date by that instance's own directory.
       const isPeersUser = line.instance === peer;
-      if (
-        !isPeersUser &&
-        trustedInstances.includes(line.instance) &&
-        (await this.shadowUsers.find(trx, line.instance, line.id))
-      ) {
+      if (!isPeersUser && trustedInstances.includes(line.instance) && shadow) {
         return;
       }
 
@@ -33,19 +31,22 @@ export class PeerUserHandlers {
         isPeersUser && line.avatar
           ? { changedAt: new Date(line.avatar.changedAt), extension: line.avatar.extension }
           : undefined;
-      await this.shadowUsers.upsert(trx, {
+      const input = {
         instance: line.instance,
         remoteId: line.id,
         name: line.name,
         deletedAt: line.deletedAt ? new Date(line.deletedAt) : null,
         avatar,
-      });
-    },
+      };
+      await (shadow
+        ? this.shadowUserRepository.update(trx, shadow, input)
+        : this.shadowUserRepository.create(trx, input));
+    }),
   };
 
   userDelete: LineHandler<{ userId: string }> = {
-    apply: async (trx, peer, { userId }) => {
-      await this.shadowUsers.delete(trx, peer, userId);
-    },
+    apply: eachLine(async (trx, peer, { userId }) => {
+      await this.shadowUserRepository.delete(trx, peer, userId);
+    }),
   };
 }

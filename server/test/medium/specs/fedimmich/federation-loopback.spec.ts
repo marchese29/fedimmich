@@ -50,7 +50,7 @@ import { DB } from 'src/schema/index.js';
 import { AuthService } from 'src/services/auth.service.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser, newNoHoldWaker } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, newNoHoldWaker, upsertRemoteAlbum, upsertRemoteAsset } from 'test/utils.js';
 
 const readLines = async (response: Response) => {
   const text = await response.text();
@@ -98,7 +98,7 @@ describe('federation loopback', () => {
   /** The album as this instance holds it, from its home `name`. */
   const copyAlbum = (ownerId: string, remoteId: string) =>
     inTrx((trx) =>
-      new RemoteAlbumRepository().upsert(trx, name, {
+      upsertRemoteAlbum(trx, name, {
         remoteId,
         ownerId,
         albumName: 'Copy',
@@ -110,6 +110,41 @@ describe('federation loopback', () => {
         order: AssetOrder.Desc,
       }),
     );
+
+  /** The asset as this instance holds it, from its origin `name`. */
+  const copyAsset = async (
+    ownerId: string,
+    remoteId: string,
+    {
+      file = 'original.jpg',
+      checksum = sha1(BYTES),
+      type = AssetType.Image,
+      livePhotoVideoId = null as string | null,
+    } = {},
+  ) => {
+    const { localId } = await inTrx((trx) =>
+      upsertRemoteAsset(trx, {
+        instance: name,
+        remoteId,
+        row: {
+          ownerId,
+          type,
+          originalPath: uri(remoteId, file),
+          originalFileName: file,
+          checksum,
+          checksumAlgorithm: ChecksumAlgorithm.sha1File,
+          fileCreatedAt: new Date(),
+          fileModifiedAt: new Date(),
+          localDateTime: new Date(),
+          livePhotoVideoId,
+        },
+        exif: null,
+        files: [],
+        edits: [],
+      }),
+    );
+    return localId;
+  };
 
   const askForGrant = (album: string) => client.forInstance(name).grant(album, name);
 
@@ -323,42 +358,7 @@ describe('federation loopback', () => {
       return path;
     };
 
-    /** The asset as this instance holds it, from its origin `name`. */
-    const copyAsset = async (
-      ownerId: string,
-      remoteId: string,
-      {
-        file = 'original.jpg',
-        checksum = sha1(BYTES),
-        type = AssetType.Image,
-        livePhotoVideoId = null as string | null,
-      } = {},
-    ) => {
-      const { localId } = await inTrx((trx) =>
-        remoteAssets.upsert(trx, {
-          instance: name,
-          remoteId,
-          row: {
-            ownerId,
-            type,
-            originalPath: uri(remoteId, file),
-            originalFileName: file,
-            checksum,
-            checksumAlgorithm: ChecksumAlgorithm.sha1File,
-            fileCreatedAt: new Date(),
-            fileModifiedAt: new Date(),
-            localDateTime: new Date(),
-            livePhotoVideoId,
-          },
-          exif: null,
-          files: [],
-          edits: [],
-        }),
-      );
-      return localId;
-    };
-
-    const link = (albumId: string, localId: string) => inTrx((trx) => remoteAssets.link(trx, albumId, localId));
+    const link = (albumId: string, localId: string) => inTrx((trx) => remoteAssets.link(trx, albumId, [localId]));
 
     /** A shared asset with an original and a thumbnail on disk, and its copy in a copy of the album. */
     const setup = async ({ checksum = sha1(BYTES) } = {}) => {

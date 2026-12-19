@@ -5,7 +5,7 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { transformException } from '@nestjs/platform-express/multer/multer/multer.utils';
 import { Test } from '@nestjs/testing';
 import { NextFunction } from 'express';
-import { Kysely } from 'kysely';
+import { Kysely, type KyselyPlugin } from 'kysely';
 import multer, { memoryStorage } from 'multer';
 import { ClsService } from 'nestjs-cls';
 import { ZodSerializerInterceptor, ZodValidationPipe } from 'nestjs-zod';
@@ -16,6 +16,8 @@ import { PNG } from 'pngjs';
 import { Mock, Mocked, assert, vitest } from 'vitest';
 import { UploadFieldName } from 'src/dtos/asset-media.dto.js';
 import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
+import { RemoteAlbumInput, RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
+import { RemoteAssetInput, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { RemoteContentRepository } from 'src/fedimmich/remote-content.repository.js';
 import { ShadowUserInput, ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AssetUploadInterceptor } from 'src/middleware/asset-upload.interceptor.js';
@@ -522,6 +524,19 @@ export const getKyselyDB = async (suffix?: string): Promise<Kysely<DB>> => {
   return new Kysely<DB>(getKyselyConfig({ connectionType: 'url', url: withDatabase(testUrl, dbName) }));
 };
 
+/** A Kysely plugin that counts the queries run on a database that uses it. */
+export const newQueryCounter = () => {
+  let queries = 0;
+  const plugin: KyselyPlugin = {
+    transformQuery: ({ node }) => {
+      queries++;
+      return node;
+    },
+    transformResult: ({ result }) => Promise.resolve(result),
+  };
+  return { plugin, count: () => queries };
+};
+
 /** A waker that never holds, so a sync response is answered at once. */
 export const newNoHoldWaker = () =>
   ({
@@ -534,8 +549,35 @@ export const newNoHoldWaker = () =>
 export const insertShadowUser = (
   db: Kysely<DB>,
   input: Omit<ShadowUserInput, 'remoteId'> & { remoteId?: string },
-): Promise<string> =>
-  db.transaction().execute((trx) => new ShadowUserRepository(db).upsert(trx, { remoteId: randomUUID(), ...input }));
+): Promise<string> => db.transaction().execute((trx) => upsertShadowUser(trx, { remoteId: randomUUID(), ...input }));
+
+/** Creates the shadow user, or updates it as a line from its instance would. Returns its local user ID. */
+export const upsertShadowUser = async (trx: Kysely<DB>, input: ShadowUserInput & { remoteId: string }) => {
+  const repository = new ShadowUserRepository(trx);
+  const shadow = await repository.findForWrite(trx, input.instance, input.remoteId);
+  return shadow ? repository.update(trx, shadow, input) : repository.create(trx, input);
+};
+
+/** Creates the remote album, or updates it as a line from its home would. Returns its local ID. */
+export const upsertRemoteAlbum = async (trx: Kysely<DB>, home: string, input: RemoteAlbumInput) => {
+  const repository = new RemoteAlbumRepository();
+  const album = await repository.find(trx, home, input.remoteId);
+  if (!album) {
+    return repository.create(trx, home, input);
+  }
+  await repository.update(trx, album, input);
+  return album.id;
+};
+
+/** Creates the remote asset, or rewrites it as a line from its owner's instance would. */
+export const upsertRemoteAsset = async (trx: Kysely<DB>, input: RemoteAssetInput) => {
+  const repository = new RemoteAssetRepository();
+  const asset = await repository.find(trx, input.instance, input.remoteId);
+  if (!asset) {
+    return { localId: await repository.create(trx, input), stalePaths: [] };
+  }
+  return { localId: asset.assetId, ...(await repository.update(trx, asset, input)) };
+};
 
 /** Marks an asset as a remote asset of `instance`, and returns its remote ID. */
 export const insertRemoteAssetRow = async (
