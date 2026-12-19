@@ -44,7 +44,6 @@ const setup = async (role = AlbumUserRole.Editor) => {
   ctx.getMock(EventRepository).emit.mockResolvedValue();
   const sut = new PeerWriteService(
     db,
-    new UserRepository(db),
     new ShadowUserRepository(db),
     new RemoteAlbumRepository(),
     new RemoteAssetRepository(),
