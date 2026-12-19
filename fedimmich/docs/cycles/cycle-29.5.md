@@ -30,3 +30,16 @@ Fork-wide cleanup, in three pull requests.
   `eachLine` adapts a handler that works one line at a time. Link and
   link-delete lines resolve their albums and assets in one query each and
   write one array per album, so 1000 lines cost the queries 10 do.
+
+## 29.5c: the album write path
+
+- **`PeerWriteService` has no `UserRepository`.** `findAuthUser` returns
+  the shadow user's `AuthUser` and `deletedAt` in one query, and the
+  service still logs "no user" and "deleted" apart. The acting user is
+  now the `authUser` columns, not the full admin row.
+- **`originsOf` returns a map by local ID, and an unknown ID is absent.**
+  An asset with no remote row is this instance's own only when its path is
+  not a `fedimmich://` URI, so a remote asset is never called local.
+  `RoutedAlbumService` leaves unknown IDs out of a request and sends
+  nothing for a chunk with none left; an unknown cover sends nothing and
+  `super.update` refuses it. `ShadowUserRepository.originOf` is unchanged.
