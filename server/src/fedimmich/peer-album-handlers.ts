@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { AlbumUserRole } from 'src/enum.js';
-import { localAssetIdOf } from 'src/fedimmich/peer-asset-handlers.js';
 import { LineHandler, eachLine } from 'src/fedimmich/peer-sync-applier.js';
 import { AlbumLine, MemberDeleteLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
@@ -39,8 +38,11 @@ export class PeerAlbumHandlers {
       }
 
       const { thumbnailAssetId: thumbnail, thumbnailAssetInstance: instance } = line;
-      const albumThumbnailAssetId =
-        thumbnail && instance ? await localAssetIdOf(this.remoteAssetRepository, trx, instance, thumbnail) : undefined;
+      const [cover] =
+        thumbnail && instance
+          ? await this.remoteAssetRepository.localIdsOf(trx, [{ instance, remoteId: thumbnail }])
+          : [];
+      const albumThumbnailAssetId = cover?.localId;
 
       const input = {
         remoteId: line.id,
