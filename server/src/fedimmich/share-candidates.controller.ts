@@ -11,7 +11,7 @@ import { UUIDParamDto } from 'src/validation.js';
 @ApiTags(ApiTag.Albums)
 @Controller('albums')
 export class ShareCandidatesController {
-  constructor(private service: ShareCandidatesService) {}
+  constructor(private shareCandidatesService: ShareCandidatesService) {}
 
   @Get(':id/share-candidates')
   @Authenticated({ permission: Permission.UserRead })
@@ -22,6 +22,6 @@ export class ShareCandidatesController {
     history: new HistoryBuilder().added('v3').stable('v3'),
   })
   getAlbumShareCandidates(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<UserResponseDto[]> {
-    return this.service.getForAlbum(auth, id);
+    return this.shareCandidatesService.getForAlbum(auth, id);
   }
 }
