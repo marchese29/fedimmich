@@ -36,8 +36,8 @@ export class RemoteContentCache {
   private evictAgain = false;
   private readonly now: () => number;
 
-  constructor(private options: RemoteContentCacheOptions) {
-    this.now = options.now ?? Date.now;
+  constructor(private remoteContentCacheOptions: RemoteContentCacheOptions) {
+    this.now = remoteContentCacheOptions.now ?? Date.now;
   }
 
   /** Returns a hard link to the cached file, downloading it first if needed. The file outlives eviction until released. */
@@ -49,7 +49,7 @@ export class RemoteContentCache {
       return this.pinFrom(inflight, uri);
     }
 
-    const row = await this.options.index.find(uri);
+    const row = await this.remoteContentCacheOptions.index.find(uri);
     if (row?.state === 'ready') {
       try {
         return await this.makePin(this.filePath(row.id, uri), uri);
@@ -57,7 +57,7 @@ export class RemoteContentCache {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
           throw error;
         }
-        await this.options.index.remove(row.id);
+        await this.remoteContentCacheOptions.index.remove(row.id);
       }
     }
 
@@ -68,7 +68,7 @@ export class RemoteContentCache {
   /** Forgets the URI and removes its file. Existing pins keep working. */
   async evict(uri: string): Promise<void> {
     parseRemoteUri(uri);
-    const row = await this.options.index.removeByUri(uri);
+    const row = await this.remoteContentCacheOptions.index.removeByUri(uri);
     if (row?.state === 'ready') {
       await rm(this.filePath(row.id, uri), { force: true });
     }
@@ -82,7 +82,7 @@ export class RemoteContentCache {
 
   private async makePin(source: string, uri: string): Promise<CachePin> {
     const ext = extname(parseRemoteUri(uri).file);
-    const path = join(this.options.dir, 'pins', `${this.now()}-${randomUUID()}${ext}`);
+    const path = join(this.remoteContentCacheOptions.dir, 'pins', `${this.now()}-${randomUUID()}${ext}`);
     await mkdir(dirname(path), { recursive: true });
     await link(source, path);
     return { path, release: () => rm(path, { force: true }) };
@@ -106,7 +106,7 @@ export class RemoteContentCache {
 
   /** Resolves to a temporary pin of the downloaded file, for every waiter to link from. */
   private async download(uri: string): Promise<string> {
-    const { index, fetcher, dir } = this.options;
+    const { index, fetcher, dir } = this.remoteContentCacheOptions;
     const id = randomUUID();
     const tmpPath = join(dir, 'tmp', `${this.now()}-${randomUUID()}`);
     let finalPath: string | undefined;
@@ -155,7 +155,14 @@ export class RemoteContentCache {
   private filePath(id: string, uri: string): string {
     const parts = parseRemoteUri(uri);
     const file = parts.kind === 'avatar' ? `avatar${extname(parts.file)}` : parts.file;
-    return join(this.options.dir, 'files', peerDirName(parts.peer), id.slice(0, 2), id.slice(2, 4), `${id}-${file}`);
+    return join(
+      this.remoteContentCacheOptions.dir,
+      'files',
+      peerDirName(parts.peer),
+      id.slice(0, 2),
+      id.slice(2, 4),
+      `${id}-${file}`,
+    );
   }
 
   private requestEviction(): void {
@@ -171,11 +178,11 @@ export class RemoteContentCache {
     do {
       this.evictAgain = false;
       try {
-        const rows = await this.options.index.evictOldest(this.options.maxBytes);
+        const rows = await this.remoteContentCacheOptions.index.evictOldest(this.remoteContentCacheOptions.maxBytes);
         await Promise.all(rows.map((row) => this.removeEvictedFile(row)));
         await Promise.all([this.sweep('pins'), this.sweep('tmp')]);
       } catch (error) {
-        this.options.logger.warn(`Remote content cache eviction failed: ${String(error)}`);
+        this.remoteContentCacheOptions.logger.warn(`Remote content cache eviction failed: ${String(error)}`);
       }
     } while (this.evictAgain);
     this.evicting = false;
@@ -185,12 +192,12 @@ export class RemoteContentCache {
     try {
       await rm(this.filePath(row.id, row.uri), { force: true });
     } catch (error) {
-      this.options.logger.warn(`Could not remove evicted file for ${row.uri}: ${String(error)}`);
+      this.remoteContentCacheOptions.logger.warn(`Could not remove evicted file for ${row.uri}: ${String(error)}`);
     }
   }
 
   private async sweep(folder: 'pins' | 'tmp'): Promise<void> {
-    const dir = join(this.options.dir, folder);
+    const dir = join(this.remoteContentCacheOptions.dir, folder);
     const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') {
         return [];
