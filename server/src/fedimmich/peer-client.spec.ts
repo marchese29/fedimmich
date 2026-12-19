@@ -228,6 +228,32 @@ describe(PeerClient.name, () => {
     });
   });
 
+  describe('addAlbumAssets', () => {
+    const write = { userId: 'bob', assets: [{ assetId: 'a1', assetInstance: 'a.example' }], lines: [] };
+    const add = () => client.forInstance(peer).addAlbumAssets('album', write);
+
+    it('sends a signed POST with the write as its body and returns the parsed answer', async () => {
+      const answer = { results: [{ success: false, error: 'no_permission' }] };
+      respond = reply(200, answer);
+
+      await expect(add()).resolves.toEqual(answer);
+
+      const request = await verifyReceived();
+      expect(request).toMatchObject({ method: 'POST', url: '/api/federation/v1/albums/album/assets' });
+      expect(JSON.parse(request.body.toString())).toEqual(write);
+    });
+
+    it.each([{}, { results: [{ success: 'yes' }] }, { results: [{ success: false, error: 'broken' }] }])(
+      'refuses a malformed answer (%#)',
+      async (answer) => {
+        respond = reply(200, answer);
+
+        await expect(add()).rejects.toThrow(PeerResponseError);
+        await expect(add()).rejects.toThrow(/malformed/);
+      },
+    );
+  });
+
   describe('removals and role changes', () => {
     const member = { userId: 'carol', instance: 'c.example' };
 

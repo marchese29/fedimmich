@@ -2,7 +2,7 @@ import { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { AssetEditAction } from 'src/dtos/editing.dto.js';
 import { AssetFileType, AssetType, AssetVisibility } from 'src/enum.js';
-import { mapAsset } from 'src/fedimmich/peer-sync-payload.js';
+import { assetLinesOf, mapAsset } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -330,6 +330,42 @@ describe(PeerSyncRepository.name, () => {
       );
       expect(line?.livePhotoVideoId).toBe(video.id);
       expect(line?.exif?.make).toBe('Canon');
+    });
+
+    it('returns the assets among the IDs with their video halves, and where a remote one came from', async () => {
+      const { ctx, sut, peer, other } = setup();
+      const { user: owner } = await ctx.newUser();
+      const { user: stranger } = await ctx.newUser();
+      const { asset: video } = await ctx.newAsset({
+        ownerId: owner.id,
+        type: AssetType.Video,
+        visibility: AssetVisibility.Hidden,
+      });
+      const { asset: still } = await ctx.newAsset({ ownerId: owner.id, livePhotoVideoId: video.id });
+      const { asset: plain } = await ctx.newAsset({ ownerId: owner.id });
+      const { asset: notOwned } = await ctx.newAsset({ ownerId: stranger.id });
+      const remotePath = () => `fedimmich://${other}/${randomUUID()}/original.jpg`;
+      const { asset: remote } = await ctx.newAsset({ ownerId: stranger.id, originalPath: remotePath() });
+      const remoteId = await insertRemoteAssetRow(defaultDatabase, remote.id, other);
+      const { asset: noOrigin } = await ctx.newAsset({ ownerId: owner.id, originalPath: remotePath() });
+      const ids = [still.id, plain.id, notOwned.id, remote.id, noOrigin.id, randomUUID()];
+
+      const rows = await sut.asset.getByIds(ids);
+
+      expect(rows.map((row) => row.id).sort()).toEqual([still.id, plain.id, notOwned.id, remote.id].sort());
+      expect(rows.find((row) => row.id === remote.id)).toMatchObject({ remoteId, remoteInstance: other });
+      expect(rows.find((row) => row.id === plain.id)).toMatchObject({ remoteId: null, remoteInstance: null });
+      expect(rows.find((row) => row.id === still.id)?.livePhotoVideo).toEqual(
+        expect.objectContaining({ id: video.id }),
+      );
+      expect(rows.find((row) => row.id === plain.id)?.livePhotoVideo).toBeNull();
+      expect(
+        assetLinesOf(
+          rows.find((row) => row.id === still.id)!,
+          peer,
+        ).map((line) => line.id),
+      ).toEqual([video.id, still.id]);
+      await expect(sut.asset.getByIds([])).resolves.toEqual([]);
     });
 
     it('names a file upserted again at the same path differently', async () => {

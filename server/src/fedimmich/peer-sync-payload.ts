@@ -339,6 +339,19 @@ export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undef
   };
 };
 
+/** The lines of an asset as `writeAsset` sends them: its video half's, when there is one, then its own. None when its original cannot be named. */
+export const assetLinesOf = (
+  row: AssetRow & { livePhotoVideo?: AssetRow | null },
+  thisInstance: string,
+): AssetLine[] => {
+  const line = mapAsset(row, thisInstance);
+  if (!line) {
+    return [];
+  }
+  const video = row.livePhotoVideo && mapAsset(row.livePhotoVideo, thisInstance);
+  return video ? [video, line] : [line];
+};
+
 export type AlbumRow = {
   id: string;
   ownerId: string;
