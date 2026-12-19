@@ -9,7 +9,7 @@ import {
   createParamDecorator,
 } from '@nestjs/common';
 import { Request } from 'express';
-import { FedimmichSettings, instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { FedimmichSettings, fedimmichSettings, instanceOrigin } from 'src/fedimmich/config.js';
 import { BadSignatureException, NotListedException } from 'src/fedimmich/federation-api.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { ReceivedRequest, SignatureError, readKeyId, verifyRequest } from 'src/fedimmich/signature.js';
@@ -42,7 +42,7 @@ export class FederationGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<FederationRequest>();
-    const settings = parseFedimmichSettings();
+    const settings = fedimmichSettings();
     if (!settings.instanceName) {
       throw new NotFoundException();
     }

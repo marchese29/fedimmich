@@ -1,6 +1,6 @@
 import { Controller, Get, NotFoundException } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { fedimmichSettings } from 'src/fedimmich/config.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { Authenticated } from 'src/middleware/auth.guard.js';
 
@@ -20,7 +20,7 @@ export class KeyDocumentController {
   @Get('.well-known/fedimmich')
   @Authenticated({ public: true })
   async getKeyDocument(): Promise<KeyDocument> {
-    const name = parseFedimmichSettings().instanceName;
+    const name = fedimmichSettings().instanceName;
     if (!name) {
       throw new NotFoundException();
     }

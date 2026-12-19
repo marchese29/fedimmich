@@ -20,6 +20,11 @@ beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
 });
 
+beforeEach(() => {
+  vi.unstubAllEnvs();
+  vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
+});
+
 const collect = <T>(rows: AsyncIterable<T>): Promise<T[]> => Array.fromAsync(rows);
 
 const setup = () => {
@@ -324,16 +329,13 @@ describe(PeerSyncRepository.name, () => {
         expect(foreignRow.ownerRemoteId).toBe(coMemberRemoteId);
       }
 
-      const line = mapAsset(
-        creates.find((row) => row.id === still.id)!,
-        'a.example',
-      );
+      const line = mapAsset(creates.find((row) => row.id === still.id)!);
       expect(line?.livePhotoVideoId).toBe(video.id);
       expect(line?.exif?.make).toBe('Canon');
     });
 
     it('returns the assets among the IDs with their video halves, and where a remote one came from', async () => {
-      const { ctx, sut, peer, other } = setup();
+      const { ctx, sut, other } = setup();
       const { user: owner } = await ctx.newUser();
       const { user: stranger } = await ctx.newUser();
       const { asset: video } = await ctx.newAsset({
@@ -359,12 +361,10 @@ describe(PeerSyncRepository.name, () => {
         expect.objectContaining({ id: video.id }),
       );
       expect(rows.find((row) => row.id === plain.id)?.livePhotoVideo).toBeNull();
-      expect(
-        assetLinesOf(
-          rows.find((row) => row.id === still.id)!,
-          peer,
-        ).map((line) => line.id),
-      ).toEqual([video.id, still.id]);
+      expect(assetLinesOf(rows.find((row) => row.id === still.id)!).map((line) => line.id)).toEqual([
+        video.id,
+        still.id,
+      ]);
       await expect(sut.asset.getByIds([])).resolves.toEqual([]);
     });
 
@@ -377,7 +377,7 @@ describe(PeerSyncRepository.name, () => {
       const previewPath = async () => {
         const rows = await collect(sut.asset.getCreates(peer, { nowId: await nowId() }));
         const row = rows.find(({ id }) => id === asset.id)!;
-        return mapAsset(row, 'a.example')!.files[0].path;
+        return mapAsset(row)!.files[0].path;
       };
 
       await ctx.newAssetFile(preview);

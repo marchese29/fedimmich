@@ -5,6 +5,7 @@ import z from 'zod';
 import { columns } from 'src/database.js';
 import { AssetEditAction } from 'src/dtos/editing.dto.js';
 import { AlbumUserRole, AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import { thisInstanceName } from 'src/fedimmich/config.js';
 import { buildRemoteUri, isRemote } from 'src/fedimmich/uri.js';
 import { DB } from 'src/schema/index.js';
 
@@ -217,15 +218,16 @@ export const parseRemoteFileName = (name: string): { type: AssetFileType; isEdit
 
 export const originalFileName = (path: string): string | undefined => withExtension('original', path);
 
-const toRemotePath = (thisInstance: string, assetId: string, path: string, file: string | undefined) => {
+const toRemotePath = (assetId: string, path: string, file: string | undefined) => {
   if (isRemote(path)) {
     return path;
   }
   if (file === undefined) {
     return;
   }
+  const peer = thisInstanceName();
   try {
-    return buildRemoteUri({ kind: 'asset', peer: thisInstance, assetId, file });
+    return buildRemoteUri({ kind: 'asset', peer, assetId, file });
   } catch {
     return;
   }
@@ -242,10 +244,10 @@ export type UserRow = {
 };
 
 /** A shadow user is sent under its ID on its own instance. */
-export const mapUser = (row: UserRow, thisInstance: string): UserLine => {
+export const mapUser = (row: UserRow): UserLine => {
   const line: UserLine = {
     id: row.remoteId ?? row.id,
-    instance: row.instance ?? thisInstance,
+    instance: row.instance ?? thisInstanceName(),
     name: row.name,
     deletedAt: isoOrNull(row.deletedAt),
   };
@@ -287,8 +289,8 @@ export type AssetRow = {
 };
 
 /** A remote asset is sent under its IDs on its owner's instance, and its paths as they are. */
-export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undefined => {
-  const originalPath = toRemotePath(thisInstance, row.id, row.originalPath, originalFileName(row.originalPath));
+export const mapAsset = (row: AssetRow): AssetLine | undefined => {
+  const originalPath = toRemotePath(row.id, row.originalPath, originalFileName(row.originalPath));
   if (originalPath === undefined) {
     return;
   }
@@ -296,7 +298,7 @@ export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undef
   const files: AssetFileLine[] = [];
   for (const file of row.files) {
     const name = remoteFileName(file.type, file.isEdited, file.path, file.updatedAt);
-    const path = toRemotePath(thisInstance, row.id, file.path, name);
+    const path = toRemotePath(row.id, file.path, name);
     if (path !== undefined) {
       files.push({
         type: file.type,
@@ -311,7 +313,7 @@ export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undef
   return {
     id: row.remoteId ?? row.id,
     ownerId: row.ownerRemoteId ?? row.ownerId,
-    ownerInstance: row.ownerInstance ?? thisInstance,
+    ownerInstance: row.ownerInstance ?? thisInstanceName(),
     type: row.type,
     originalPath,
     originalFileName: row.originalFileName,
@@ -340,15 +342,12 @@ export const mapAsset = (row: AssetRow, thisInstance: string): AssetLine | undef
 };
 
 /** The lines of an asset as `writeAsset` sends them: its video half's, when there is one, then its own. None when its original cannot be named. */
-export const assetLinesOf = (
-  row: AssetRow & { livePhotoVideo?: AssetRow | null },
-  thisInstance: string,
-): AssetLine[] => {
-  const line = mapAsset(row, thisInstance);
+export const assetLinesOf = (row: AssetRow & { livePhotoVideo?: AssetRow | null }): AssetLine[] => {
+  const line = mapAsset(row);
   if (!line) {
     return [];
   }
-  const video = row.livePhotoVideo && mapAsset(row.livePhotoVideo, thisInstance);
+  const video = row.livePhotoVideo && mapAsset(row.livePhotoVideo);
   return video ? [video, line] : [line];
 };
 
@@ -367,7 +366,7 @@ export type AlbumRow = {
   thumbnailInstance: string | null;
 };
 
-export const mapAlbum = (row: AlbumRow, thisInstance: string): AlbumLine => {
+export const mapAlbum = (row: AlbumRow): AlbumLine => {
   const thumbnail = row.albumThumbnailAssetId;
   return {
     id: row.id,
@@ -377,7 +376,7 @@ export const mapAlbum = (row: AlbumRow, thisInstance: string): AlbumLine => {
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
     thumbnailAssetId: thumbnail && (row.thumbnailRemoteId ?? thumbnail),
-    thumbnailAssetInstance: thumbnail && (row.thumbnailInstance ?? thisInstance),
+    thumbnailAssetInstance: thumbnail && (row.thumbnailInstance ?? thisInstanceName()),
     isActivityEnabled: row.isActivityEnabled,
     order: row.order,
   };

@@ -40,7 +40,6 @@ type BackfillType = 'assetBackfill' | 'memberBackfill' | 'linkBackfill';
 
 type Stream = {
   peer: string;
-  thisInstance: string;
   nowId: string;
   cursors: PeerCursors;
   response: Writable;
@@ -61,8 +60,7 @@ export class PeerSyncService {
 
   /** Holds a response that would carry no line until a change, or `holdMs`, then ends it with `complete`. */
   async stream(peer: string, cursors: PeerCursors, response: Writable): Promise<void> {
-    const thisInstance = thisInstanceName();
-    const s: Stream = { peer, thisInstance, nowId: '', cursors, response, users: new Set(), written: false };
+    const s: Stream = { peer, nowId: '', cursors, response, users: new Set(), written: false };
 
     try {
       await this.streamInternal(s);
@@ -122,7 +120,7 @@ export class PeerSyncService {
     }
     for await (const row of user.getUpserts(s.peer, this.range(s, 'user'))) {
       s.users.add(row.id);
-      await this.write(s, { type: 'user', data: mapUser(row, s.thisInstance), ack: toAck('user', row.updateId) });
+      await this.write(s, { type: 'user', data: mapUser(row), ack: toAck('user', row.updateId) });
     }
   }
 
@@ -160,7 +158,7 @@ export class PeerSyncService {
       await this.write(s, { type: 'albumDelete', data: { albumId }, ack: toAck('albumDelete', id) });
     }
     for await (const row of album.getUpserts(s.peer, this.range(s, 'album'))) {
-      await this.write(s, { type: 'album', data: mapAlbum(row, s.thisInstance), ack: toAck('album', row.updateId) });
+      await this.write(s, { type: 'album', data: mapAlbum(row), ack: toAck('album', row.updateId) });
     }
   }
 
@@ -170,7 +168,7 @@ export class PeerSyncService {
       const data = {
         albumId: row.albumId,
         userId: row.remoteId ?? row.userId,
-        instance: row.instance ?? s.thisInstance,
+        instance: row.instance ?? thisInstanceName(),
       };
       await this.write(s, { type: 'memberDelete', data, ack: toAck('memberDelete', row.id) });
     }
@@ -185,7 +183,7 @@ export class PeerSyncService {
     };
     const writeMember = async ({ albumId, userId, role, instance, remoteId, name }: MemberRow, ack: string) => {
       await this.writeCoMember(s, { id: userId, instance, remoteId, name });
-      const data = { albumId, userId: remoteId ?? userId, instance: instance ?? s.thisInstance, role };
+      const data = { albumId, userId: remoteId ?? userId, instance: instance ?? thisInstanceName(), role };
       await this.write(s, { type: 'member', data, ack });
     };
 
@@ -207,7 +205,7 @@ export class PeerSyncService {
     const toLink = ({ albumId, assetId, remoteId, instance }: LinkRow) => ({
       albumId,
       assetId: remoteId ?? assetId,
-      assetInstance: instance ?? s.thisInstance,
+      assetInstance: instance ?? thisInstanceName(),
     });
 
     for await (const row of link.getDeletes(s.peer, this.range(s, 'linkDelete'))) {
@@ -262,7 +260,7 @@ export class PeerSyncService {
   }
 
   private async writeAsset(s: Stream, row: AssetSource, ack: string) {
-    const line = mapAsset(row, s.thisInstance);
+    const line = mapAsset(row);
     if (!line) {
       this.logger.debug(`Skipping asset ${row.id}: its original cannot be named`);
       return;
@@ -272,7 +270,7 @@ export class PeerSyncService {
     const video = row.livePhotoVideo;
     if (video) {
       await this.writeCoMember(s, owner(video));
-      const videoLine = mapAsset(video, s.thisInstance);
+      const videoLine = mapAsset(video);
       if (videoLine) {
         await this.write(s, { type: 'asset', data: videoLine });
       }

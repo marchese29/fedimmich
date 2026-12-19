@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AssetEditAction } from 'src/dtos/editing.dto.js';
 import { AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import { LINE_DATA_SCHEMAS, LineEnvelopeSchema } from 'src/fedimmich/peer-sync-line.schema.js';
@@ -8,6 +8,8 @@ const ID = '0a1b2c3d-4e5f-6789-abcd-ef0123456789';
 const OTHER = '11111111-2222-7333-8444-555555555555';
 const HERE = 'a.example';
 const CHECKSUM = Buffer.alloc(20, 1).toString('base64');
+
+vi.stubEnv('FEDIMMICH_INSTANCE_NAME', HERE);
 
 const exif: ExifLine = {
   description: '',
@@ -77,37 +79,31 @@ const row: AssetRow = {
   livePhotoVideoRemoteId: null,
 };
 
-const asset = mapAsset(row, HERE)!;
+const asset = mapAsset(row)!;
 
-const user = mapUser(
-  {
-    id: ID,
-    name: 'Ada',
-    profileImagePath: '/data/profile/ada.png',
-    profileChangedAt: new Date('2026-02-01T00:00:00.000Z'),
-    deletedAt: null,
-    instance: null,
-    remoteId: null,
-  },
-  HERE,
-);
+const user = mapUser({
+  id: ID,
+  name: 'Ada',
+  profileImagePath: '/data/profile/ada.png',
+  profileChangedAt: new Date('2026-02-01T00:00:00.000Z'),
+  deletedAt: null,
+  instance: null,
+  remoteId: null,
+});
 
-const album = mapAlbum(
-  {
-    id: ID,
-    ownerId: OTHER,
-    albumName: 'Trip',
-    description: null,
-    createdAt: new Date('2026-01-01T00:00:00.000Z'),
-    updatedAt: new Date('2026-01-02T00:00:00.000Z'),
-    albumThumbnailAssetId: OTHER,
-    isActivityEnabled: true,
-    order: AssetOrder.Desc,
-    thumbnailRemoteId: null,
-    thumbnailInstance: null,
-  },
-  HERE,
-);
+const album = mapAlbum({
+  id: ID,
+  ownerId: OTHER,
+  albumName: 'Trip',
+  description: null,
+  createdAt: new Date('2026-01-01T00:00:00.000Z'),
+  updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+  albumThumbnailAssetId: OTHER,
+  isActivityEnabled: true,
+  order: AssetOrder.Desc,
+  thumbnailRemoteId: null,
+  thumbnailInstance: null,
+});
 
 const member = { albumId: ID, userId: OTHER, instance: HERE, role: 'editor' };
 

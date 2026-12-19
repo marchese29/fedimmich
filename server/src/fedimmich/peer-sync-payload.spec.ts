@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import {
   AlbumRow,
@@ -23,6 +23,11 @@ const HERE = 'a.example';
 const VIDEO = '22222222-2222-7333-8444-555555555555';
 const REMOTE = '33333333-2222-7333-8444-555555555555';
 const REMOTE_OWNER = '44444444-2222-7333-8444-555555555555';
+
+beforeEach(() => {
+  vi.unstubAllEnvs();
+  vi.stubEnv('FEDIMMICH_INSTANCE_NAME', HERE);
+});
 const REMOTE_VIDEO = '55555555-2222-7333-8444-555555555555';
 const UPDATED = '2026-12-06T21:15:00.123456+00:00';
 const VERSION = 1_796_591_700_123;
@@ -186,7 +191,6 @@ describe(mapAsset.name, () => {
       asset({
         files: [{ ...file(AssetFileType.Preview, true), path: '/p.webp' }],
       }),
-      HERE,
     );
     expect(line?.originalPath).toBe(`fedimmich://${HERE}/${ID}/original.jpg`);
     expect(line?.files).toEqual([
@@ -207,7 +211,6 @@ describe(mapAsset.name, () => {
         originalPath: path,
         files: [{ ...file(AssetFileType.Thumbnail), path }],
       }),
-      HERE,
     );
     expect(line?.originalPath).toBe(path);
     expect(line?.files[0].path).toBe(path);
@@ -222,13 +225,12 @@ describe(mapAsset.name, () => {
           { ...file(AssetFileType.Thumbnail), path: '/t.jpg' },
         ],
       }),
-      HERE,
     );
     expect(line?.files.map(({ type }) => type)).toEqual([AssetFileType.Thumbnail]);
   });
 
   it('drops an asset whose original cannot be named', () => {
-    expect(mapAsset(asset({ originalPath: '/data/upload/photo' }), HERE)).toBeUndefined();
+    expect(mapAsset(asset({ originalPath: '/data/upload/photo' }))).toBeUndefined();
   });
 
   it.each([
@@ -237,17 +239,17 @@ describe(mapAsset.name, () => {
     [AssetVisibility.Locked, AssetVisibility.Timeline],
     [AssetVisibility.Hidden, AssetVisibility.Hidden],
   ])('sends %s as %s', (visibility, expected) => {
-    expect(mapAsset(asset({ visibility }), HERE)?.visibility).toBe(expected);
+    expect(mapAsset(asset({ visibility }))?.visibility).toBe(expected);
   });
 
   it('sends dates as ISO strings', () => {
-    const line = mapAsset(asset(), HERE);
+    const line = mapAsset(asset());
     expect(line?.fileCreatedAt).toBe('2026-01-01T00:00:00.000Z');
     expect(line?.fileModifiedAt).toBe('2026-01-02T00:00:00.000Z');
   });
 
   it('sends a local asset under its own IDs and this instance', () => {
-    expect(mapAsset(asset({ livePhotoVideoId: VIDEO }), HERE)).toMatchObject({
+    expect(mapAsset(asset({ livePhotoVideoId: VIDEO }))).toMatchObject({
       id: ID,
       ownerId: OTHER,
       ownerInstance: HERE,
@@ -265,7 +267,6 @@ describe(mapAsset.name, () => {
         ownerInstance: 'c.example',
         livePhotoVideoRemoteId: REMOTE_VIDEO,
       }),
-      HERE,
     );
     expect(line).toMatchObject({
       id: REMOTE,
@@ -279,15 +280,15 @@ describe(mapAsset.name, () => {
 
 describe(mapAlbum.name, () => {
   it('sends the owner', () => {
-    expect(mapAlbum(album(), HERE)).toMatchObject({ id: ID, ownerId: OTHER });
+    expect(mapAlbum(album())).toMatchObject({ id: ID, ownerId: OTHER });
   });
 
   it('sends no thumbnail', () => {
-    expect(mapAlbum(album(), HERE)).toMatchObject({ thumbnailAssetId: null, thumbnailAssetInstance: null });
+    expect(mapAlbum(album())).toMatchObject({ thumbnailAssetId: null, thumbnailAssetInstance: null });
   });
 
   it('sends a local thumbnail under this instance', () => {
-    expect(mapAlbum(album({ albumThumbnailAssetId: OTHER }), HERE)).toMatchObject({
+    expect(mapAlbum(album({ albumThumbnailAssetId: OTHER }))).toMatchObject({
       thumbnailAssetId: OTHER,
       thumbnailAssetInstance: HERE,
     });
@@ -295,13 +296,13 @@ describe(mapAlbum.name, () => {
 
   it("sends a remote thumbnail under its ID on its owner's instance", () => {
     const row = album({ albumThumbnailAssetId: OTHER, thumbnailRemoteId: REMOTE, thumbnailInstance: 'c.example' });
-    expect(mapAlbum(row, HERE)).toMatchObject({ thumbnailAssetId: REMOTE, thumbnailAssetInstance: 'c.example' });
+    expect(mapAlbum(row)).toMatchObject({ thumbnailAssetId: REMOTE, thumbnailAssetInstance: 'c.example' });
   });
 });
 
 describe(mapUser.name, () => {
   it('sends a local avatar', () => {
-    expect(mapUser(user(), HERE)).toEqual({
+    expect(mapUser(user())).toEqual({
       id: ID,
       instance: HERE,
       name: 'Ada',
@@ -311,13 +312,12 @@ describe(mapUser.name, () => {
   });
 
   it('sends no avatar for an empty path', () => {
-    expect(mapUser(user({ profileImagePath: '' }), HERE).avatar).toBeUndefined();
+    expect(mapUser(user({ profileImagePath: '' })).avatar).toBeUndefined();
   });
 
   it('sends a co-member under their remote ID, with no avatar', () => {
     const line = mapUser(
       user({ instance: 'c.example', remoteId: OTHER, profileImagePath: `fedimmich://c.example/user/${OTHER}/1.png` }),
-      HERE,
     );
     expect(line).toMatchObject({ id: OTHER, instance: 'c.example' });
     expect(line.avatar).toBeUndefined();

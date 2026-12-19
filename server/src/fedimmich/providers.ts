@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { checkCacheDirectory } from 'src/fedimmich/cache-directory.js';
-import { FedimmichSettings, parseFedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
+import { FedimmichSettings, fedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
 import { createPeerSyncApplier } from 'src/fedimmich/create-peer-sync-applier.js';
 import { DepartedInstanceSweep } from 'src/fedimmich/departed-instances.js';
 import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
@@ -59,7 +59,7 @@ export const createFetcher = (settings: FedimmichSettings, peerFetcher: RemoteFe
 
 const cacheDirectory = (configRepository: ConfigRepository) => {
   const mediaLocation = detectMediaLocation(configRepository.getEnv().storage.mediaLocation, existsSync);
-  return { mediaLocation, dir: resolveRemoteContentCacheDir(parseFedimmichSettings(), mediaLocation) };
+  return { mediaLocation, dir: resolveRemoteContentCacheDir(fedimmichSettings(), mediaLocation) };
 };
 
 /** Fails startup, after Immich's own mount checks, if the cache directory is unusable. */
@@ -83,7 +83,7 @@ export const fedimmichProviders: Provider[] = [
       logger: LoggingRepository,
       peerFetcher: PeerFetcher,
     ) => {
-      const settings = parseFedimmichSettings();
+      const settings = fedimmichSettings();
       const fetcher = createFetcher(settings, peerFetcher);
       const cache = new RemoteContentCache({
         dir: cacheDirectory(configRepository).dir,

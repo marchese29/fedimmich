@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  fedimmichSettings,
   instanceOrigin,
   isThisInstance,
-  parseFedimmichSettings,
   resolveRemoteContentCacheDir,
   thisInstanceName,
 } from 'src/fedimmich/config.js';
 
-const parse = (value?: string) => parseFedimmichSettings({ FEDIMMICH_TRUSTED_INSTANCES: value }).trustedInstances;
+const parse = (value?: string) => fedimmichSettings({ FEDIMMICH_TRUSTED_INSTANCES: value }).trustedInstances;
 
-describe(parseFedimmichSettings.name, () => {
+describe(fedimmichSettings.name, () => {
   it('uses the defaults', () => {
-    expect(parseFedimmichSettings({})).toEqual({
+    expect(fedimmichSettings({})).toEqual({
       remoteContentCacheDir: undefined,
       remoteContentCacheMaxBytes: 10 * 1024 ** 3,
       fakePeerDir: undefined,
@@ -21,11 +21,17 @@ describe(parseFedimmichSettings.name, () => {
     });
   });
 
+  it('parses again only when a variable changes', () => {
+    const first = fedimmichSettings({ FEDIMMICH_INSTANCE_NAME: 'a.example', OTHER: '1' });
+    expect(fedimmichSettings({ FEDIMMICH_INSTANCE_NAME: 'a.example', OTHER: '2' })).toBe(first);
+    expect(fedimmichSettings({ FEDIMMICH_INSTANCE_NAME: 'b.example' }).instanceName).toBe('b.example');
+  });
+
   it('reads the instance name and HTTP switch', () => {
     expect(
-      parseFedimmichSettings({ FEDIMMICH_INSTANCE_NAME: 'a.example:2283', FEDIMMICH_ALLOW_HTTP: 'true' }),
+      fedimmichSettings({ FEDIMMICH_INSTANCE_NAME: 'a.example:2283', FEDIMMICH_ALLOW_HTTP: 'true' }),
     ).toMatchObject({ instanceName: 'a.example:2283', allowHttp: true });
-    expect(parseFedimmichSettings({ FEDIMMICH_ALLOW_HTTP: 'false' }).allowHttp).toBe(false);
+    expect(fedimmichSettings({ FEDIMMICH_ALLOW_HTTP: 'false' }).allowHttp).toBe(false);
   });
 
   it('reads the trusted instances', () => {
@@ -37,15 +43,13 @@ describe(parseFedimmichSettings.name, () => {
   it.each(['B.example', 'b.example/path', 'b.example:0', 'b.example,bad_host'])(
     'rejects the trusted instances %s',
     (value) => {
-      expect(() => parseFedimmichSettings({ FEDIMMICH_TRUSTED_INSTANCES: value })).toThrow(
-        'FEDIMMICH_TRUSTED_INSTANCES',
-      );
+      expect(() => fedimmichSettings({ FEDIMMICH_TRUSTED_INSTANCES: value })).toThrow('FEDIMMICH_TRUSTED_INSTANCES');
     },
   );
 
   it('reads each variable', () => {
     expect(
-      parseFedimmichSettings({
+      fedimmichSettings({
         FEDIMMICH_REMOTE_CONTENT_CACHE_DIR: '/data/rcc',
         FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB: '0.5',
         FEDIMMICH_FAKE_PEER_DIR: '/data/peer',
@@ -71,12 +75,12 @@ describe(parseFedimmichSettings.name, () => {
     ['FEDIMMICH_INSTANCE_NAME', ''],
     ['FEDIMMICH_ALLOW_HTTP', 'yes'],
   ])('rejects %s=%s', (name, value) => {
-    expect(() => parseFedimmichSettings({ [name]: value })).toThrow(name);
+    expect(() => fedimmichSettings({ [name]: value })).toThrow(name);
   });
 
   it('names every bad variable in one error', () => {
     expect(() =>
-      parseFedimmichSettings({
+      fedimmichSettings({
         FEDIMMICH_REMOTE_CONTENT_CACHE_DIR: 'x',
         FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB: '0',
       }),

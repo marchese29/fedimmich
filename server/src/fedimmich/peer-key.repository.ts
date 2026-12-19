@@ -3,7 +3,7 @@ import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { KeyObject, createPublicKey } from 'node:crypto';
 import z from 'zod';
-import { instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { fedimmichSettings, instanceOrigin } from 'src/fedimmich/config.js';
 import { PEER_TIMEOUT_MS } from 'src/fedimmich/federation-api.js';
 import { DB } from 'src/schema/index.js';
 
@@ -104,7 +104,7 @@ export class PeerKeyRepository {
   }
 
   private async fetchKey(instance: string): Promise<KeyObject> {
-    const url = `${instanceOrigin(parseFedimmichSettings(), instance)}/.well-known/fedimmich`;
+    const url = `${instanceOrigin(fedimmichSettings(), instance)}/.well-known/fedimmich`;
     let body: unknown;
     try {
       const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(PEER_TIMEOUT_MS) });
