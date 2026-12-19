@@ -4,13 +4,11 @@ import { InjectKysely } from 'nestjs-kysely';
 import z from 'zod';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { WriteRefusedException } from 'src/fedimmich/federation-api.js';
-import { localAssetIdOf } from 'src/fedimmich/peer-asset-handlers.js';
 import { AlbumAssetsRemove, AlbumMemberRemove, AlbumMemberUpdate, AlbumWrite } from 'src/fedimmich/peer-write.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
-import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
 
@@ -21,7 +19,6 @@ type Refuse = (reason: string) => never;
 export class PeerWriteService {
   constructor(
     @InjectKysely() private db: Kysely<DB>,
-    private userRepository: UserRepository,
     private shadowUserRepository: ShadowUserRepository,
     private remoteAlbumRepository: RemoteAlbumRepository,
     private remoteAssetRepository: RemoteAssetRepository,
@@ -93,12 +90,11 @@ export class PeerWriteService {
   }
 
   private async actingUser(peer: string, userId: string, refuse: Refuse): Promise<AuthDto> {
-    const shadow = await this.shadowUserRepository.find(this.db, peer, userId);
-    if (!shadow) {
+    const found = await this.shadowUserRepository.findAuthUser(this.db, peer, userId);
+    if (!found) {
       return refuse(`no user ${userId} of that instance`);
     }
-    const user = await this.userRepository.get(shadow.userId, { withDeleted: false });
-    return user ? { user } : refuse(`user ${userId} is deleted`);
+    return found.deletedAt ? refuse(`user ${userId} is deleted`) : { user: found.user };
   }
 
   private async checkHome(albumId: string, refuse: Refuse): Promise<void> {
@@ -108,7 +104,7 @@ export class PeerWriteService {
   }
 
   private async assetIdOf(instance: string, id: string, refuse: Refuse): Promise<string> {
-    const localId = await localAssetIdOf(this.remoteAssetRepository, this.db, instance, id);
-    return localId ?? refuse(`no asset ${id} of ${instance}`);
+    const [found] = await this.remoteAssetRepository.localIdsOf(this.db, [{ instance, remoteId: id }]);
+    return found?.localId ?? refuse(`no asset ${id} of ${instance}`);
   }
 }

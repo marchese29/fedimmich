@@ -15,7 +15,7 @@ export class GrantHolder {
   private held = new Map<string, Held>();
   private inflight = new Map<string, Promise<string>>();
 
-  constructor(private client: PeerClient) {}
+  constructor(private peerClient: PeerClient) {}
 
   /** A grant from `home` for `album`, to use at `origin`: a held one, or a new one. */
   get(home: string, album: string, origin: string): Promise<string> {
@@ -38,7 +38,7 @@ export class GrantHolder {
   }
 
   private async ask(home: string, album: string, origin: string, key: string): Promise<string> {
-    const { grant, expiresAt } = await this.client.forInstance(home).grant(album, origin);
+    const { grant, expiresAt } = await this.peerClient.forInstance(home).grant(album, origin);
 
     const now = this.now();
     for (const [heldKey, held] of this.held) {

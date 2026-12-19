@@ -109,23 +109,30 @@ export class RemoteAssetRepository {
   }
 
   /**
-  The instance holding each asset's original, and the asset's ID there. The result has one origin per ID,
-  in the order of `assetIds`. An asset with no remote row is taken to be this instance's own.
+  The instance holding each asset's original, and the asset's ID there, by local ID. An asset with a remote
+  row is that instance's; one without, whose original is not a remote path, is this instance's own.
+  An ID that names no asset is absent.
   */
-  async originsOf(db: Kysely<DB>, assetIds: string[]): Promise<AssetOrigin[]> {
+  async originsOf(db: Kysely<DB>, assetIds: string[]): Promise<Map<string, AssetOrigin>> {
     if (assetIds.length === 0) {
-      return [];
+      return new Map();
     }
     const rows = await db
       .withTables<Tables>()
-      .selectFrom(TABLE)
-      .select(['assetId', 'instance', 'remoteId'])
-      .where('assetId', 'in', assetIds)
+      .selectFrom('asset')
+      .leftJoin(TABLE, `${TABLE}.assetId`, 'asset.id')
+      .select(['asset.id', `${TABLE}.instance`, `${TABLE}.remoteId`])
+      .where('asset.id', 'in', assetIds)
+      .where((eb) => eb.or([eb(`${TABLE}.assetId`, 'is not', null), notRemote('asset.originalPath')]))
       .execute();
-    const remote = new Map(
-      rows.map(({ assetId, instance, remoteId }) => [assetId, { assetId: remoteId, assetInstance: instance }]),
+    return new Map(
+      rows.map(({ id, instance, remoteId }) => [
+        id,
+        instance === null || remoteId === null
+          ? { assetId: id, assetInstance: thisInstanceName() }
+          : { assetId: remoteId, assetInstance: instance },
+      ]),
     );
-    return assetIds.map((assetId) => remote.get(assetId) ?? { assetId, assetInstance: thisInstanceName() });
   }
 
   /** The home of each album that contains the asset, or the still it is the video half of; null for a local album. */

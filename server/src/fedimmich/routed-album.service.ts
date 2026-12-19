@@ -7,7 +7,7 @@ import { BulkIdResponseDto, BulkIdsDto } from 'src/dtos/asset-ids.response.dto.j
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { MAX_ASSETS_PER_WRITE } from 'src/fedimmich/peer-write.js';
-import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { AssetOrigin, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
 
@@ -25,20 +25,25 @@ export class RoutedAlbumService extends AlbumService {
   override async update(auth: AuthDto, id: string, dto: UpdateAlbumDto): Promise<AlbumResponseDto> {
     const home = await this.albumWriteRouter.homeOf(id);
     if (home) {
-      const [cover] = dto.albumThumbnailAssetId
-        ? await this.remoteAssetRepository.originsOf(this.db, [dto.albumThumbnailAssetId])
-        : [];
-      await this.albumWriteRouter.send(home, (peer) =>
-        peer.updateAlbum(home.remoteId, {
-          userId: auth.user.id,
-          name: dto.albumName,
-          description: dto.description,
-          order: dto.order,
-          isActivityEnabled: dto.isActivityEnabled,
-          thumbnailAssetId: cover?.assetId,
-          thumbnailAssetInstance: cover?.assetInstance,
-        }),
-      );
+      const coverId = dto.albumThumbnailAssetId;
+      const origins = coverId
+        ? await this.remoteAssetRepository.originsOf(this.db, [coverId])
+        : new Map<string, AssetOrigin>();
+      const cover = coverId ? origins.get(coverId) : undefined;
+      // A cover that names no asset is refused by `super.update`, so the home is not changed.
+      if (!coverId || cover) {
+        await this.albumWriteRouter.send(home, (peer) =>
+          peer.updateAlbum(home.remoteId, {
+            userId: auth.user.id,
+            name: dto.albumName,
+            description: dto.description,
+            order: dto.order,
+            isActivityEnabled: dto.isActivityEnabled,
+            thumbnailAssetId: cover?.assetId,
+            thumbnailAssetInstance: cover?.assetInstance,
+          }),
+        );
+      }
     }
     return super.update(auth, id, dto);
   }
@@ -51,10 +56,13 @@ export class RoutedAlbumService extends AlbumService {
     }
     const results: BulkIdResponseDto[] = [];
     for (const ids of chunk(dto.ids, MAX_ASSETS_PER_WRITE)) {
-      const assets = await this.remoteAssetRepository.originsOf(this.db, ids);
-      await this.albumWriteRouter.send(home, (peer) =>
-        peer.removeAlbumAssets(home.remoteId, { userId: auth.user.id, assets }),
-      );
+      const origins = await this.remoteAssetRepository.originsOf(this.db, ids);
+      const assets = ids.flatMap((assetId) => origins.get(assetId) ?? []);
+      if (assets.length > 0) {
+        await this.albumWriteRouter.send(home, (peer) =>
+          peer.removeAlbumAssets(home.remoteId, { userId: auth.user.id, assets }),
+        );
+      }
       results.push(...(await super.removeAssets(auth, id, { ids })));
     }
     return results;

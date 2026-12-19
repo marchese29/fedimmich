@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import { columns } from 'src/database.js';
+import { AuthUser, columns } from 'src/database.js';
 import { isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { buildRemoteUri, isValidPeer, peerHost } from 'src/fedimmich/uri.js';
@@ -110,6 +110,28 @@ export class ShadowUserRepository {
       .where('remoteId', '=', userId)
       .executeTakeFirst();
     return shadow && { userId: shadow.userId, isLocal: false };
+  }
+
+  /** The shadow user of `instance` with this remote ID, as the user a request acts as, with when it was deleted. */
+  async findAuthUser(
+    trx: Kysely<DB>,
+    instance: string,
+    remoteId: string,
+  ): Promise<{ user: AuthUser; deletedAt: Date | null } | undefined> {
+    const row = await trx
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .innerJoin('user', 'user.id', `${TABLE}.userId`)
+      .select(columns.authUser)
+      .select('user.deletedAt')
+      .where(`${TABLE}.instance`, '=', instance)
+      .where(`${TABLE}.remoteId`, '=', remoteId)
+      .executeTakeFirst();
+    if (!row) {
+      return;
+    }
+    const { deletedAt, ...user } = row;
+    return { user, deletedAt };
   }
 
   /** The IDs in `userIds` that are not shadow users. */

@@ -13,17 +13,6 @@ import { parseRemoteUri } from 'src/fedimmich/uri.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 
-/** The local ID of an asset: this instance's own, or a remote asset of `instance`. */
-export const localAssetIdOf = async (
-  remoteAssets: RemoteAssetRepository,
-  trx: Kysely<DB>,
-  instance: string,
-  id: string,
-): Promise<string | undefined> => {
-  const [found] = await remoteAssets.localIdsOf(trx, [{ instance, remoteId: id }]);
-  return found?.localId;
-};
-
 /** The first of the line's paths that is not this asset's at its owner's instance, named for a log line. */
 const misplacedPath = (line: AssetLine): string | undefined => {
   const isAt = (path: string) => {
