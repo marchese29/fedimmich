@@ -1,8 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
 import { Kysely } from 'kysely';
-import { randomUUID } from 'node:crypto';
-import { AlbumUserRole, AssetOrder } from 'src/enum.js';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { BulkIdErrorReason } from 'src/dtos/asset-ids.response.dto.js';
+import { AlbumUserRole, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import { WriteRefusedException } from 'src/fedimmich/federation-api.js';
+import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
+import { NullPeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
+import { AssetLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
@@ -34,6 +38,57 @@ beforeEach(() => {
   vi.stubEnv('FEDIMMICH_INSTANCE_NAME', THIS);
 });
 
+/** A line for a photo of `ownerId` on the peer, with paths at the peer. */
+const photoLine = (ownerId: string, overrides: Partial<AssetLine> = {}): AssetLine => {
+  const id = overrides.id ?? randomUUID();
+  return {
+    id,
+    ownerId,
+    ownerInstance: PEER,
+    type: AssetType.Image,
+    originalPath: `fedimmich://${PEER}/${id}/original.jpg`,
+    originalFileName: 'beach.jpg',
+    checksum: randomBytes(20).toString('base64'),
+    checksumAlgorithm: ChecksumAlgorithm.sha1File,
+    thumbhash: null,
+    fileCreatedAt: '2026-01-01T00:00:00.000Z',
+    fileModifiedAt: '2026-01-02T00:00:00.000Z',
+    localDateTime: '2026-01-01T00:00:00.000Z',
+    createdAt: '2026-01-03T00:00:00.000Z',
+    duration: null,
+    width: 10,
+    height: 20,
+    visibility: AssetVisibility.Timeline,
+    deletedAt: null,
+    livePhotoVideoId: null,
+    isEdited: false,
+    files: [],
+    exif: null,
+    edits: [],
+    ...overrides,
+  };
+};
+
+/** The remote asset rows of lines, whichever instance they name. */
+const storedOf = (...lines: AssetLine[]) =>
+  db
+    .withTables<{ fedimmich_remote_asset: { assetId: string; instance: string; remoteId: string } }>()
+    .selectFrom('fedimmich_remote_asset')
+    .select('assetId')
+    .where(
+      'remoteId',
+      'in',
+      lines.map(({ id }) => id),
+    )
+    .execute();
+
+const localIdOf = async (line: AssetLine) => {
+  const [stored] = await storedOf(line);
+  return stored?.assetId;
+};
+
+const originOf = ({ id }: AssetLine) => ({ assetId: id, assetInstance: PEER });
+
 /** Dan's album, shared with Bob of the peer, holding a photo of Dan's and one of Carol's on a third instance. */
 const setup = async (role = AlbumUserRole.Editor) => {
   const { sut: albums, ctx } = newMediumService(AlbumService, {
@@ -48,6 +103,14 @@ const setup = async (role = AlbumUserRole.Editor) => {
     new RemoteAlbumRepository(),
     new RemoteAssetRepository(),
     albums,
+    new AccessRepository(db),
+    new PeerAssetHandlers(
+      new RemoteAlbumRepository(),
+      new RemoteAssetRepository(),
+      new ShadowUserRepository(db),
+      LoggingRepository.create(),
+    ),
+    new NullPeerEffectRunner(),
     LoggingRepository.create(),
   );
 
@@ -367,6 +430,164 @@ describe(PeerWriteService.name, () => {
         }),
       ).rejects.toThrow(new BadRequestException('User is owner'));
       await expect(roles()).resolves.toHaveProperty(dan.id, AlbumUserRole.Owner);
+    });
+  });
+
+  describe('addAlbumAssets', () => {
+    it("adds Bob's new photo as an asset of his shadow user", async () => {
+      const { sut, album, bob, bobId, assetIds } = await setup();
+      const line = photoLine(bobId);
+
+      const answer = await sut.addAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [originOf(line)],
+        lines: [line],
+      });
+
+      expect(answer).toEqual({ results: [{ success: true }] });
+      const localId = await localIdOf(line);
+      expect(localId).toBeDefined();
+      const row = await db.selectFrom('asset').select('ownerId').where('id', '=', localId!).executeTakeFirstOrThrow();
+      expect(row.ownerId).toBe(bob);
+      await expect(assetIds()).resolves.toContain(localId);
+    });
+
+    it('links a live photo and names its video', async () => {
+      const { sut, album, bobId, assetIds } = await setup();
+      const video = photoLine(bobId, { type: AssetType.Video, visibility: AssetVisibility.Hidden });
+      const still = photoLine(bobId, { livePhotoVideoId: video.id });
+
+      const answer = await sut.addAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [originOf(still)],
+        lines: [video, still],
+      });
+
+      expect(answer).toEqual({ results: [{ success: true }] });
+      const videoId = await localIdOf(video);
+      const stillId = await localIdOf(still);
+      expect(videoId).toBeDefined();
+      const row = await db
+        .selectFrom('asset')
+        .select('livePhotoVideoId')
+        .where('id', '=', stillId!)
+        .executeTakeFirstOrThrow();
+      expect(row.livePhotoVideoId).toBe(videoId);
+      const linked = await assetIds();
+      expect(linked).toContain(stillId);
+      expect(linked).not.toContain(videoId);
+    });
+
+    it('answers not_found for a second asset with the checksum of one already known', async () => {
+      const { sut, album, bobId } = await setup();
+      const first = photoLine(bobId);
+      await sut.addAlbumAssets(PEER, album.id, { userId: bobId, assets: [originOf(first)], lines: [first] });
+      const same = photoLine(bobId, { checksum: first.checksum });
+      const other = photoLine(bobId);
+
+      const answer = await sut.addAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [originOf(same), originOf(other)],
+        lines: [same, other],
+      });
+
+      expect(answer).toEqual({ results: [{ success: false, error: BulkIdErrorReason.NOT_FOUND }, { success: true }] });
+    });
+
+    it('answers duplicate for a photo already in the album', async () => {
+      const { sut, album, bobId } = await setup();
+      const line = photoLine(bobId);
+      const write = { userId: bobId, assets: [originOf(line)], lines: [line] };
+      await sut.addAlbumAssets(PEER, album.id, write);
+
+      const answer = await sut.addAlbumAssets(PEER, album.id, write);
+
+      expect(answer).toEqual({ results: [{ success: false, error: BulkIdErrorReason.DUPLICATE }] });
+    });
+
+    it("adds a photo of Dan's that Bob sees in another album, with no line", async () => {
+      const { sut, ctx, album, dan, bob, bobId, assetIds } = await setup();
+      const { asset } = await ctx.newAsset({ ownerId: dan.id });
+      const { album: other } = await ctx.newAlbum({ ownerId: dan.id }, [asset.id]);
+      await ctx.newAlbumUser({ albumId: other.id, userId: bob, role: AlbumUserRole.Viewer });
+
+      const answer = await sut.addAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [{ assetId: asset.id, assetInstance: THIS }],
+        lines: [],
+      });
+
+      expect(answer).toEqual({ results: [{ success: true }] });
+      await expect(assetIds()).resolves.toContain(asset.id);
+    });
+
+    it('answers not_found for a ref with no line and no row', async () => {
+      const { sut, album, bobId } = await setup();
+
+      const answer = await sut.addAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [{ assetId: randomUUID(), assetInstance: PEER }],
+        lines: [],
+      });
+
+      expect(answer).toEqual({ results: [{ success: false, error: BulkIdErrorReason.NOT_FOUND }] });
+    });
+
+    it("passes on Immich's refusal of a viewer and stores nothing", async () => {
+      const { sut, album, bobId } = await setup(AlbumUserRole.Viewer);
+      const line = photoLine(bobId);
+
+      await expect(
+        sut.addAlbumAssets(PEER, album.id, { userId: bobId, assets: [originOf(line)], lines: [line] }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(storedOf(line)).resolves.toEqual([]);
+    });
+
+    it.each([
+      ['another user of the peer', { ownerId: randomUUID() }],
+      ['another instance', { ownerInstance: THIRD }],
+    ])('refuses the whole write when a line is owned by %s', async (_, overrides) => {
+      const { sut, album, bobId, assetIds } = await setup();
+      const own = photoLine(bobId);
+      const foreign = photoLine(bobId, overrides);
+
+      await expect(
+        sut.addAlbumAssets(PEER, album.id, {
+          userId: bobId,
+          assets: [originOf(own), originOf(foreign)],
+          lines: [own, foreign],
+        }),
+      ).rejects.toThrow(WriteRefusedException);
+      await expect(storedOf(own, foreign)).resolves.toEqual([]);
+      await expect(assetIds()).resolves.toHaveLength(2);
+    });
+
+    it('sets the cover when the album had none', async () => {
+      const { sut, album, bobId, read } = await setup();
+      await db.updateTable('album').set({ albumThumbnailAssetId: null }).where('id', '=', album.id).execute();
+      const line = photoLine(bobId);
+
+      await sut.addAlbumAssets(PEER, album.id, { userId: bobId, assets: [originOf(line)], lines: [line] });
+
+      await expect(read()).resolves.toMatchObject({ albumThumbnailAssetId: await localIdOf(line) });
+    });
+
+    it('adds 250 assets in one call', async () => {
+      const { sut, album, bobId, assetIds } = await setup();
+      const lines = Array.from({ length: 250 }, () => photoLine(bobId));
+
+      const start = performance.now();
+      const answer = await sut.addAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: lines.map((line) => originOf(line)),
+        lines,
+      });
+      const elapsed = Math.round(performance.now() - start);
+
+      console.info(`addAlbumAssets of 250 assets took ${elapsed} ms`);
+      expect(answer.results).toHaveLength(250);
+      expect(answer.results.every(({ success }) => success)).toBe(true);
+      await expect(assetIds()).resolves.toHaveLength(252);
     });
   });
 });

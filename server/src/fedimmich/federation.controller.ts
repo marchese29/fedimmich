@@ -26,6 +26,7 @@ import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { SyncRequestDto } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import {
+  AlbumAssetsAddDto,
   AlbumAssetsRemoveDto,
   AlbumMemberRemoveDto,
   AlbumMemberUpdateDto,
@@ -97,6 +98,13 @@ export class FederationController {
   @FederationRoute()
   removeAlbumAssets(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumAssetsRemoveDto) {
     return this.peerWriteService.removeAlbumAssets(peer, id, body);
+  }
+
+  @Post('v1/albums/:id/assets')
+  @HttpCode(HttpStatus.OK)
+  @FederationRoute()
+  addAlbumAssets(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumAssetsAddDto) {
+    return this.peerWriteService.addAlbumAssets(peer, id, body);
   }
 
   @Post('v1/albums/:id/members/remove')

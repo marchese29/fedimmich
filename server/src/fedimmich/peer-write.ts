@@ -1,6 +1,9 @@
 import { createZodDto } from 'nestjs-zod';
 import z from 'zod';
+import { BulkIdErrorReason } from 'src/dtos/asset-ids.response.dto.js';
 import { AlbumUserRole, AssetOrder } from 'src/enum.js';
+import { LINE_DATA_SCHEMAS } from 'src/fedimmich/peer-sync-line.schema.js';
+import type { AssetOrigin } from 'src/fedimmich/remote-asset.repository.js';
 import { isValidPeer } from 'src/fedimmich/uri.js';
 
 /** How many assets one request may name, so that no request grows with the size of a selection. */
@@ -29,17 +32,40 @@ export type AlbumWrite = z.infer<typeof AlbumWriteSchema>;
 export class AlbumWriteDto extends createZodDto(AlbumWriteSchema) {}
 
 /** An asset or a member is named by its owner's instance and its ID there. */
+const AssetOriginSchema = z.object({
+  assetId: z.uuid(),
+  assetInstance: InstanceSchema,
+}) satisfies z.ZodType<AssetOrigin>;
+
 export const AlbumAssetsRemoveSchema = z.object({
   userId: z.uuid(),
-  assets: z
-    .array(z.object({ assetId: z.uuid(), assetInstance: InstanceSchema }))
-    .min(1)
-    .max(MAX_ASSETS_PER_WRITE),
+  assets: z.array(AssetOriginSchema).min(1).max(MAX_ASSETS_PER_WRITE),
 });
 
 export type AlbumAssetsRemove = z.infer<typeof AlbumAssetsRemoveSchema>;
 
 export class AlbumAssetsRemoveDto extends createZodDto(AlbumAssetsRemoveSchema) {}
+
+/** A request adds fewer assets than a removal removes: the home runs about 9 queries per line, and a live photo is 2 lines. */
+export const MAX_ASSETS_PER_ADD = 250;
+
+/** `lines` are the acting user's own assets among `assets`; a live photo's video comes before its still. */
+export const AlbumAssetsAddSchema = z.object({
+  userId: z.uuid(),
+  assets: z.array(AssetOriginSchema).min(1).max(MAX_ASSETS_PER_ADD),
+  lines: z.array(LINE_DATA_SCHEMAS.asset).max(2 * MAX_ASSETS_PER_ADD),
+});
+
+export type AlbumAssetsAdd = z.infer<typeof AlbumAssetsAddSchema>;
+
+export class AlbumAssetsAddDto extends createZodDto(AlbumAssetsAddSchema) {}
+
+/** One result per asset requested, in order. */
+export const AlbumAssetsAddAnswerSchema = z.object({
+  results: z.array(z.object({ success: z.boolean(), error: z.enum(BulkIdErrorReason).optional() })),
+});
+
+export type AlbumAssetsAddAnswer = z.infer<typeof AlbumAssetsAddAnswerSchema>;
 
 const MemberSchema = z.object({ userId: z.uuid(), instance: InstanceSchema });
 

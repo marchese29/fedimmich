@@ -576,6 +576,11 @@ relayed through another member's instance.
 - One request to remove assets names at most 1000. A larger selection
   takes several requests, and a failure part-way keeps what was already
   removed. The home skips an asset it does not hold.
+- One request to add assets names at most 250, fewer than a removal: the
+  home runs about 9 queries per asset line, and a live photo is two lines.
+  The request carries the lines of the assets the home may not know, and
+  they must be the acting user's own. The home checks the album permission
+  before it stores any line, and answers one result per asset, in order.
 - Once the home accepts, the member side changes its copy of a member or
   a role directly, not through Immich's service: a pull may already have
   changed the copy, and a change to a row already gone is not an error.
