@@ -332,7 +332,7 @@ describe(PeerSyncRepository.name, () => {
       expect(line?.exif?.make).toBe('Canon');
     });
 
-    it("returns, among the IDs, the owner's assets whose original is on this instance, each with its video half", async () => {
+    it('returns the assets among the IDs with their video halves, and where a remote one came from', async () => {
       const { ctx, sut, peer, other } = setup();
       const { user: owner } = await ctx.newUser();
       const { user: stranger } = await ctx.newUser();
@@ -344,15 +344,17 @@ describe(PeerSyncRepository.name, () => {
       const { asset: still } = await ctx.newAsset({ ownerId: owner.id, livePhotoVideoId: video.id });
       const { asset: plain } = await ctx.newAsset({ ownerId: owner.id });
       const { asset: notOwned } = await ctx.newAsset({ ownerId: stranger.id });
-      const { asset: remote } = await ctx.newAsset({
-        ownerId: owner.id,
-        originalPath: `fedimmich://${other}/${randomUUID()}/original.jpg`,
-      });
-      const ids = [still.id, plain.id, notOwned.id, remote.id, randomUUID()];
+      const remotePath = () => `fedimmich://${other}/${randomUUID()}/original.jpg`;
+      const { asset: remote } = await ctx.newAsset({ ownerId: stranger.id, originalPath: remotePath() });
+      const remoteId = await insertRemoteAssetRow(defaultDatabase, remote.id, other);
+      const { asset: noOrigin } = await ctx.newAsset({ ownerId: owner.id, originalPath: remotePath() });
+      const ids = [still.id, plain.id, notOwned.id, remote.id, noOrigin.id, randomUUID()];
 
-      const rows = await sut.asset.getOwnedBy(owner.id, ids);
+      const rows = await sut.asset.getByIds(ids);
 
-      expect(rows.map((row) => row.id).sort()).toEqual([still.id, plain.id].sort());
+      expect(rows.map((row) => row.id).sort()).toEqual([still.id, plain.id, notOwned.id, remote.id].sort());
+      expect(rows.find((row) => row.id === remote.id)).toMatchObject({ remoteId, remoteInstance: other });
+      expect(rows.find((row) => row.id === plain.id)).toMatchObject({ remoteId: null, remoteInstance: null });
       expect(rows.find((row) => row.id === still.id)?.livePhotoVideo).toEqual(
         expect.objectContaining({ id: video.id }),
       );
@@ -363,7 +365,7 @@ describe(PeerSyncRepository.name, () => {
           peer,
         ).map((line) => line.id),
       ).toEqual([video.id, still.id]);
-      await expect(sut.asset.getOwnedBy(owner.id, [])).resolves.toEqual([]);
+      await expect(sut.asset.getByIds([])).resolves.toEqual([]);
     });
 
     it('names a file upserted again at the same path differently', async () => {
