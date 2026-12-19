@@ -49,7 +49,7 @@ export type FedimmichSettings = {
   allowHttp: boolean;
 };
 
-export const parseFedimmichSettings = (env: NodeJS.ProcessEnv = process.env): FedimmichSettings => {
+const parse = (env: NodeJS.ProcessEnv): FedimmichSettings => {
   const result = EnvSchema.safeParse(env);
   if (!result.success) {
     const problems = result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
@@ -67,12 +67,25 @@ export const parseFedimmichSettings = (env: NodeJS.ProcessEnv = process.env): Fe
   };
 };
 
+const ENV_NAMES = Object.keys(EnvSchema.shape) as (keyof typeof EnvSchema.shape)[];
+
+let cached: { key: string; settings: FedimmichSettings } | undefined;
+
+/** Parsed again only when one of the variables differs from the last parse. */
+export const fedimmichSettings = (env: NodeJS.ProcessEnv = process.env): FedimmichSettings => {
+  const key = JSON.stringify(ENV_NAMES.map((name) => env[name]));
+  if (cached?.key !== key) {
+    cached = { key, settings: parse(env) };
+  }
+  return cached.settings;
+};
+
 /** Whether `instance` is this instance. An unset name is no instance's name. */
 export const isThisInstance = (instance: string, env: NodeJS.ProcessEnv = process.env): boolean =>
-  instance === parseFedimmichSettings(env).instanceName;
+  instance === fedimmichSettings(env).instanceName;
 
 export const thisInstanceName = (env: NodeJS.ProcessEnv = process.env): string => {
-  const { instanceName } = parseFedimmichSettings(env);
+  const { instanceName } = fedimmichSettings(env);
   if (!instanceName) {
     throw new Error('This instance has no name');
   }

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { fedimmichSettings } from 'src/fedimmich/config.js';
 import { LineHandler, eachLine } from 'src/fedimmich/peer-sync-applier.js';
 import { UserLine } from 'src/fedimmich/peer-sync-payload.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
@@ -11,7 +11,7 @@ export class PeerUserHandlers {
 
   user: LineHandler<UserLine> = {
     apply: eachLine(async (trx, peer, line) => {
-      const { instanceName, trustedInstances } = parseFedimmichSettings();
+      const { instanceName, trustedInstances } = fedimmichSettings();
 
       // This instance's own users are never shadowed.
       if (line.instance === instanceName) {

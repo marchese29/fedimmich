@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { ReadableStream } from 'node:stream/web';
 import { Agent, Dispatcher, Response, fetch } from 'undici';
 import z from 'zod';
-import { instanceOrigin, parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { fedimmichSettings, instanceOrigin } from 'src/fedimmich/config.js';
 import {
   FEDERATION_PATH,
   FederationErrorCode,
@@ -241,7 +241,7 @@ export class PeerClient {
     dispatcher?: Dispatcher,
     extraHeaders: Record<string, string> = {},
   ): Promise<Response> {
-    const settings = parseFedimmichSettings();
+    const settings = fedimmichSettings();
     if (!settings.instanceName) {
       throw new NoInstanceNameError('This instance has no name');
     }
