@@ -22,3 +22,27 @@ Scope in [roadmap.md](../roadmap.md), epic 6 tasks 3 and 6.
   instance refuses the whole write.
 - **For cycle 31:** locking a contributed photo on the member's instance
   does not reach the home yet.
+
+## 30b: member side
+
+- **Album permission is checked on the member's instance before any
+  photo's metadata is read**, so no line leaves for an album the user is
+  not an editor of.
+- **`PUT /albums/assets` sends each chunk's assets read once for all
+  remote albums**, with chunks as the outer loop so only one chunk's lines
+  are in memory. Remote albums go before local ones, so an error leaves no
+  local album changed. The answer is `success` when any part added,
+  `duplicate` when every part already had the assets, and otherwise a
+  refusal, so the web says the assets cannot be added rather than that
+  they were already there.
+- **An own photo that no line can name is refused, and kept out of the
+  copy too.** Its original has no file extension, so other instances
+  could never fetch it; adding it only locally would show the user a photo
+  the album's other members never see.
+- **An asset the home accepted is `success` even if a pull linked it to
+  the copy first**, so Immich's `duplicate` for it is not passed on.
+- **An ID the user cannot share is not sent**; Immich's own check answers
+  it with `no_permission` when the copy is added to.
+- **The instance that calls itself cannot add Bob's own photo over HTTP**:
+  the home sees the line as a local user's. Own photos are tested with a
+  fake peer, and the whole path by the e2e spec.
