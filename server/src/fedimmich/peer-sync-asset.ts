@@ -2,6 +2,7 @@ import { ExpressionBuilder, SelectQueryBuilder, expressionBuilder, sql } from 'k
 import { jsonArrayFrom, jsonObjectFrom } from 'kysely/helpers/postgres';
 import { columns } from 'src/database.js';
 import { AssetVisibility } from 'src/enum.js';
+import { notRemote } from 'src/fedimmich/not-remote.js';
 import { FedimmichDB, PeerSyncBackfill, PeerSyncBase, PeerSyncRange } from 'src/fedimmich/peer-sync-base.js';
 
 type AssetBuilder = ExpressionBuilder<FedimmichDB, 'asset'>;
@@ -126,6 +127,20 @@ export class PeerAssetSync extends PeerSyncBase {
       .select('album_asset.updateId')
       .where('album_asset.albumId', '=', backfill.albumId);
     return this.inBackfill(withLivePhotoVideo(query), sql.ref('album_asset.updateId'), backfill).stream();
+  }
+
+  /** The assets among `ids` that `ownerId` owns and whose original is on this instance, each with its video half. */
+  async getOwnedBy(ownerId: string, ids: string[]) {
+    if (ids.length === 0) {
+      return [];
+    }
+    const query = this.db
+      .selectFrom('asset')
+      .select(assetFields)
+      .where('asset.id', 'in', ids)
+      .where('asset.ownerId', '=', ownerId)
+      .where(notRemote('asset.originalPath'));
+    return withLivePhotoVideo(query).execute();
   }
 
   /** Assets whose `changeId` is in range and their video halves, by a scope album link no newer than `linkUpTo`. */

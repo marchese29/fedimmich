@@ -1,15 +1,29 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { BadGatewayException, Inject, Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { chunk } from 'lodash-es';
 import { InjectKysely } from 'nestjs-kysely';
-import { AlbumResponseDto, UpdateAlbumDto, UpdateAlbumUserDto } from 'src/dtos/album.dto.js';
-import { BulkIdResponseDto, BulkIdsDto } from 'src/dtos/asset-ids.response.dto.js';
+import {
+  AlbumResponseDto,
+  AlbumsAddAssetsDto,
+  AlbumsAddAssetsResponseDto,
+  UpdateAlbumDto,
+  UpdateAlbumUserDto,
+} from 'src/dtos/album.dto.js';
+import { BulkIdErrorReason, BulkIdResponseDto, BulkIdsDto } from 'src/dtos/asset-ids.response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
+import { Permission } from 'src/enum.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
-import { MAX_ASSETS_PER_WRITE } from 'src/fedimmich/peer-write.js';
+import { thisInstanceName } from 'src/fedimmich/config.js';
+import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
+import { AssetLine, assetLinesOf } from 'src/fedimmich/peer-sync-payload.js';
+import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
+import { MAX_ASSETS_PER_ADD, MAX_ASSETS_PER_WRITE } from 'src/fedimmich/peer-write.js';
 import { AssetOrigin, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
+
+/** `unsendable`: the user's own assets that no line can name, refused without asking the home. */
+type AddSelection = { localIds: string[]; assets: AssetOrigin[]; lines: AssetLine[]; unsendable: Set<string> };
 
 /**
 Immich's `AlbumService`, used in its place. A write to an album of another instance goes there first,
@@ -20,6 +34,7 @@ export class RoutedAlbumService extends AlbumService {
   // Properties, so that the constructor stays Immich's.
   @Inject(AlbumWriteRouter) private albumWriteRouter!: AlbumWriteRouter;
   @InjectKysely() private db!: Kysely<DB>;
+  @Inject(PeerSyncRepository) private peerSyncRepository!: PeerSyncRepository;
   @Inject(RemoteAssetRepository) private remoteAssetRepository!: RemoteAssetRepository;
 
   override async update(auth: AuthDto, id: string, dto: UpdateAlbumDto): Promise<AlbumResponseDto> {
@@ -46,6 +61,141 @@ export class RoutedAlbumService extends AlbumService {
       }
     }
     return super.update(auth, id, dto);
+  }
+
+  /**
+  A selection goes in requests of a bounded size. A failure part-way keeps what was already added.
+  The home is sent the acting user's own assets with their lines, and the others by their origin.
+  */
+  override async addAssets(auth: AuthDto, id: string, dto: BulkIdsDto): Promise<BulkIdResponseDto[]> {
+    const home = await this.albumWriteRouter.homeOf(id);
+    if (!home) {
+      return super.addAssets(auth, id, dto);
+    }
+    // So that no photo's metadata leaves for an album the user cannot add to.
+    await this.requireAccess({ auth, permission: Permission.AlbumAssetCreate, ids: [id] });
+    const results: BulkIdResponseDto[] = [];
+    for (const ids of chunk(dto.ids, MAX_ASSETS_PER_ADD)) {
+      const selection = await this.selectionOf(auth, ids);
+      results.push(...(await this.addToHome(auth, id, home, ids, selection)));
+    }
+    return results;
+  }
+
+  override async addAssetsToAlbums(auth: AuthDto, dto: AlbumsAddAssetsDto): Promise<AlbumsAddAssetsResponseDto> {
+    const allowedAlbumIds = await this.checkAccess({
+      auth,
+      permission: Permission.AlbumAssetCreate,
+      ids: dto.albumIds,
+    });
+    const remote: { albumId: string; home: RemoteRef }[] = [];
+    const local: string[] = [];
+    for (const albumId of allowedAlbumIds) {
+      const home = await this.albumWriteRouter.homeOf(albumId);
+      if (home) {
+        remote.push({ albumId, home });
+      } else {
+        local.push(albumId);
+      }
+    }
+    if (remote.length === 0) {
+      return super.addAssetsToAlbums(auth, dto);
+    }
+
+    // Remote albums go first, so that an error leaves no local album changed.
+    const errors: (BulkIdErrorReason | undefined)[] = [];
+    let added = false;
+    const tally = ({ success, error }: { success: boolean; error?: BulkIdErrorReason }) => {
+      added ||= success;
+      if (!success) {
+        errors.push(error);
+      }
+    };
+    for (const ids of chunk(dto.assetIds, MAX_ASSETS_PER_ADD)) {
+      const selection = await this.selectionOf(auth, ids);
+      for (const { albumId, home } of remote) {
+        for (const result of await this.addToHome(auth, albumId, home, ids, selection)) {
+          tally(result);
+        }
+      }
+    }
+    if (local.length > 0) {
+      tally(await super.addAssetsToAlbums(auth, { albumIds: local, assetIds: dto.assetIds }));
+    }
+
+    if (added) {
+      return { success: true };
+    }
+    // `duplicate` only when every part already had the assets, as Immich's own answer means.
+    const refusal = errors.find((error) => error !== BulkIdErrorReason.DUPLICATE);
+    return { success: false, error: refusal ?? BulkIdErrorReason.DUPLICATE };
+  }
+
+  /** What one chunk of assets sends to a home: `assets[i]` is the origin of `localIds[i]`. */
+  private async selectionOf(auth: AuthDto, ids: string[]): Promise<AddSelection> {
+    const allowed = await this.checkAccess({ auth, permission: Permission.AssetShare, ids });
+    const own = await this.peerSyncRepository.asset.getOwnedBy(auth.user.id, [...allowed]);
+    const thisInstance = thisInstanceName();
+    const owned: { localId: string; origin: AssetOrigin; lines: AssetLine[] }[] = [];
+    const unsendable = new Set<string>();
+    for (const row of own) {
+      const lines = assetLinesOf(row, thisInstance);
+      if (lines.length > 0) {
+        owned.push({ localId: row.id, origin: { assetId: row.id, assetInstance: thisInstance }, lines });
+      } else {
+        unsendable.add(row.id);
+      }
+    }
+    const ownIds = new Set(own.map(({ id }) => id));
+    const others = await this.remoteAssetRepository.originsOf(
+      this.db,
+      [...allowed].filter((id) => !ownIds.has(id)),
+    );
+    return {
+      localIds: [...owned.map(({ localId }) => localId), ...others.keys()],
+      assets: [...owned.map(({ origin }) => origin), ...others.values()],
+      lines: owned.flatMap(({ lines }) => lines),
+      unsendable,
+    };
+  }
+
+  /** Adds one chunk to the home of an album, and to the copy only what the home accepted. */
+  private async addToHome(
+    auth: AuthDto,
+    albumId: string,
+    home: RemoteRef,
+    ids: string[],
+    { localIds, assets, lines, unsendable }: AddSelection,
+  ): Promise<BulkIdResponseDto[]> {
+    const accepted = new Set<string>();
+    // So that the copy shows no photo the album's other members cannot see.
+    const refused = new Map<string, BulkIdErrorReason>([...unsendable].map((id) => [id, BulkIdErrorReason.NOT_FOUND]));
+    if (assets.length > 0) {
+      const { results } = await this.albumWriteRouter.send(home, (peer) =>
+        peer.addAlbumAssets(home.remoteId, { userId: auth.user.id, assets, lines }),
+      );
+      if (results.length !== assets.length) {
+        throw new BadGatewayException("The album's instance answered for a different number of assets");
+      }
+      for (const [i, { success, error }] of results.entries()) {
+        if (success) {
+          accepted.add(localIds[i]);
+        } else {
+          refused.set(localIds[i], error ?? BulkIdErrorReason.UNKNOWN);
+        }
+      }
+    }
+
+    const results = await super.addAssets(auth, albumId, { ids: ids.filter((id) => !refused.has(id)) });
+    const copied = new Map(results.map((result) => [result.id, result]));
+    // The pull may have linked an accepted asset first, so Immich's `duplicate` is not passed on.
+    return ids.map((id) => {
+      const error = refused.get(id);
+      if (error !== undefined) {
+        return { id, success: false, error };
+      }
+      return accepted.has(id) ? { id, success: true } : copied.get(id)!;
+    });
   }
 
   /** A selection goes in requests of a bounded size. A failure part-way keeps what was already removed. */

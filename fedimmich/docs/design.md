@@ -581,6 +581,10 @@ relayed through another member's instance.
   The request carries the lines of the assets the home may not know, and
   they must be the acting user's own. The home checks the album permission
   before it stores any line, and answers one result per asset, in order.
+- A member's instance sends a line only for the acting user's own assets,
+  and the others by their origin. It adds to its copy only what the home
+  accepted, and a photo the home refuses is reported with the home's
+  reason.
 - Once the home accepts, the member side changes its copy of a member or
   a role directly, not through Immich's service: a pull may already have
   changed the copy, and a change to a row already gone is not an error.
