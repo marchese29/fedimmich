@@ -134,29 +134,29 @@ export class RoutedAlbumService extends AlbumService {
   /** What one chunk of assets sends to a home: `assets[i]` is the origin of `localIds[i]`. */
   private async selectionOf(auth: AuthDto, ids: string[]): Promise<AddSelection> {
     const allowed = await this.checkAccess({ auth, permission: Permission.AssetShare, ids });
-    const own = await this.peerSyncRepository.asset.getOwnedBy(auth.user.id, [...allowed]);
+    const rows = await this.peerSyncRepository.asset.getByIds([...allowed]);
     const thisInstance = thisInstanceName();
-    const owned: { localId: string; origin: AssetOrigin; lines: AssetLine[] }[] = [];
-    const unsendable = new Set<string>();
-    for (const row of own) {
-      const lines = assetLinesOf(row, thisInstance);
-      if (lines.length > 0) {
-        owned.push({ localId: row.id, origin: { assetId: row.id, assetInstance: thisInstance }, lines });
+    const selection: AddSelection = { localIds: [], assets: [], lines: [], unsendable: new Set() };
+    const send = (localId: string, origin: AssetOrigin, lines: AssetLine[] = []) => {
+      selection.localIds.push(localId);
+      selection.assets.push(origin);
+      selection.lines.push(...lines);
+    };
+    for (const row of rows) {
+      if (row.remoteId !== null && row.remoteInstance !== null) {
+        send(row.id, { assetId: row.remoteId, assetInstance: row.remoteInstance });
+      } else if (row.ownerId === auth.user.id) {
+        const lines = assetLinesOf(row, thisInstance);
+        if (lines.length > 0) {
+          send(row.id, { assetId: row.id, assetInstance: thisInstance }, lines);
+        } else {
+          selection.unsendable.add(row.id);
+        }
       } else {
-        unsendable.add(row.id);
+        send(row.id, { assetId: row.id, assetInstance: thisInstance });
       }
     }
-    const ownIds = new Set(own.map(({ id }) => id));
-    const others = await this.remoteAssetRepository.originsOf(
-      this.db,
-      [...allowed].filter((id) => !ownIds.has(id)),
-    );
-    return {
-      localIds: [...owned.map(({ localId }) => localId), ...others.keys()],
-      assets: [...owned.map(({ origin }) => origin), ...others.values()],
-      lines: owned.flatMap(({ lines }) => lines),
-      unsendable,
-    };
+    return selection;
   }
 
   /** Adds one chunk to the home of an album, and to the copy only what the home accepted. */

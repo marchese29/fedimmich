@@ -677,14 +677,12 @@ describe(RoutedAlbumService.name, () => {
         const second = await addSecondAlbum(context);
         const { asset } = await ctx.newAsset({ ownerId: bob.id });
         const addAlbumAssets = fakePeer([{ success: true }], [{ success: true }]);
-        const owned = vi.spyOn(PeerAssetSync.prototype, 'getOwnedBy');
-        const origins = vi.spyOn(RemoteAssetRepository.prototype, 'originsOf');
+        const read = vi.spyOn(PeerAssetSync.prototype, 'getByIds');
 
         await sut.addAssetsToAlbums(auth, { albumIds: [copy, second.copy], assetIds: [asset.id] });
 
         expect(addAlbumAssets).toHaveBeenCalledTimes(2);
-        expect(owned).toHaveBeenCalledTimes(1);
-        expect(origins).toHaveBeenCalledTimes(1);
+        expect(read).toHaveBeenCalledTimes(1);
         await expect(assetIds(second.copy)).resolves.toContain(asset.id);
       });
     });

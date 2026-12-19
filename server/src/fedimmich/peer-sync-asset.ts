@@ -118,6 +118,9 @@ export const withLivePhotoVideo = <O>(qb: SelectQueryBuilder<FedimmichDB, 'asset
       ),
     );
 
+const remoteAssetOf = (eb: AssetBuilder) =>
+  eb.selectFrom('fedimmich_remote_asset').whereRef('fedimmich_remote_asset.assetId', '=', 'asset.id');
+
 export class PeerAssetSync extends PeerSyncBase {
   getBackfill(backfill: PeerSyncBackfill) {
     const query = this.db
@@ -129,17 +132,22 @@ export class PeerAssetSync extends PeerSyncBase {
     return this.inBackfill(withLivePhotoVideo(query), sql.ref('album_asset.updateId'), backfill).stream();
   }
 
-  /** The assets among `ids` that `ownerId` owns and whose original is on this instance, each with its video half. */
-  async getOwnedBy(ownerId: string, ids: string[]) {
+  /**
+  The assets among `ids`, each with its video half. A remote one carries the instance it came from;
+  one whose original is a remote path but that came from no instance is absent.
+  */
+  async getByIds(ids: string[]) {
     if (ids.length === 0) {
       return [];
     }
     const query = this.db
       .selectFrom('asset')
       .select(assetFields)
+      .select((eb) => remoteAssetOf(eb).select('fedimmich_remote_asset.instance').as('remoteInstance'))
       .where('asset.id', 'in', ids)
-      .where('asset.ownerId', '=', ownerId)
-      .where(notRemote('asset.originalPath'));
+      .where((eb) =>
+        eb.or([eb.exists(remoteAssetOf(eb).select('fedimmich_remote_asset.assetId')), notRemote('asset.originalPath')]),
+      );
     return withLivePhotoVideo(query).execute();
   }
 
