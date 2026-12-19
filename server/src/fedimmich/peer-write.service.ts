@@ -17,7 +17,7 @@ import {
   AlbumWrite,
 } from 'src/fedimmich/peer-write.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
-import { RemoteAssetRepository, keyOf } from 'src/fedimmich/remote-asset.repository.js';
+import { AssetOrigin, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -46,9 +46,11 @@ export class PeerWriteService {
 
   async updateAlbum(peer: string, albumId: string, write: AlbumWrite): Promise<void> {
     const auth = await this.writer(peer, albumId, write.userId);
-    const { thumbnailAssetId: id, thumbnailAssetInstance: instance } = write;
+    const { thumbnailAssetId: assetId, thumbnailAssetInstance: assetInstance } = write;
     const albumThumbnailAssetId =
-      id && instance ? await this.assetIdOf(instance, id, this.refusal(peer, albumId)) : undefined;
+      assetId && assetInstance
+        ? await this.assetIdOf({ assetId, assetInstance }, this.refusal(peer, albumId))
+        : undefined;
 
     // Immich's own refusal reaches the peer unchanged.
     await this.albumService.update(auth, albumId, {
@@ -63,11 +65,8 @@ export class PeerWriteService {
   /** An asset not known here is skipped, as one that is not in the album is. */
   async removeAlbumAssets(peer: string, albumId: string, write: AlbumAssetsRemove): Promise<void> {
     const auth = await this.writer(peer, albumId, write.userId);
-    const found = await this.remoteAssetRepository.localIdsOf(
-      this.db,
-      write.assets.map(({ assetId, assetInstance }) => ({ instance: assetInstance, remoteId: assetId })),
-    );
-    const ids = found.map(({ localId }) => localId);
+    const localIds = await this.remoteAssetRepository.localIdsOf(this.db, write.assets);
+    const ids = localIds.ids();
     // Even with no IDs, so that the album's own permission check runs.
     await this.albumService.removeAssets(auth, albumId, { ids });
   }
@@ -95,18 +94,14 @@ export class PeerWriteService {
       await this.peerEffectRunner.forResponse().run(effects);
     }
 
-    const found = await this.remoteAssetRepository.localIdsOf(
-      this.db,
-      write.assets.map(({ assetId, assetInstance }) => ({ instance: assetInstance, remoteId: assetId })),
-    );
-    const localIds = new Map(found.map(({ instance, remoteId, localId }) => [keyOf(instance, remoteId), localId]));
-    const ids = [...new Set(localIds.values())];
+    const localIds = await this.remoteAssetRepository.localIdsOf(this.db, write.assets);
+    const ids = localIds.ids();
     const added = ids.length > 0 ? await this.albumService.addAssets(auth, albumId, { ids }) : [];
     const resultOf = new Map(added.map((result) => [result.id, result]));
 
     return {
-      results: write.assets.map(({ assetId, assetInstance }) => {
-        const localId = localIds.get(keyOf(assetInstance, assetId));
+      results: write.assets.map((asset) => {
+        const localId = localIds.get(asset);
         const result = localId === undefined ? undefined : resultOf.get(localId);
         return result
           ? { success: result.success, error: result.error }
@@ -162,8 +157,8 @@ export class PeerWriteService {
     }
   }
 
-  private async assetIdOf(instance: string, id: string, refuse: Refuse): Promise<string> {
-    const [found] = await this.remoteAssetRepository.localIdsOf(this.db, [{ instance, remoteId: id }]);
-    return found?.localId ?? refuse(`no asset ${id} of ${instance}`);
+  private async assetIdOf(origin: AssetOrigin, refuse: Refuse): Promise<string> {
+    const localIds = await this.remoteAssetRepository.localIdsOf(this.db, [origin]);
+    return localIds.get(origin) ?? refuse(`no asset ${origin.assetId} of ${origin.assetInstance}`);
   }
 }

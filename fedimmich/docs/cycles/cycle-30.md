@@ -12,6 +12,8 @@ Scope in [roadmap.md](../roadmap.md), epic 6 tasks 3 and 6.
   Immich's check and is added.
 - **The add route answers 200 with one result per asset, in order.** A
   result carries no ID, so position is the only way to match.
+- **`localIdsOf` takes origins and answers a `LocalAssetIds`.** Callers
+  read each asset's local ID from it and build no keys.
 - **250 assets a request, not 1000.** The home runs about 9 queries per
   line and a live photo is two lines. 250 assets in one call took about
   1.1 s on the Pi.
