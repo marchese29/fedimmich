@@ -36,9 +36,9 @@ export class AlbumWriteRouter {
   }
 
   /** Runs `call` against the home, and turns its failures into what the user sees. */
-  async send({ instance: home }: RemoteRef, call: (peer: Peer) => Promise<void>): Promise<void> {
+  async send<T>({ instance: home }: RemoteRef, call: (peer: Peer) => Promise<T>): Promise<T> {
     try {
-      await call(this.peerClient.forInstance(home));
+      return await call(this.peerClient.forInstance(home));
     } catch (error) {
       const refusal = refusalOf(error);
       if (refusal !== undefined) {
