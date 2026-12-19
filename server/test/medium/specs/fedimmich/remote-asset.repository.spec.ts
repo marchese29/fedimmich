@@ -302,7 +302,7 @@ describe(RemoteAssetRepository.name, () => {
   });
 
   describe('originsOf', () => {
-    it('answers the origin of each asset in order, a local asset as this instance', async () => {
+    it('answers the origin of each asset by local ID, a local asset as this instance', async () => {
       const { sut, ctx, ownerId, upsert } = await setup();
       vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
       const { user } = await ctx.newUser();
@@ -310,11 +310,38 @@ describe(RemoteAssetRepository.name, () => {
       const value = input(ownerId);
       const remote = await upsert(value);
 
-      await expect(sut.originsOf(db, [asset.id, remote])).resolves.toEqual([
-        { assetId: asset.id, assetInstance: 'a.example' },
-        { assetId: value.remoteId, assetInstance: OWNER },
-      ]);
-      await expect(sut.originsOf(db, [])).resolves.toEqual([]);
+      await expect(sut.originsOf(db, [asset.id, remote])).resolves.toEqual(
+        new Map([
+          [asset.id, { assetId: asset.id, assetInstance: 'a.example' }],
+          [remote, { assetId: value.remoteId, assetInstance: OWNER }],
+        ]),
+      );
+      await expect(sut.originsOf(db, [])).resolves.toEqual(new Map());
+      vi.unstubAllEnvs();
+    });
+
+    it('leaves out an ID that names no asset', async () => {
+      const { sut, ctx } = await setup();
+      vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
+      const { user } = await ctx.newUser();
+      const { asset } = await ctx.newAsset({ ownerId: user.id });
+      const unknown = randomUUID();
+
+      const origins = await sut.originsOf(db, [unknown, asset.id]);
+
+      expect(origins.keys().toArray()).toEqual([asset.id]);
+      vi.unstubAllEnvs();
+    });
+
+    it('never calls a remote asset local', async () => {
+      const { sut, ctx, ownerId } = await setup();
+      vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
+      const { asset } = await ctx.newAsset({
+        ownerId,
+        originalPath: `fedimmich://${OWNER}/${randomUUID()}/original.jpg`,
+      });
+
+      await expect(sut.originsOf(db, [asset.id])).resolves.toEqual(new Map());
       vi.unstubAllEnvs();
     });
   });

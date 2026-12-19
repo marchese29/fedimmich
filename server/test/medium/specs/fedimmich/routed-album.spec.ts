@@ -149,7 +149,6 @@ describe(RoutedAlbumService.name, () => {
           provide: PeerWriteService,
           useValue: new PeerWriteService(
             db,
-            new UserRepository(db),
             new ShadowUserRepository(db),
             new RemoteAlbumRepository(),
             new RemoteAssetRepository(),
@@ -254,7 +253,38 @@ describe(RoutedAlbumService.name, () => {
     });
   });
 
+  it('calls no one for a cover that names no asset, and refuses it', async () => {
+    const { sut, auth, copy, read } = await setup();
+    const call = vi.spyOn(client, 'forInstance');
+
+    await expect(sut.update(auth, copy, { albumThumbnailAssetId: randomUUID() })).rejects.toThrow(
+      new BadRequestException('Invalid album thumbnail'),
+    );
+
+    expect(call).not.toHaveBeenCalled();
+    await expect(read(copy)).resolves.toMatchObject({ albumThumbnailAssetId: null });
+  });
+
   describe('removeAssets', () => {
+    it('sends no ID that names no asset, and calls no one when none is left', async () => {
+      const { sut, auth, copy, photoCopy } = await setup();
+      const removeAlbumAssets = vi.fn().mockRejectedValue(new Error('stop'));
+      const forInstance = vi.spyOn(client, 'forInstance').mockReturnValue({ removeAlbumAssets } as never);
+      const unknown = randomUUID();
+
+      await expect(sut.removeAssets(auth, copy, { ids: [unknown, photoCopy.id] })).rejects.toThrow('stop');
+      expect(removeAlbumAssets).toHaveBeenCalledWith(expect.any(String), {
+        userId: auth.user.id,
+        assets: [{ assetId: expect.any(String), assetInstance: name }],
+      });
+
+      forInstance.mockClear();
+      await expect(sut.removeAssets(auth, copy, { ids: [unknown] })).resolves.toEqual([
+        { id: unknown, success: false, error: 'not_found' },
+      ]);
+      expect(forInstance).not.toHaveBeenCalled();
+    });
+
     it('removes the photo from the real album and then the copy', async () => {
       const { sut, auth, real, copy, photoCopy, assetIds } = await setup();
 
@@ -311,6 +341,9 @@ describe(RoutedAlbumService.name, () => {
       const ids = [photoCopy.id, ...Array.from({ length: 1000 }, () => randomUUID())];
       const removeAlbumAssets = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('stop'));
       vi.spyOn(client, 'forInstance').mockReturnValue({ removeAlbumAssets } as never);
+      vi.spyOn(RemoteAssetRepository.prototype, 'originsOf').mockImplementation((_db, assetIds) =>
+        Promise.resolve(new Map(assetIds.map((assetId) => [assetId, { assetId, assetInstance: name }]))),
+      );
 
       await expect(sut.removeAssets(auth, copy, { ids })).rejects.toThrow('stop');
 
