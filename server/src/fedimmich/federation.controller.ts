@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import type { NextFunction, Response } from 'express';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { fedimmichSettings } from 'src/fedimmich/config.js';
 import { NoFileException, UnsupportedVersionException } from 'src/fedimmich/federation-api.js';
 import { FederationRoute, Peer } from 'src/fedimmich/federation.guard.js';
 import { GrantRoute, Granted, type GrantedAccess } from 'src/fedimmich/grant.guard.js';
@@ -54,20 +54,20 @@ export class FederationController {
   @Get('v1/hello')
   @FederationRoute()
   hello(@Peer() peer: string) {
-    return { name: parseFedimmichSettings().instanceName, peer };
+    return { name: fedimmichSettings().instanceName, peer };
   }
 
   @Post('v1/hello')
   @HttpCode(HttpStatus.OK)
   @FederationRoute()
   echo(@Peer() peer: string, @Body() body: unknown) {
-    return { name: parseFedimmichSettings().instanceName, peer, echo: body };
+    return { name: fedimmichSettings().instanceName, peer, echo: body };
   }
 
   @Get('v1/hello/grant')
   @GrantRoute()
   helloGrant(@Granted() grant: GrantedAccess) {
-    return { name: parseFedimmichSettings().instanceName, ...grant };
+    return { name: fedimmichSettings().instanceName, ...grant };
   }
 
   @Post('v1/sync')

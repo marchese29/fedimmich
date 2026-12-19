@@ -1,7 +1,7 @@
 import { Injectable, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ImmichWorker } from 'src/enum.js';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { fedimmichSettings } from 'src/fedimmich/config.js';
 import { DepartedInstanceSweep } from 'src/fedimmich/departed-instances.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
@@ -41,7 +41,7 @@ export class PeerPullService implements OnApplicationBootstrap, OnModuleDestroy 
     if (this.configRepository.getWorker() !== ImmichWorker.Microservices) {
       return;
     }
-    const { instanceName, trustedInstances } = parseFedimmichSettings();
+    const { instanceName, trustedInstances } = fedimmichSettings();
     if (!instanceName) {
       return;
     }

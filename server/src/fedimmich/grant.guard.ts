@@ -9,7 +9,7 @@ import {
   createParamDecorator,
 } from '@nestjs/common';
 import { Request } from 'express';
-import { parseFedimmichSettings } from 'src/fedimmich/config.js';
+import { fedimmichSettings } from 'src/fedimmich/config.js';
 import { BadGrantException, BadSignatureException, GRANT_HEADER } from 'src/fedimmich/federation-api.js';
 import { receivedRequest } from 'src/fedimmich/federation.guard.js';
 import { Grant, GrantError, GrantSignatureError, readGrantIssuer, verifyGrant } from 'src/fedimmich/grant.js';
@@ -39,7 +39,7 @@ export class GrantGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<GrantRequest>();
-    const settings = parseFedimmichSettings();
+    const settings = fedimmichSettings();
     const instanceName = settings.instanceName;
     if (!instanceName) {
       throw new NotFoundException();

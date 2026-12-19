@@ -135,7 +135,6 @@ export class RoutedAlbumService extends AlbumService {
   private async selectionOf(auth: AuthDto, ids: string[]): Promise<AddSelection> {
     const allowed = await this.checkAccess({ auth, permission: Permission.AssetShare, ids });
     const rows = await this.peerSyncRepository.asset.getByIds([...allowed]);
-    const thisInstance = thisInstanceName();
     const selection: AddSelection = { localIds: [], assets: [], lines: [], unsendable: new Set() };
     const send = (localId: string, origin: AssetOrigin, lines: AssetLine[] = []) => {
       selection.localIds.push(localId);
@@ -146,14 +145,14 @@ export class RoutedAlbumService extends AlbumService {
       if (row.remoteId !== null && row.remoteInstance !== null) {
         send(row.id, { assetId: row.remoteId, assetInstance: row.remoteInstance });
       } else if (row.ownerId === auth.user.id) {
-        const lines = assetLinesOf(row, thisInstance);
+        const lines = assetLinesOf(row);
         if (lines.length > 0) {
-          send(row.id, { assetId: row.id, assetInstance: thisInstance }, lines);
+          send(row.id, { assetId: row.id, assetInstance: thisInstanceName() }, lines);
         } else {
           selection.unsendable.add(row.id);
         }
       } else {
-        send(row.id, { assetId: row.id, assetInstance: thisInstance });
+        send(row.id, { assetId: row.id, assetInstance: thisInstanceName() });
       }
     }
     return selection;
