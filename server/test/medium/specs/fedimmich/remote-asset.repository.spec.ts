@@ -274,29 +274,34 @@ describe(RemoteAssetRepository.name, () => {
       const value = input(ownerId);
       const remote = await upsert(value);
 
-      const localIds = await sut.localIdsOf(db, [
-        { instance: OWNER, remoteId: value.remoteId },
-        { instance: OWNER, remoteId: randomUUID() },
-        { instance: 'a.example', remoteId: asset.id },
-        // A remote asset is not one of this instance's, even under its local ID.
-        { instance: 'a.example', remoteId: remote },
-        { instance: 'b.example', remoteId: value.remoteId },
-      ]);
+      const remoteOrigin = { assetInstance: OWNER, assetId: value.remoteId };
+      const ownOrigin = { assetInstance: 'a.example', assetId: asset.id };
+      const unknown = { assetInstance: OWNER, assetId: randomUUID() };
+      // A remote asset is not one of this instance's, even under its local ID.
+      const remoteAsOwn = { assetInstance: 'a.example', assetId: remote };
+      const otherInstance = { assetInstance: 'b.example', assetId: value.remoteId };
 
-      expect(localIds).toHaveLength(2);
-      expect(localIds).toEqual(
-        expect.arrayContaining([
-          { instance: OWNER, remoteId: value.remoteId, localId: remote },
-          { instance: 'a.example', remoteId: asset.id, localId: asset.id },
-        ]),
-      );
-      await expect(sut.localIdsOf(db, [{ instance: OWNER, remoteId: value.remoteId }])).resolves.toEqual([
-        { instance: OWNER, remoteId: value.remoteId, localId: remote },
-      ]);
-      await expect(sut.localIdsOf(db, [{ instance: 'a.example', remoteId: asset.id }])).resolves.toEqual([
-        { instance: 'a.example', remoteId: asset.id, localId: asset.id },
-      ]);
-      await expect(sut.localIdsOf(db, [])).resolves.toEqual([]);
+      const localIds = await sut.localIdsOf(db, [remoteOrigin, unknown, ownOrigin, remoteAsOwn, otherInstance]);
+
+      expect(localIds.get(remoteOrigin)).toBe(remote);
+      expect(localIds.get(ownOrigin)).toBe(asset.id);
+      expect(localIds.get(unknown)).toBeUndefined();
+      expect(localIds.get(remoteAsOwn)).toBeUndefined();
+      expect(localIds.get(otherInstance)).toBeUndefined();
+      expect(localIds.ids().toSorted()).toEqual([remote, asset.id].toSorted());
+
+      const only = await sut.localIdsOf(db, [remoteOrigin]);
+      expect(only.get(remoteOrigin)).toBe(remote);
+      expect(only.ids()).toEqual([remote]);
+      const ownOnly = await sut.localIdsOf(db, [ownOrigin]);
+      expect(ownOnly.ids()).toEqual([asset.id]);
+
+      const duplicates = await sut.localIdsOf(db, [remoteOrigin, remoteOrigin, ownOrigin, ownOrigin]);
+      expect(duplicates.ids().toSorted()).toEqual([remote, asset.id].toSorted());
+
+      const empty = await sut.localIdsOf(db, []);
+      expect(empty.ids()).toEqual([]);
+      expect(empty.get(remoteOrigin)).toBeUndefined();
       vi.unstubAllEnvs();
     });
   });

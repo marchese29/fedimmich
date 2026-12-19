@@ -35,6 +35,7 @@ describe(FederationController.name, () => {
   const peerWrites = {
     updateAlbum: vi.fn(),
     removeAlbumAssets: vi.fn(),
+    addAlbumAssets: vi.fn(),
     removeAlbumMember: vi.fn(),
     updateAlbumMember: vi.fn(),
   };
@@ -511,6 +512,7 @@ describe(FederationController.name, () => {
     const member = { userId: USER, instance: 'c.example' };
     const asset = { assetId: USER, assetInstance: 'c.example' };
     const assets = `/federation/v1/albums/${ALBUM}/assets/remove`;
+    const additions = `/federation/v1/albums/${ALBUM}/assets`;
     const removal = `/federation/v1/albums/${ALBUM}/members/remove`;
     const members = `/federation/v1/albums/${ALBUM}/members`;
 
@@ -521,6 +523,18 @@ describe(FederationController.name, () => {
 
       expect(status).toBe(204);
       expect(peerWrites.removeAlbumAssets).toHaveBeenCalledWith('b.example', ALBUM, write);
+    });
+
+    it('passes an asset addition on and answers with the results', async () => {
+      const write = { userId: USER, assets: [asset], lines: [] };
+      const answer = { results: [{ success: false, error: 'not_found' }] };
+      peerWrites.addAlbumAssets.mockResolvedValue(answer);
+
+      const { status, body } = await sendWrite('POST', additions, write);
+
+      expect(status).toBe(200);
+      expect(body).toEqual(answer);
+      expect(peerWrites.addAlbumAssets).toHaveBeenCalledWith('b.example', ALBUM, write);
     });
 
     it('passes a member removal on', async () => {
@@ -546,10 +560,19 @@ describe(FederationController.name, () => {
       ['too many assets', 'POST', assets, { userId: USER, assets: Array.from({ length: 1001 }, () => asset) }],
       ['a member without an instance', 'POST', removal, { userId: USER, member: { userId: USER } }],
       ['ownership', 'PATCH', members, { userId: USER, member, role: 'owner' }],
+      ['no assets to add', 'POST', additions, { userId: USER, assets: [], lines: [] }],
+      [
+        'too many assets to add',
+        'POST',
+        additions,
+        { userId: USER, assets: Array.from({ length: 251 }, () => asset), lines: [] },
+      ],
+      ['a malformed line', 'POST', additions, { userId: USER, assets: [asset], lines: [{ id: USER }] }],
     ] as const)('refuses %s', async (_, method, path, body) => {
       const { status } = await sendWrite(method, path, body);
 
       expect(status).toBe(400);
+      expect(peerWrites.addAlbumAssets).not.toHaveBeenCalled();
       expect(peerWrites.removeAlbumAssets).not.toHaveBeenCalled();
       expect(peerWrites.removeAlbumMember).not.toHaveBeenCalled();
       expect(peerWrites.updateAlbumMember).not.toHaveBeenCalled();

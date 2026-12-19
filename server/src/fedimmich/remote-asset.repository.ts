@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import { ChecksumAlgorithm } from 'src/enum.js';
 import { isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
 import { notRemote } from 'src/fedimmich/not-remote.js';
-import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
@@ -46,7 +45,20 @@ const holdsAsset = (eb: ExpressionBuilder<DB, 'album_asset'>, localId: string) =
 
 const hashOf = (input: RemoteAssetInput) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 
-export const keyOf = (instance: string, remoteId: string) => JSON.stringify([instance, remoteId]);
+const keyOf = (instance: string, remoteId: string) => JSON.stringify([instance, remoteId]);
+
+/** The local IDs a lookup found, read by each asset's origin. */
+export class LocalAssetIds {
+  constructor(private readonly found: Map<string, string>) {}
+
+  get({ assetInstance, assetId }: AssetOrigin): string | undefined {
+    return this.found.get(keyOf(isThisInstance(assetInstance) ? thisInstanceName() : assetInstance, assetId));
+  }
+
+  ids(): string[] {
+    return [...new Set(this.found.values())];
+  }
+}
 
 /** Assets whose owner is a user of another instance, keyed by that instance and the asset's ID there. */
 @Injectable()
@@ -61,13 +73,15 @@ export class RemoteAssetRepository {
       .executeTakeFirst();
   }
 
-  /** Each of `refs` this instance has, with its local ID: this instance's own assets, and remote assets. */
-  async localIdsOf(db: Kysely<DB>, refs: RemoteRef[]): Promise<(RemoteRef & { localId: string })[]> {
-    if (refs.length === 0) {
-      return [];
+  /** The local IDs of those of `origins` this instance has: its own assets, and remote assets. */
+  async localIdsOf(db: Kysely<DB>, origins: AssetOrigin[]): Promise<LocalAssetIds> {
+    if (origins.length === 0) {
+      return new LocalAssetIds(new Map());
     }
-    const own = refs.filter(({ instance }) => isThisInstance(instance)).map(({ remoteId }) => remoteId);
-    const remote = refs.filter(({ instance }) => !isThisInstance(instance));
+    const own = origins.filter(({ assetInstance }) => isThisInstance(assetInstance)).map(({ assetId }) => assetId);
+    const remote = origins
+      .filter(({ assetInstance }) => !isThisInstance(assetInstance))
+      .map(({ assetInstance, assetId }) => ({ instance: assetInstance, remoteId: assetId }));
 
     // A union rather than a join with `or`, so each half keeps its index.
     const rows = await db
@@ -96,16 +110,9 @@ export class RemoteAssetRepository {
       )
       .execute();
 
-    const found = new Map(rows.map(({ instance, remoteId, localId }) => [keyOf(instance, remoteId), localId]));
-    const result = new Map<string, RemoteRef & { localId: string }>();
-    for (const ref of refs) {
-      const key = keyOf(isThisInstance(ref.instance) ? thisInstanceName() : ref.instance, ref.remoteId);
-      const localId = found.get(key);
-      if (localId !== undefined) {
-        result.set(key, { ...ref, localId });
-      }
-    }
-    return result.values().toArray();
+    return new LocalAssetIds(
+      new Map(rows.map(({ instance, remoteId, localId }) => [keyOf(instance, remoteId), localId])),
+    );
   }
 
   /**

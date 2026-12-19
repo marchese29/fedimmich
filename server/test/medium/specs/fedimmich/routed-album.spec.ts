@@ -18,8 +18,10 @@ import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
+import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
+import { NullPeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
@@ -153,6 +155,14 @@ describe(RoutedAlbumService.name, () => {
             new RemoteAlbumRepository(),
             new RemoteAssetRepository(),
             albums,
+            new AccessRepository(db),
+            new PeerAssetHandlers(
+              new RemoteAlbumRepository(),
+              new RemoteAssetRepository(),
+              new ShadowUserRepository(db),
+              LoggingRepository.create(),
+            ),
+            new NullPeerEffectRunner(),
             LoggingRepository.create(),
           ),
         },
