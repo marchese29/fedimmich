@@ -489,6 +489,31 @@ album's home sends it. An `album` line names its owner, a user of the
 home, so no album is known here without one. An album's thumbnail is kept when this
 instance has the asset, and is otherwise null, so Immich picks one.
 
+**A member's instance also sends its own users' assets that sit in the
+caller's albums.** Example: Bob on B added a photo to Dan's album on A.
+The stream B serves A carries that photo's `asset` line when B links it
+to its copy of the album, and again on each later change, so a
+thumbnail generated after the add, an edit or a trashing reaches the
+home. The home passes it on to the album's other instances.
+
+**A contributed asset that is deleted or locked is sent as
+`assetDelete`.** The stream B serves A names an asset of B's own user
+that was in one of A's albums and has since been permanently deleted,
+or moved to the locked folder. B never sends this for an asset that was
+in none of A's albums. A deletes its copy, and its own stream then
+removes the links on the album's other instances.
+
+- **Unlocking sends nothing.** Immich takes a locked asset out of every
+  album and does not put it back on unlock, so the asset is in no album
+  on B. Its owner adds it again, which is an ordinary add.
+- **Limit: locked and unlocked while A cannot pull from B.** B no
+  longer names the asset, since it is not locked now. A keeps it in the
+  album and B's copy of the album does not, until the owner adds or
+  removes it again.
+- **Limit: deleted after its owner left the album.** B no longer has
+  the album, so it does not know which home to tell, and A keeps its
+  copy.
+
 ### Applying a pulled stream
 
 The pulling side has three parts, kept apart:
@@ -540,6 +565,7 @@ Per line:
 | `member`, `memberDelete` | The album's home is P |
 | `asset` | The owner is a shadow user. A change comes from the owner's instance, or from the home of an album holding the asset or the still it is the video half of, or no album holds either |
 | `link`, `linkDelete` | The album's home is P |
+| `assetDelete` | The asset's owner is a shadow user of P. The asset is deleted, with a live photo's video half that no other asset uses |
 
 A line that fails these checks, or names a user or asset this instance
 does not hold, writes nothing and is logged; its cursor still moves.

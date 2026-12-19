@@ -151,7 +151,7 @@ export class PeerAssetSync extends PeerSyncBase {
     return withLivePhotoVideo(query).execute();
   }
 
-  /** Assets whose `changeId` is in range and their video halves, by a scope album link no newer than `linkUpTo`. */
+  /** Assets whose `changeId` is in range and their video halves, by a link `sentTo` the peer no newer than `linkUpTo`. */
   getUpdates(peer: string, range: PeerSyncRange, linkUpTo: string) {
     const query = this.db
       .selectFrom('asset')
@@ -168,22 +168,35 @@ export class PeerAssetSync extends PeerSyncBase {
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(assetFields)
       .select(['album_asset.albumId', 'album_asset.updateId'])
-      .where('album_asset.albumId', 'in', this.scope(peer, range.nowId));
+      .where((eb) => this.sentTo(eb, peer, range.nowId));
     return this.inRange(withLivePhotoVideo(query), sql.ref('album_asset.updateId'), range).stream();
   }
 
-  /** Assets linked to a scope album no later than `linkUpTo`, and their video halves. */
+  /** A link in a scope album, or one of this instance's own users' assets in an album the peer is home to. */
+  private sentTo(eb: ExpressionBuilder<FedimmichDB, 'album_asset' | 'asset'>, peer: string, nowId: string) {
+    return eb.or([
+      eb('album_asset.albumId', 'in', this.scope(peer, nowId)),
+      eb.and([
+        eb('album_asset.albumId', 'in', this.homedAt(peer)),
+        eb('asset.ownerId', 'not in', eb.selectFrom('fedimmich_shadow_user').select('userId')),
+      ]),
+    ]);
+  }
+
+  /** Assets with a link `sentTo` the peer no later than `linkUpTo`, and their video halves. */
   private linked(peer: string, nowId: string, linkUpTo: string) {
     const links = this.db
       .selectFrom('album_asset')
+      .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .where('album_asset.updateId', '<=', linkUpTo)
-      .where('album_asset.albumId', 'in', this.scope(peer, nowId));
-    return links.select('album_asset.assetId as id').union(
-      links
-        .innerJoin('asset as still', 'still.id', 'album_asset.assetId')
-        .select((eb) => eb.ref('still.livePhotoVideoId').$notNull().as('id'))
-        .where('still.livePhotoVideoId', 'is not', null),
-    );
+      .where((eb) => this.sentTo(eb, peer, nowId));
+    return links
+      .select('album_asset.assetId as id')
+      .union(
+        links
+          .select((eb) => eb.ref('asset.livePhotoVideoId').$notNull().as('id'))
+          .where('asset.livePhotoVideoId', 'is not', null),
+      );
   }
 
   /** Assets with a part written in range, found through each part's indexed id, so `changeId` is only computed for them. */
