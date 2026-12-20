@@ -6,6 +6,7 @@ import { AlbumUserRole, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorith
 import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { WriteRefusedException } from 'src/fedimmich/federation-api.js';
+import { PeerActor } from 'src/fedimmich/peer-actor.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { NullPeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
@@ -112,8 +113,8 @@ const setup = async (role = AlbumUserRole.Editor) => {
   });
   const sut = new PeerWriteService(
     db,
+    new PeerActor(db, new ShadowUserRepository(db), new RemoteAlbumRepository(), LoggingRepository.create()),
     new ShadowUserRepository(db),
-    new RemoteAlbumRepository(),
     new RemoteAssetRepository(),
     albums,
     new AccessRepository(db),
@@ -124,7 +125,6 @@ const setup = async (role = AlbumUserRole.Editor) => {
       LoggingRepository.create(),
     ),
     new NullPeerEffectRunner(),
-    LoggingRepository.create(),
   );
 
   const bobId = randomUUID();

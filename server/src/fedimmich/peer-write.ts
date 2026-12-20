@@ -32,7 +32,7 @@ export type AlbumWrite = z.infer<typeof AlbumWriteSchema>;
 export class AlbumWriteDto extends createZodDto(AlbumWriteSchema) {}
 
 /** An asset or a member is named by its owner's instance and its ID there. */
-const AssetOriginSchema = z.object({
+export const AssetOriginSchema = z.object({
   assetId: z.uuid(),
   assetInstance: InstanceSchema,
 }) satisfies z.ZodType<AssetOrigin>;
@@ -67,7 +67,7 @@ export const AlbumAssetsAddAnswerSchema = z.object({
 
 export type AlbumAssetsAddAnswer = z.infer<typeof AlbumAssetsAddAnswerSchema>;
 
-const MemberSchema = z.object({ userId: z.uuid(), instance: InstanceSchema });
+export const MemberSchema = z.object({ userId: z.uuid(), instance: InstanceSchema });
 
 export const AlbumMemberRemoveSchema = z.object({ userId: z.uuid(), member: MemberSchema });
 

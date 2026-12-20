@@ -21,6 +21,13 @@ import { FederationRoute, Peer } from 'src/fedimmich/federation.guard.js';
 import { GrantRoute, Granted, type GrantedAccess } from 'src/fedimmich/grant.guard.js';
 import { GrantRequestDto } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
+import {
+  ActivityCreateDto,
+  ActivityDeleteDto,
+  ActivitySearchDto,
+  ActivityStatisticsDto,
+} from 'src/fedimmich/peer-activity.js';
+import { PeerActivityService } from 'src/fedimmich/peer-activity.service.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { SyncRequestDto } from 'src/fedimmich/peer-sync-payload.js';
@@ -46,6 +53,7 @@ export class FederationController {
     private peerAssetFileService: PeerAssetFileService,
     private peerAvatarService: PeerAvatarService,
     private peerWriteService: PeerWriteService,
+    private peerActivityService: PeerActivityService,
     private logger: LoggingRepository,
   ) {
     this.logger.setContext(FederationController.name);
@@ -119,6 +127,39 @@ export class FederationController {
   @FederationRoute()
   updateAlbumMember(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumMemberUpdateDto) {
     return this.peerWriteService.updateAlbumMember(peer, id, body);
+  }
+
+  @Post('v1/albums/:id/activities/search')
+  @HttpCode(HttpStatus.OK)
+  @FederationRoute()
+  searchActivities(@Peer() peer: string, @Param('id') id: string, @Body() body: ActivitySearchDto) {
+    return this.peerActivityService.search(peer, id, body);
+  }
+
+  @Post('v1/albums/:id/activities/statistics')
+  @HttpCode(HttpStatus.OK)
+  @FederationRoute()
+  activityStatistics(@Peer() peer: string, @Param('id') id: string, @Body() body: ActivityStatisticsDto) {
+    return this.peerActivityService.statistics(peer, id, body);
+  }
+
+  @Post('v1/albums/:id/activities')
+  @HttpCode(HttpStatus.OK)
+  @FederationRoute()
+  createActivity(@Peer() peer: string, @Param('id') id: string, @Body() body: ActivityCreateDto) {
+    return this.peerActivityService.create(peer, id, body);
+  }
+
+  @Post('v1/albums/:id/activities/:activityId/delete')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @FederationRoute()
+  deleteActivity(
+    @Peer() peer: string,
+    @Param('id') id: string,
+    @Param('activityId') activityId: string,
+    @Body() body: ActivityDeleteDto,
+  ) {
+    return this.peerActivityService.delete(peer, id, activityId, body);
   }
 
   // Without the resolver, so a remote path is never fetched for the caller.

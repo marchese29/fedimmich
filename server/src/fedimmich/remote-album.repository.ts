@@ -104,6 +104,17 @@ export class RemoteAlbumRepository {
     return row !== undefined;
   }
 
+  /** True when the activity is one of the album's. */
+  async hasActivity(trx: Kysely<DB>, albumId: string, activityId: string): Promise<boolean> {
+    const row = await trx
+      .selectFrom('activity')
+      .select('activity.id')
+      .where('activity.id', '=', activityId)
+      .where('activity.albumId', '=', albumId)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
   /** True when the asset is in an album whose home is another instance. */
   async anyHoldsAsset(db: Kysely<DB>, assetId: string): Promise<boolean> {
     const row = await db
