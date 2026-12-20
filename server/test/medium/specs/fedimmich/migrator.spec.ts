@@ -40,6 +40,23 @@ describe('fedimmich migrator', () => {
     ]);
   });
 
+  it('drops the asset foreign key and makes the origin index unique over live rows only', async () => {
+    const { rows: keys } = await sql<{ conname: string }>`
+      SELECT conname FROM pg_constraint
+      WHERE conrelid = 'fedimmich_remote_asset'::regclass AND contype = 'f'`.execute(db);
+    const { rows: columns } = await sql<{ is_nullable: string }>`
+      SELECT is_nullable FROM information_schema.columns
+      WHERE table_name = 'fedimmich_remote_asset' AND column_name = 'deletedAt'`.execute(db);
+    const { rows: indexes } = await sql<{ indexdef: string }>`
+      SELECT indexdef FROM pg_indexes
+      WHERE indexname = 'fedimmich_remote_asset_instance_remoteId_idx'`.execute(db);
+
+    expect(keys).toEqual([]);
+    expect(columns).toEqual([{ is_nullable: 'YES' }]);
+    expect(indexes[0].indexdef).toContain('UNIQUE');
+    expect(indexes[0].indexdef).toContain('"deletedAt" IS NULL');
+  });
+
   it('runs nothing the second time', async () => {
     await expect(runFedimmichMigrations(db, logger)).resolves.toBe(0);
   });

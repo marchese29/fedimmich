@@ -237,6 +237,18 @@ export class ShadowUserRepository {
     if (!shadow) {
       return false;
     }
+    const db = inTransaction<Tables & { fedimmich_remote_asset: { assetId: string; deletedAt: Date | null } }>(
+      trx,
+      'A shadow user delete',
+    );
+    await db
+      .updateTable('fedimmich_remote_asset')
+      .set({ deletedAt: sql<Date>`now()` })
+      .where('deletedAt', 'is', null)
+      .where('assetId', 'in', (eb) =>
+        eb.selectFrom('asset').select('asset.id').where('asset.ownerId', '=', shadow.userId),
+      )
+      .execute();
     await new UserRepository(trx).delete({ id: shadow.userId }, true);
     return true;
   }

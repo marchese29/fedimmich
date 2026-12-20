@@ -936,6 +936,7 @@ from
   "asset"
 where
   "asset"."deletedAt" <= $1
+  and "asset"."originalPath" not like $2
 
 -- AssetJobRepository.streamForSidecar
 select
