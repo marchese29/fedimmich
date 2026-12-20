@@ -10,12 +10,20 @@ import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { PeerUserHandlers } from 'src/fedimmich/peer-user-handlers.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
+import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, insertShadowUser, newNoHoldWaker, upsertRemoteAlbum, wait } from 'test/utils.js';
+import {
+  getKyselyDB,
+  insertRemoteAssetRow,
+  insertShadowUser,
+  newNoHoldWaker,
+  upsertRemoteAlbum,
+  wait,
+} from 'test/utils.js';
 
 const THIS = 'a.example';
 const PEER = 'b.example';
@@ -156,6 +164,31 @@ describe(PeerUserHandlers.name, () => {
 
       expect(await getUser(local.id)).toBeDefined();
       expect(await getUser(otherId)).toBeDefined();
+    });
+
+    it("marks the origin row of the owner's remote asset deleted", async () => {
+      const { userDelete } = setup();
+      const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
+      const remoteId = randomUUID();
+      const owner = await insertShadowUser(db, { instance: PEER, remoteId, name: 'Bob' });
+      const { asset } = await ctx.newAsset({ ownerId: owner });
+      const assetRemoteId = await insertRemoteAssetRow(db, asset.id, PEER);
+      const other = await insertShadowUser(db, { instance: PEER, remoteId: randomUUID(), name: 'Erin' });
+      const { asset: kept } = await ctx.newAsset({ ownerId: other });
+      const keptRemoteId = await insertRemoteAssetRow(db, kept.id, PEER);
+
+      await userDelete(remoteId);
+
+      expect(await db.selectFrom('asset').select('id').where('id', '=', asset.id).execute()).toEqual([]);
+      await expect(new RemoteAssetRepository().find(db, PEER, keptRemoteId)).resolves.toBeDefined();
+      const row = await db
+        .withTables<{ fedimmich_remote_asset: { instance: string; remoteId: string; deletedAt: Date | null } }>()
+        .selectFrom('fedimmich_remote_asset')
+        .select('deletedAt')
+        .where('instance', '=', PEER)
+        .where('remoteId', '=', assetRemoteId)
+        .executeTakeFirstOrThrow();
+      expect(row.deletedAt).toBeInstanceOf(Date);
     });
 
     it("deletes the owner's albums and assets, and keeps another user's asset in them", async () => {

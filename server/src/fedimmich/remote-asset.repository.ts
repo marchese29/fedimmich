@@ -13,7 +13,7 @@ const TABLE = 'fedimmich_remote_asset';
 const REMOTE_ALBUM = 'fedimmich_remote_album';
 
 type Tables = {
-  [TABLE]: { assetId: string; instance: string; remoteId: string; lineHash: string };
+  [TABLE]: { assetId: string; instance: string; remoteId: string; lineHash: string; deletedAt: Date | null };
   [REMOTE_ALBUM]: { albumId: string; home: string; remoteId: string };
 };
 
@@ -30,7 +30,10 @@ export type RemoteAssetInput = {
   edits: Omit<Insertable<DB['asset_edit']>, 'assetId'>[];
 };
 
-/** The row that ties an asset to its ID at its owner's instance, with a hash of the last input applied. */
+/**
+The row that ties an asset to its ID at its owner's instance, with a hash of the last input applied.
+Deleting the asset marks the row deleted and keeps it, so its origin can still be named.
+*/
 export type RemoteAsset = { assetId: string; lineHash: string };
 
 const holdsAsset = (eb: ExpressionBuilder<DB, 'album_asset'>, localId: string) =>
@@ -70,6 +73,7 @@ export class RemoteAssetRepository {
       .select(['assetId', 'lineHash'])
       .where('instance', '=', instance)
       .where('remoteId', '=', remoteId)
+      .where('deletedAt', 'is', null)
       .executeTakeFirst();
   }
 
@@ -88,6 +92,7 @@ export class RemoteAssetRepository {
       .withTables<Tables>()
       .selectFrom(TABLE)
       .select(['instance', 'remoteId', 'assetId as localId'])
+      .where('deletedAt', 'is', null)
       .where(({ eb, refTuple, tuple, lit }) =>
         remote.length === 0
           ? lit(false)
@@ -271,6 +276,7 @@ export class RemoteAssetRepository {
       .selectFrom(TABLE)
       .select(`${TABLE}.assetId`)
       .where(`${TABLE}.instance`, '<>', sql<string>`all(${trusted})`)
+      .where(`${TABLE}.deletedAt`, 'is', null)
       .where((eb) =>
         eb.not(
           eb.exists(
@@ -342,15 +348,38 @@ export class RemoteAssetRepository {
     return { localIds, freeVideoIds: free.map(({ id }) => id) };
   }
 
-  /** Deletes the assets, and returns the paths of their originals and files. */
+  /** Marks the origin rows of the assets deleted, deletes the assets, and returns the paths of their originals and files. */
   async deleteAll(db: Kysely<DB>, ids: string[]): Promise<string[]> {
     if (ids.length === 0) {
       return [];
     }
     const originals = await db.selectFrom('asset').select('originalPath').where('id', 'in', ids).execute();
     const files = await db.selectFrom('asset_file').select('path').where('assetId', 'in', ids).execute();
-    await db.deleteFrom('asset').where('id', 'in', ids).execute();
+    // One statement, so the mark and the delete stand or fall together outside a transaction.
+    await db
+      .withTables<Tables>()
+      .with('marked', (qb) =>
+        qb
+          .updateTable(TABLE)
+          .set({ deletedAt: sql<Date>`now()` })
+          .where('assetId', 'in', ids)
+          .where('deletedAt', 'is', null)
+          .returning('assetId'),
+      )
+      .deleteFrom('asset')
+      .where('id', 'in', ids)
+      .execute();
     return [...originals.map(({ originalPath }) => originalPath), ...files.map(({ path }) => path)];
+  }
+
+  /** Marks the origin rows of every asset the user owns deleted. */
+  async markDeletedOfOwner(trx: Kysely<DB>, ownerId: string): Promise<void> {
+    await inTransaction<Tables>(trx, 'A remote asset')
+      .updateTable(TABLE)
+      .set({ deletedAt: sql<Date>`now()` })
+      .where('deletedAt', 'is', null)
+      .where('assetId', 'in', (eb) => eb.selectFrom('asset').select('asset.id').where('asset.ownerId', '=', ownerId))
+      .execute();
   }
 
   /** True when any of the assets was not yet in the album. */

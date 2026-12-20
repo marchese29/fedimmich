@@ -3,6 +3,7 @@ import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { AuthUser, columns } from 'src/database.js';
 import { isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
+import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { buildRemoteUri, isValidPeer, peerHost } from 'src/fedimmich/uri.js';
 import { ClusterGroupRepository } from 'src/repositories/cluster-group.repository.js';
@@ -233,11 +234,15 @@ export class ShadowUserRepository {
 
   /** Deletes the shadow user of `instance` with this remote ID, if there is one. */
   async delete(trx: Kysely<DB>, instance: string, remoteId: string): Promise<boolean> {
-    const shadow = await this.find(trx, instance, remoteId);
+    const db = inTransaction(trx, 'A shadow user delete');
+    const shadow = await this.find(db, instance, remoteId);
     if (!shadow) {
       return false;
     }
-    await new UserRepository(trx).delete({ id: shadow.userId }, true);
+    // Locked first, so an asset added meanwhile cannot be deleted with its origin row unmarked.
+    await db.selectFrom('user').select('id').where('id', '=', shadow.userId).forUpdate().execute();
+    await new RemoteAssetRepository().markDeletedOfOwner(db, shadow.userId);
+    await new UserRepository(db).delete({ id: shadow.userId }, true);
     return true;
   }
 

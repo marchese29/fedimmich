@@ -154,7 +154,12 @@ export class UserRepository {
 
   @GenerateSql({ params: [DateTime.now().minus({ years: 1 })] })
   getDeletedAfter(target: DateTime) {
-    return this.db.selectFrom('user').select(['id']).where('user.deletedAt', '<', target.toJSDate()).execute();
+    return this.db
+      .selectFrom('user')
+      .select(['id'])
+      .where('user.deletedAt', '<', target.toJSDate())
+      .where(notShadow())
+      .execute();
   }
 
   @GenerateSql(
