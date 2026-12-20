@@ -508,6 +508,10 @@ those instances.
 - **Unlocking sends nothing.** Immich takes a locked asset out of every
   album and does not put it back on unlock, so the asset is in no album
   on B. Its owner adds it again, which is an ordinary add.
+- **Only the bulk route locks a photo in an album of another instance.**
+  The bulk route, which the web and mobile apps use, takes a locked asset
+  out of every album. The single-photo route does not, so B refuses it for
+  a photo in an album of another instance.
 - **Limit: locked and unlocked while A cannot pull from B.** B no
   longer names the asset, since it is not locked now. A keeps it in the
   album and B's copy of the album does not, until the owner adds or

@@ -162,6 +162,34 @@ export class PeerAssetSync extends PeerSyncBase {
     return this.inRange(query, changeId, range).stream();
   }
 
+  /** Links removed from an album the peer is home to, for a local user's asset that was then deleted or is now locked. */
+  getDeletes(peer: string, range: PeerSyncRange) {
+    const localUsers = this.db.selectFrom('fedimmich_shadow_user').select('userId');
+    return this.inRange(this.db.selectFrom('album_asset_audit'), sql.ref('album_asset_audit.id'), range)
+      .select(['album_asset_audit.id', 'album_asset_audit.assetId'])
+      .where('album_asset_audit.albumId', 'in', this.homedAt(peer))
+      .where((eb) =>
+        eb.or([
+          eb.exists(
+            eb
+              .selectFrom('asset_audit')
+              .select('asset_audit.id')
+              .whereRef('asset_audit.assetId', '=', 'album_asset_audit.assetId')
+              .where('asset_audit.ownerId', 'not in', localUsers),
+          ),
+          eb.exists(
+            eb
+              .selectFrom('asset')
+              .select('asset.id')
+              .whereRef('asset.id', '=', 'album_asset_audit.assetId')
+              .where('asset.visibility', '=', AssetVisibility.Locked)
+              .where('asset.ownerId', 'not in', localUsers),
+          ),
+        ]),
+      )
+      .stream();
+  }
+
   getCreates(peer: string, range: PeerSyncRange) {
     const query = this.db
       .selectFrom('album_asset')
