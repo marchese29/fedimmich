@@ -403,8 +403,8 @@ describe(RemoteAssetRepository.name, () => {
     });
   });
 
-  describe('getRemoteAlbums', () => {
-    it('returns each remote album holding the asset or its still, by album ID', async () => {
+  describe('getAlbumsForFetch', () => {
+    it('returns each album holding the asset or its still, local albums first, then by home and album ID', async () => {
       const { sut, ctx, ownerId, upsert } = await setup();
       const videoValue = input(ownerId);
       const video = await upsert({ ...videoValue, row: { ...videoValue.row, type: AssetType.Video } });
@@ -431,17 +431,18 @@ describe(RemoteAssetRepository.name, () => {
       };
       const first = await remoteAlbum('b.example');
       const second = await remoteAlbum('d.example');
-      await expect(sut.getRemoteAlbums(db, video)).resolves.toEqual([]);
+      await expect(sut.getAlbumsForFetch(db, video)).resolves.toEqual([]);
 
-      await ctx.newAlbumAsset({ albumId: local.id, assetId: video });
+      await ctx.newAlbumAsset({ albumId: local.id, assetId: still });
       await db.transaction().execute((trx) => sut.link(trx, first.albumId, [video]));
       await db.transaction().execute((trx) => sut.link(trx, first.albumId, [still]));
       await db.transaction().execute((trx) => sut.link(trx, second.albumId, [still]));
 
-      const expected = [first, second]
-        .toSorted((a, b) => a.albumId.localeCompare(b.albumId))
-        .map(({ home, remoteId }) => ({ home, remoteId }));
-      await expect(sut.getRemoteAlbums(db, video)).resolves.toEqual(expected);
+      const remote = [first, second]
+        .toSorted((a, b) => a.home.localeCompare(b.home) || a.albumId.localeCompare(b.albumId))
+        .map(({ home, remoteId }) => ({ home, idAtHome: remoteId }));
+      await expect(sut.getAlbumsForFetch(db, video)).resolves.toEqual([{ home: null, idAtHome: local.id }, ...remote]);
+      await expect(sut.getAlbumsForFetch(db, still)).resolves.toEqual([{ home: null, idAtHome: local.id }, ...remote]);
     });
   });
 

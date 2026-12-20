@@ -173,18 +173,26 @@ export class RemoteAssetRepository {
       .executeTakeFirst();
   }
 
-  /** Each remote album that contains the asset, or the still it is the video half of, by album ID. */
-  async getRemoteAlbums(db: Kysely<DB>, localId: string): Promise<{ home: string; remoteId: string }[]> {
+  /**
+  Each album that contains the asset, or the still it is the video half of: local albums first, then by home and album ID.
+  `home` is null for a local album. `idAtHome` is the album's ID on its home instance.
+  */
+  async getAlbumsForFetch(db: Kysely<DB>, localId: string): Promise<{ home: string | null; idAtHome: string }[]> {
     const rows = await db
       .withTables<Tables>()
       .selectFrom('album_asset')
-      .innerJoin(REMOTE_ALBUM, `${REMOTE_ALBUM}.albumId`, 'album_asset.albumId')
-      .select([`${REMOTE_ALBUM}.home`, `${REMOTE_ALBUM}.remoteId`, `${REMOTE_ALBUM}.albumId`])
+      .leftJoin(REMOTE_ALBUM, `${REMOTE_ALBUM}.albumId`, 'album_asset.albumId')
+      .select([
+        `${REMOTE_ALBUM}.home`,
+        (eb) => eb.fn.coalesce(`${REMOTE_ALBUM}.remoteId`, 'album_asset.albumId').as('idAtHome'),
+        'album_asset.albumId',
+      ])
       .distinct()
       .where((eb) => holdsAsset(eb, localId))
-      .orderBy(`${REMOTE_ALBUM}.albumId`)
+      .orderBy(`${REMOTE_ALBUM}.home`, (ob) => ob.asc().nullsFirst())
+      .orderBy('album_asset.albumId')
       .execute();
-    return rows.map(({ home, remoteId }) => ({ home, remoteId }));
+    return rows.map(({ home, idAtHome }) => ({ home, idAtHome }));
   }
 
   /** True when another asset of the owner, outside any library, has this checksum. */

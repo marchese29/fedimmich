@@ -21,7 +21,10 @@ import { DB } from 'src/schema/index.js';
 const missing = (uri: string, reason: string, options?: ErrorOptions) =>
   missingFile(`${uri} is missing: ${reason}`, options);
 
-/** Fetches a remote asset's files from its origin, under a grant from an album that holds the asset. */
+/**
+Fetches a remote asset's files from its origin, under a grant from an album that holds the asset.
+An album this instance is home to is signed for here, with no call.
+*/
 @Injectable()
 export class PeerFetcher implements RemoteFetcher {
   constructor(
@@ -45,16 +48,16 @@ export class PeerFetcher implements RemoteFetcher {
     if (!asset) {
       throw missing(uri, 'no such asset');
     }
-    const albums = await this.remoteAssetRepository.getRemoteAlbums(this.db, asset.localId);
+    const albums = await this.remoteAssetRepository.getAlbumsForFetch(this.db, asset.localId);
     if (albums.length === 0) {
-      throw missing(uri, 'in no remote album');
+      throw missing(uri, 'in no album');
     }
 
     let refusal: unknown;
-    for (const { home, remoteId } of albums) {
+    for (const { home, idAtHome } of albums) {
       let grant: string;
       try {
-        grant = await this.grantHolder.get(home, remoteId, peer);
+        grant = await this.grantHolder.get(home, idAtHome, peer);
       } catch (error) {
         if (error instanceof NoGrantByPeerError) {
           refusal = error;
@@ -71,7 +74,7 @@ export class PeerFetcher implements RemoteFetcher {
           throw missing(uri, 'the origin has no such file', { cause: error });
         }
         if (error instanceof BadGrantByPeerError) {
-          this.grantHolder.forget(home, remoteId, peer);
+          this.grantHolder.forget(home, idAtHome, peer);
         }
         throw error;
       }

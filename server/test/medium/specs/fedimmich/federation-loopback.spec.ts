@@ -381,7 +381,13 @@ describe('federation loopback', () => {
 
     beforeAll(async () => {
       dir = await mkdtemp(join(tmpdir(), 'federation-fetcher-'));
-      fetcher = new PeerFetcher(db, remoteAssets, new GrantHolder(client), client, LoggingRepository.create());
+      fetcher = new PeerFetcher(
+        db,
+        remoteAssets,
+        new GrantHolder(client, app.get(GrantService)),
+        client,
+        LoggingRepository.create(),
+      );
       const cache = new RemoteContentCache({
         dir: join(dir, 'cache'),
         index: new MemoryRemoteContentCacheIndex(),
@@ -499,6 +505,27 @@ describe('federation loopback', () => {
       await expect(text(stream)).resolves.toBe(BYTES);
       expect(issue).toHaveBeenCalledTimes(2);
     });
+
+    it('reads an asset held only by a local album under a grant it signs for itself', async () => {
+      const { ctx, album, ownerId } = await newAlbum();
+      const { asset } = await ctx.newAsset({
+        ownerId,
+        originalPath: await fileOn('jpg', BYTES),
+        checksum: sha1(BYTES),
+      });
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
+      const copyOwner = await insertShadowUser(db, { instance: name, name: 'Owner' });
+      const localId = await copyAsset(copyOwner, asset.id);
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: localId });
+      const issue = vi.spyOn(app.get(GrantService), 'issue');
+      const issueToSelf = vi.spyOn(app.get(GrantService), 'issueToSelf');
+
+      const { stream } = await resolver.openStream(uri(asset.id, 'original.jpg'));
+
+      await expect(text(stream)).resolves.toBe(BYTES);
+      expect(issueToSelf).toHaveBeenCalledOnce();
+      expect(issue).not.toHaveBeenCalled();
+    });
   });
 
   describe('avatars', () => {
@@ -517,7 +544,7 @@ describe('federation loopback', () => {
       const fetcher = new PeerFetcher(
         db,
         new RemoteAssetRepository(),
-        new GrantHolder(client),
+        new GrantHolder(client, app.get(GrantService)),
         client,
         LoggingRepository.create(),
       );

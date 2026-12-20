@@ -794,6 +794,11 @@ album's members. That was rejected:
   reach the home. A grant expires within the hour.
 - The reader would choose between two paths per fetch.
 
+**A home that reads a contributed asset signs its own grant.** The
+asset's origin is the member's instance, the album is the home's, and
+the grant names the home as issuer and holder and the origin as
+audience. No call is made. The home looks in its own albums first.
+
 **An asset in several albums** is fetched under any one of them that
 the reader holds.
 
