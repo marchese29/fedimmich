@@ -4,6 +4,7 @@ import { AlbumUserRole, AssetFileType, AssetOrder, AssetType, AssetVisibility, C
 import {
   AckSchema,
   AlbumLine,
+  AssetDeleteLine,
   AssetLine,
   ExifLine,
   LinkLine,
@@ -155,6 +156,7 @@ export const LINE_DATA_SCHEMAS: { [T in LineType]: z.ZodType<LineData[T]> } = {
   user: UserSchema,
   userDelete: z.object({ userId: uuid }),
   asset: AssetSchema,
+  assetDelete: z.object({ assetId: uuid }) satisfies z.ZodType<AssetDeleteLine>,
   album: AlbumSchema,
   albumDelete: z.object({ albumId: uuid }),
   member: albumMember.extend({ instance: peer, role: z.enum(AlbumUserRole) }) satisfies z.ZodType<MemberLine>,

@@ -15,6 +15,7 @@ export const CURSOR_TYPES = [
   'assetBackfill',
   'assetUpdate',
   'assetCreate',
+  'assetDelete',
   'album',
   'albumDelete',
   'memberBackfill',
@@ -135,6 +136,9 @@ export type AssetLine = {
   edits: AssetEditLine[];
 };
 
+/** `assetId` is the asset's ID on the sending instance. */
+export type AssetDeleteLine = { assetId: string };
+
 export type UserLine = {
   id: string;
   instance: string;
@@ -171,6 +175,7 @@ export type PeerSyncLine =
   | Line<'user', UserLine>
   | Line<'userDelete', { userId: string }>
   | Line<'asset', AssetLine>
+  | Line<'assetDelete', AssetDeleteLine>
   | Line<'album', AlbumLine>
   | Line<'albumDelete', { albumId: string }>
   | Line<'member', MemberLine>

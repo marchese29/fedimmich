@@ -164,6 +164,20 @@ const setup = () => {
   return { ctx, sut, asset, link, linkDelete, find, getAsset, newOwner, newAlbum, newAsset, getLinks };
 };
 
+const exists = async (id: string) => {
+  const rows = await db.selectFrom('asset').select('id').where('id', '=', id).execute();
+  return rows.length === 1;
+};
+
+const deleteAssets = (sut: PeerAssetHandlers, ids: string[]) =>
+  db.transaction().execute((trx) =>
+    sut.assetDelete.apply(
+      trx,
+      PEER,
+      ids.map((assetId) => ({ assetId })),
+    ),
+  );
+
 describe(PeerAssetHandlers.name, () => {
   describe('asset', () => {
     it("creates an asset of the peer's user, with its EXIF, files and edits", async () => {
@@ -364,6 +378,135 @@ describe(PeerAssetHandlers.name, () => {
       await expect(asset(line)).resolves.toEqual([]);
       await expect(asset({ ...line, originalFileName: 'renamed.jpg' })).resolves.toEqual([]);
     });
+  });
+
+  describe('assetDelete', () => {
+    it('deletes the asset with its links in two albums and its video half, and returns the paths to evict', async () => {
+      const { sut, asset, find, link, newAlbum, newAsset } = setup();
+      const { line: video, assetId: videoId } = await newAsset(PEER, {
+        type: AssetType.Video,
+        visibility: AssetVisibility.Hidden,
+      });
+      const still = assetLine(PEER, video.ownerId, { livePhotoVideoId: video.id });
+      await asset(still);
+      const stillId = (await find(still))!;
+      const a = await newAlbum();
+      const b = await newAlbum();
+      await link({ albumId: a.remoteId, assetId: still.id, assetInstance: PEER });
+      await link({ albumId: b.remoteId, assetId: still.id, assetInstance: PEER });
+
+      const effects = await deleteAssets(sut, [still.id]);
+
+      expect(effects).toEqual([
+        {
+          type: 'evict',
+          paths: expect.arrayContaining([
+            still.originalPath,
+            still.files[0].path,
+            video.originalPath,
+            video.files[0].path,
+          ]),
+        },
+      ]);
+      expect(await exists(stillId)).toBe(false);
+      expect(await exists(videoId)).toBe(false);
+      expect(
+        await db.selectFrom('album_asset').select('assetId').where('albumId', 'in', [a.albumId, b.albumId]).execute(),
+      ).toEqual([]);
+    });
+
+    it('keeps a video half that another asset still uses', async () => {
+      const { sut, asset, find, newAsset } = setup();
+      const { line: video, assetId: videoId } = await newAsset(PEER, {
+        type: AssetType.Video,
+        visibility: AssetVisibility.Hidden,
+      });
+      const first = assetLine(PEER, video.ownerId, { livePhotoVideoId: video.id });
+      const second = assetLine(PEER, video.ownerId, { livePhotoVideoId: video.id });
+      await asset(first);
+      await asset(second);
+
+      await deleteAssets(sut, [first.id]);
+
+      expect(await exists(videoId)).toBe(true);
+      expect(await exists((await find(second))!)).toBe(true);
+    });
+
+    it('deletes a video half used only by the assets deleted with it', async () => {
+      const { sut, asset, newAsset } = setup();
+      const { line: video, assetId: videoId } = await newAsset(PEER, {
+        type: AssetType.Video,
+        visibility: AssetVisibility.Hidden,
+      });
+      const first = assetLine(PEER, video.ownerId, { livePhotoVideoId: video.id });
+      const second = assetLine(PEER, video.ownerId, { livePhotoVideoId: video.id });
+      await asset(first);
+      await asset(second);
+
+      await deleteAssets(sut, [first.id, second.id]);
+
+      expect(await exists(videoId)).toBe(false);
+    });
+
+    it('skips an ID not known, and returns nothing to evict', async () => {
+      const { sut, newAsset } = setup();
+      const { assetId } = await newAsset(PEER);
+
+      const effects = await deleteAssets(sut, [randomUUID()]);
+
+      expect(effects).toEqual([]);
+      expect(await exists(assetId)).toBe(true);
+    });
+
+    it("skips the asset of another instance's user", async () => {
+      const { sut, newAsset } = setup();
+      const { line, assetId } = await newAsset(OTHER);
+
+      const effects = await deleteAssets(sut, [line.id]);
+
+      expect(effects).toEqual([]);
+      expect(await exists(assetId)).toBe(true);
+    });
+
+    it('costs the same number of queries for 1000 lines as for 10', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+
+      const applyDeletes = async (count: number) => {
+        const remoteIds: string[] = [];
+        const localIds: string[] = [];
+        for (let i = 0; i < count; i++) {
+          const { asset: video } = await ctx.newAsset({ ownerId: user.id, type: AssetType.Video });
+          const { asset } = await ctx.newAsset({ ownerId: user.id, livePhotoVideoId: video.id });
+          const remoteId = randomUUID();
+          await db
+            .withTables<{ fedimmich_remote_asset: Record<string, string> }>()
+            .insertInto('fedimmich_remote_asset')
+            .values({ assetId: asset.id, instance: PEER, remoteId, lineHash: '' })
+            .execute();
+          localIds.push(asset.id, video.id);
+          remoteIds.push(remoteId);
+        }
+        const counter = newQueryCounter();
+        await db
+          .withPlugin(counter.plugin)
+          .transaction()
+          .execute((trx) =>
+            sut.assetDelete.apply(
+              trx,
+              PEER,
+              remoteIds.map((assetId) => ({ assetId })),
+            ),
+          );
+        expect(await db.selectFrom('asset').select('id').where('id', 'in', localIds).execute()).toEqual([]);
+        return counter.count();
+      };
+
+      const small = await applyDeletes(10);
+      const large = await applyDeletes(1000);
+
+      expect(large).toBe(small);
+    }, 120_000);
   });
 
   describe('link', () => {
