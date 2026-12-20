@@ -25,7 +25,7 @@ export class GuardedAssetService extends AssetService {
     if (dto.visibility === AssetVisibility.Locked) {
       await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: [id] });
       if (await this.remoteAlbumRepository.anyHoldsAsset(this.db, id)) {
-        throw new BadRequestException('A photo in a shared album of another server cannot be locked');
+        throw new BadRequestException('Remove this photo from albums on other servers before locking it');
       }
     }
     return super.update(auth, id, dto);
