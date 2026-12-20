@@ -37,3 +37,14 @@ Scope in [roadmap.md](../roadmap.md), epic 6 tasks 7 and 8.
   the single route do it too would change Immich's behaviour for every
   photo. A refusal changes nothing, and only touches photos in an album
   of another instance.
+
+## 31f: home side
+
+- **A photo of a user of another instance is in an album only while its
+  owner is a member.** Immich lets anyone add any photo they can see to
+  any album, and leaves a removed member's photos in place. Both assume one
+  disk. Across instances they leave photos the owner's instance will not
+  serve, since it knows the album only while its user is a member.
+- **Removing a member and removing their photos are two statements.** A
+  crash between them leaves the photos listed. A trigger on `album_user`
+  would make it one, and hide the rule in a migration.

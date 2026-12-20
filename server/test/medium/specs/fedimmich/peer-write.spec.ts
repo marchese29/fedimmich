@@ -3,13 +3,17 @@ import { Kysely } from 'kysely';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { BulkIdErrorReason } from 'src/dtos/asset-ids.response.dto.js';
 import { AlbumUserRole, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
+import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { WriteRefusedException } from 'src/fedimmich/federation-api.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
+import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { NullPeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
 import { AssetLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { RoutedAlbumService } from 'src/fedimmich/routed-album.service.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
@@ -19,7 +23,6 @@ import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
-import { AlbumService } from 'src/services/album.service.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB, insertRemoteAssetRow, insertShadowUser } from 'test/utils.js';
 
@@ -91,12 +94,22 @@ const originOf = ({ id }: AssetLine) => ({ assetId: id, assetInstance: PEER });
 
 /** Dan's album, shared with Bob of the peer, holding a photo of Dan's and one of Carol's on a third instance. */
 const setup = async (role = AlbumUserRole.Editor) => {
-  const { sut: albums, ctx } = newMediumService(AlbumService, {
+  const { sut: albums, ctx } = newMediumService(RoutedAlbumService, {
     database: db,
     real: [AccessRepository, AlbumRepository, AlbumUserRepository, AssetRepository, UserRepository],
     mock: [EventRepository, LoggingRepository],
   });
   ctx.getMock(EventRepository).emit.mockResolvedValue();
+  Object.assign(albums, {
+    albumAssetRepository: new AlbumAssetRepository(db),
+    albumWriteRouter: new AlbumWriteRouter(
+      db,
+      new RemoteAlbumRepository(),
+      {} as PeerClient,
+      LoggingRepository.create(),
+    ),
+    shadowUserRepository: new ShadowUserRepository(db),
+  });
   const sut = new PeerWriteService(
     db,
     new ShadowUserRepository(db),
@@ -519,6 +532,22 @@ describe(PeerWriteService.name, () => {
 
       expect(answer).toEqual({ results: [{ success: true }] });
       await expect(assetIds()).resolves.toContain(asset.id);
+    });
+
+    it("answers no_permission for a third user's photo when its owner is not in the album", async () => {
+      const { sut, ctx, album, dan, bob, bobId, carol, assetIds } = await setup();
+      const { asset } = await ctx.newAsset({ ownerId: carol });
+      const { album: other } = await ctx.newAlbum({ ownerId: dan.id }, [asset.id]);
+      await ctx.newAlbumUser({ albumId: other.id, userId: bob, role: AlbumUserRole.Viewer });
+
+      const answer = await sut.addAlbumAssets(PEER, album.id, {
+        userId: bobId,
+        assets: [{ assetId: asset.id, assetInstance: THIS }],
+        lines: [],
+      });
+
+      expect(answer).toEqual({ results: [{ success: false, error: BulkIdErrorReason.NO_PERMISSION }] });
+      await expect(assetIds()).resolves.not.toContain(asset.id);
     });
 
     it('answers not_found for a ref with no line and no row', async () => {

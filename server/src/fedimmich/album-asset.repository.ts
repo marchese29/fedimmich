@@ -41,4 +41,64 @@ export class AlbumAssetRepository {
       .executeTakeFirst();
     return row?.originalPath;
   }
+
+  /** Each of the assets that a user of another instance owns, with its owner. */
+  async getRemoteOwners(assetIds: string[]): Promise<Map<string, string>> {
+    if (assetIds.length === 0) {
+      return new Map();
+    }
+    const rows = await this.db
+      .selectFrom('asset')
+      .innerJoin('fedimmich_shadow_user', 'fedimmich_shadow_user.userId', 'asset.ownerId')
+      .select(['asset.id', 'asset.ownerId'])
+      .where('asset.id', 'in', assetIds)
+      .execute();
+    return new Map(rows.map(({ id, ownerId }) => [id, ownerId]));
+  }
+
+  /** For each album that refuses any, the assets of users of another instance who are not its members. */
+  async getRemoteAssetIdsOfNonMembersByAlbum(
+    albumIds: string[],
+    assetIds: string[],
+  ): Promise<Map<string, Set<string>>> {
+    const byAlbum = new Map<string, Set<string>>();
+    if (albumIds.length === 0 || assetIds.length === 0) {
+      return byAlbum;
+    }
+    const rows = await this.db
+      .selectFrom('album')
+      .crossJoin('asset')
+      .innerJoin('fedimmich_shadow_user', 'fedimmich_shadow_user.userId', 'asset.ownerId')
+      .select(['album.id as albumId', 'asset.id as assetId'])
+      .where('album.id', 'in', albumIds)
+      .where('asset.id', 'in', assetIds)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('album_user')
+              .select('album_user.userId')
+              .whereRef('album_user.albumId', '=', 'album.id')
+              .whereRef('album_user.userId', '=', 'asset.ownerId'),
+          ),
+        ),
+      )
+      .execute();
+    for (const { albumId, assetId } of rows) {
+      const refused = byAlbum.get(albumId) ?? new Set<string>();
+      refused.add(assetId);
+      byAlbum.set(albumId, refused);
+    }
+    return byAlbum;
+  }
+
+  async removeAssetsOwnedBy(albumId: string, ownerId: string): Promise<void> {
+    await this.db
+      .deleteFrom('album_asset')
+      .where('album_asset.albumId', '=', albumId)
+      .where('album_asset.assetId', 'in', (eb) =>
+        eb.selectFrom('asset').select('asset.id').where('asset.ownerId', '=', ownerId),
+      )
+      .execute();
+  }
 }

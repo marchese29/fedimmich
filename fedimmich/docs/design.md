@@ -659,6 +659,16 @@ Immich's own `AlbumInvite` and `AlbumUpdate` events, which only
 `album.service.ts` raises otherwise. The member gets the usual email and
 in-app notice, under their own notification settings.
 
+**A photo of a user of another instance is in an album only while that
+user is a member of it.** The photo's file stays on its owner's instance,
+which serves it only for an album it knows. The album's home enforces the
+rule in two places. An add that puts such a photo in an album its owner is
+not in is refused with `no_permission`, whether it comes from a local user
+or a peer, and creating an album leaves such a photo out. Removing a member
+of another instance, or that member leaving, also removes their photos from
+the album, and the other members' instances get a link delete for each.
+Photos of local users keep Immich's rules.
+
 Contributors' instances are not peered with the new member's instance;
 bytes reach it through grants (see Transitive access). By the time a new
 member can add anything, their instance has synced the album and knows
@@ -807,7 +817,8 @@ the grant names the home as issuer and holder and the origin as
 audience. No call is made. The home looks in its own albums first.
 
 **An asset in several albums** is fetched under any one of them that
-the reader holds.
+the reader holds. Every album that holds a remote asset is known to its
+origin, since the asset's owner is a member of it.
 
 ### Who trusts whom
 
