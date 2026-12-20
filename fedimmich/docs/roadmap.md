@@ -360,7 +360,7 @@ Transitive access.
 | 5 | Asset route | `GET /api/federation/v1/assets/<id>/<file>`, behind the grant guard. The issuer is the album's home in this instance's records. The asset is owned by a local user, and is in the album or is the video half of a live photo that is. The file name is mapped back to the original or a file row. `Range` passes through. Medium tests per check. | 1 day |
 | 6 | Byte calls in the peer client | A call that returns a byte stream, with a range. Its limit is on a stalled transfer, not on total time. A call to an instance that is not on the trusted-instance list is allowed when it carries a grant. | ½ day |
 | 7 | Holding grants | Ask an album's home for a grant, and keep it per home, album and origin until shortly before it expires. One request in flight per key. | ½ day |
-| 8 | Fetcher | The real `RemoteFetcher`, used when the instance has a name. An asset URI is found through the remote-asset table, then an album that holds the asset or the still it is the video half of, then a grant, then the fetch. A missing file and a bad range become the errors the interface names. A whole original is checked against the asset's checksum as it downloads. Tests with an instance that calls itself. | 1 day |
+| 8 | Fetcher | The real `RemoteFetcher`, used when the instance has a name. An asset URI is found through the remote-asset table, then an album that holds the asset or the still it is the video half of, then a grant, then the fetch. A missing file and a bad range become the errors the interface names. A whole original is checked against the asset's checksum as it downloads. Tests with an instance that calls itself. Cycle 31 added the album the instance is home to, so the home can fetch a guest's photo under a grant it signs itself. | 1 day |
 | 9 | Avatars | `GET /api/federation/v1/users/<id>/avatar`, behind the existing guard, for local users only. The fetcher's avatar form is a signed call to the URI's instance, with no grant, refused when that instance is not on the list. | ½ day |
 | 10 | Three-instance spec | B and C load a thumbnail and the original of Dan's asset through Immich's own endpoints, the original with a `Range`. A shows Bob's avatar. | 1 day |
 
@@ -450,7 +450,8 @@ Notes for when these epics are broken down:
   member contributes, an asset's origin is no longer its album's home.
   A reader then calls an origin it does not list, and the home fetches
   a contribution under a grant it issues to itself, with no call.
-  Epic 5 builds both; epic 6 adds the three-instance spec for them.
+  Epic 5 built the reader's call; cycle 31 built the home's own grant.
+  Epic 6 adds the three-instance spec for them.
 
 ### Epic 6 tasks
 
@@ -613,7 +614,7 @@ member-side request ends the cycle in a spec on the three instances.
 | 29 | Removing assets, and members. | a, home: task 2. b, member: the rest of task 5. | None | Bob leaves and is gone from A and C, in a spec | 1½ days |
 | 29.5 | Cleanup, fork-wide, starting with a design discussion. **Records, not IDs:** fork code passes IDs between layers and reads the same row again at each, for example `PeerWriteService` reading a shadow user and then its user, and each sync handler's `find` followed by an `upsert` that selects the row again. Load a record once and pass it on. Immich's own services still take IDs. **Runs of lines:** `link` and `linkDelete` lines are applied a run at a time, with set queries in `RemoteAssetRepository`, so a backfill no longer costs about 4 queries per asset. **Asset origins:** `RemoteAssetRepository.originsOf` takes an ID with no remote row to be this instance's own asset. Join from `asset` instead, so a local asset is known by its original path and an ID that names no asset is dropped before the write is sent. **Names:** fields name what they hold (`albumService`, `shadowUserRepository`), and "held" (`findHeld`, `findHeldAsset`, `findHeldUser`) is replaced by names that say what is returned, such as `localIdsOf`. **A flaky test:** "answers with a bare complete after holdMs when nothing changes" in `peer-sync-hold.spec.ts` stops failing at 299 ms of 300. | One or two, each one side, as the design settles. | None | The existing tests pass, and a medium test applies a 1000-link backfill in a fixed number of queries | Discussion, then 2–3 days |
 | 30 | Adding assets. | a, home: task 3. b, member: task 6. | None | Bob adds a photo on B, and A and C list it, in a spec | 3 days |
-| 31 | Contributed assets stay current. | a, member: task 7. b, home: task 8. A third for task 8's sending half, if the design gives it one. | None | A and C show the thumbnail of a photo Bob added before it was generated, C loads the original from B, and the photo leaves A and C when Bob deletes it, in a spec | 2½ days |
+| 31 | Contributed assets stay current. | a, member: task 7. b, home: task 8. c, member: sending, the lock refusal and the spec. d, home: fetch from a local album. e, home: the origin row outlives the asset. | None | A and C show the thumbnail of a photo Bob added before it was generated, C loads the original from B, and the photo leaves A and C when Bob deletes it, in a spec | 4 days |
 | 32 | Comments and likes. | a, home: task 4. b, member: task 9. | None | Bob comments on B, and Dan and Carol read it; Bob deletes it, in a spec | 2½ days |
 
 Request 28b is the one to review most closely. Its routing point is in

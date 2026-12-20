@@ -8,6 +8,7 @@ import {
   BadGrantByPeerError,
   InstanceNotTrustedError,
   NoFileByPeerError,
+  NoGrantByPeerError,
   PeerClient,
 } from 'src/fedimmich/peer-client.js';
 import { PeerFetcher } from 'src/fedimmich/peer-fetcher.js';
@@ -30,12 +31,16 @@ describe(PeerFetcher.name, () => {
   let forInstance: ReturnType<typeof vi.fn>;
   let warn: ReturnType<typeof vi.fn>;
 
-  const setup = (checksum = sha1(BYTES), checksumAlgorithm = ChecksumAlgorithm.sha1File) => {
+  const setup = (
+    checksum = sha1(BYTES),
+    checksumAlgorithm = ChecksumAlgorithm.sha1File,
+    albums: { home: string | null; idAtHome: string }[] = [{ home: 'a.example', idAtHome: ALBUM }],
+  ) => {
     const remoteAssets = {
       findForFetch: vi
         .fn()
         .mockResolvedValue({ localId: 'local', originalPath: ORIGINAL, checksum, checksumAlgorithm }),
-      getRemoteAlbums: vi.fn().mockResolvedValue([{ home: 'a.example', remoteId: ALBUM }]),
+      getAlbumsForFetch: vi.fn().mockResolvedValue(albums),
     };
     return new PeerFetcher(
       {} as Kysely<DB>,
@@ -87,6 +92,34 @@ describe(PeerFetcher.name, () => {
 
     await expect(setup().fetch(ORIGINAL)).rejects.toThrow(BadGrantByPeerError);
     expect(grants.forget).toHaveBeenCalledWith('a.example', ALBUM, 'b.example');
+  });
+
+  it('fetches an asset in a local album under that album', async () => {
+    const { stream } = await setup(sha1(BYTES), ChecksumAlgorithm.sha1File, [{ home: null, idAtHome: ALBUM }]).fetch(
+      ORIGINAL,
+    );
+
+    await expect(text(stream)).resolves.toBe(BYTES);
+    expect(grants.get).toHaveBeenCalledWith(null, ALBUM, 'b.example');
+    expect(assetFile).toHaveBeenCalledWith(ASSET, 'original.jpg', 'grant');
+  });
+
+  it('tries the albums in the order the repository gives them', async () => {
+    grants.get.mockRejectedValueOnce(new NoGrantByPeerError('no grant'));
+
+    await setup(sha1(BYTES), ChecksumAlgorithm.sha1File, [
+      { home: null, idAtHome: ALBUM },
+      { home: 'a.example', idAtHome: ALBUM },
+    ]).fetch(ORIGINAL);
+
+    expect(grants.get.mock.calls.map(([home]) => home)).toEqual([null, 'a.example']);
+  });
+
+  it('is missing when the asset is in no album', async () => {
+    await expect(setup(sha1(BYTES), ChecksumAlgorithm.sha1File, []).fetch(ORIGINAL)).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+    expect(grants.get).not.toHaveBeenCalled();
   });
 
   describe('an avatar', () => {

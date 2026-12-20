@@ -17,9 +17,17 @@ export class GrantService {
     if (!(await this.peerSyncRepository.album.inScope(peer, album))) {
       throw new NoGrantException();
     }
+    return this.sign({ holder: peer, album, audience });
+  }
+
+  /** Grants this instance access to its own `album` at `audience`. The caller found the asset in the album. */
+  issueToSelf({ album, audience }: { album: string; audience: string }) {
+    return this.sign({ holder: thisInstanceName(), album, audience });
+  }
+
+  private async sign({ holder, album, audience }: { holder: string; album: string; audience: string }) {
     const { privateKey } = await this.instanceKeyRepository.getOrCreate();
-    const issuer = thisInstanceName();
-    const { token, expiresAt } = await signGrant({ issuer, audience, holder: peer, album }, privateKey);
+    const { token, expiresAt } = await signGrant({ issuer: thisInstanceName(), audience, holder, album }, privateKey);
     return { grant: token, expiresAt: expiresAt.toISOString() };
   }
 }
