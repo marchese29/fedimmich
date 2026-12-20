@@ -9,6 +9,7 @@ import { UUID, randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 import { excludePaths } from 'src/constants.js';
 import { AlbumUserRole, AssetOrder, AssetType, AssetVisibility } from 'src/enum.js';
+import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
@@ -67,6 +68,7 @@ describe(RoutedAlbumService.name, () => {
       LoggingRepository.create(),
     );
     Object.assign(sut, {
+      albumAssetRepository: new AlbumAssetRepository(db),
       albumWriteRouter,
       db,
       peerSyncRepository: new PeerSyncRepository(db),
@@ -164,6 +166,21 @@ describe(RoutedAlbumService.name, () => {
       roles,
       read,
     };
+  };
+
+  /** Bob's local albums, and the photo of another instance's user that Bob sees through the copy. */
+  const setupLocal = async () => {
+    const context = await setup();
+    const { ctx, bob, shadowDan } = context;
+    const newLocalAlbum = async (assetIds: string[] = [], member?: string) => {
+      const { album } = await ctx.newAlbum({ ownerId: bob.id }, assetIds);
+      if (member) {
+        await ctx.newAlbumUser({ albumId: album.id, userId: member, role: AlbumUserRole.Editor });
+      }
+      return album;
+    };
+    const { asset: own } = await ctx.newAsset({ ownerId: bob.id });
+    return { ...context, newLocalAlbum, own, remoteOwner: shadowDan };
   };
 
   beforeAll(async () => {
@@ -649,8 +666,9 @@ describe(RoutedAlbumService.name, () => {
       });
 
       it('reports duplicate when every part already had the photo', async () => {
-        const { sut, ctx, auth, bob, copy, photoCopy } = await setup();
+        const { sut, ctx, auth, bob, shadowDan, copy, photoCopy } = await setup();
         const { album: local } = await ctx.newAlbum({ ownerId: bob.id }, [photoCopy.id]);
+        await ctx.newAlbumUser({ albumId: local.id, userId: shadowDan, role: AlbumUserRole.Editor });
         fakePeer([{ success: false, error: 'duplicate' }]);
 
         await expect(
@@ -729,6 +747,130 @@ describe(RoutedAlbumService.name, () => {
       vi.spyOn(client, 'forInstance').mockReturnValue({ removeAlbumMember } as never);
 
       await expect(sut.removeUser(auth, copy, 'me')).resolves.toBeUndefined();
+    });
+  });
+
+  describe('an album homed here', () => {
+    describe('addAssets', () => {
+      it('adds the photo of a member, and refuses that of a user who is not one', async () => {
+        const { sut, auth, photoCopy, own, remoteOwner, newLocalAlbum, assetIds } = await setupLocal();
+        const withoutOwner = await newLocalAlbum();
+        const withOwner = await newLocalAlbum([], remoteOwner);
+
+        await expect(sut.addAssets(auth, withoutOwner.id, { ids: [photoCopy.id, own.id] })).resolves.toEqual([
+          { id: photoCopy.id, success: false, error: 'no_permission' },
+          { id: own.id, success: true },
+        ]);
+        await expect(sut.addAssets(auth, withOwner.id, { ids: [photoCopy.id] })).resolves.toEqual([
+          { id: photoCopy.id, success: true },
+        ]);
+
+        await expect(assetIds(withoutOwner.id)).resolves.toEqual([own.id]);
+        await expect(assetIds(withOwner.id)).resolves.toEqual([photoCopy.id]);
+      });
+
+      it('keeps the answers in the order asked when an id is named twice', async () => {
+        const { sut, auth, photoCopy, own, newLocalAlbum } = await setupLocal();
+        const album = await newLocalAlbum();
+
+        await expect(sut.addAssets(auth, album.id, { ids: [own.id, photoCopy.id, own.id] })).resolves.toEqual([
+          { id: own.id, success: true },
+          { id: photoCopy.id, success: false, error: 'no_permission' },
+          { id: own.id, success: false, error: 'duplicate' },
+        ]);
+      });
+    });
+
+    describe('addAssetsToAlbums', () => {
+      it('adds a photo only to the albums its owner is in', async () => {
+        const { sut, auth, photoCopy, remoteOwner, newLocalAlbum, assetIds } = await setupLocal();
+        const without = await newLocalAlbum();
+        const within = await newLocalAlbum([], remoteOwner);
+
+        await expect(
+          sut.addAssetsToAlbums(auth, { albumIds: [without.id, within.id], assetIds: [photoCopy.id] }),
+        ).resolves.toEqual({ success: true });
+
+        await expect(assetIds(without.id)).resolves.toEqual([]);
+        await expect(assetIds(within.id)).resolves.toEqual([photoCopy.id]);
+      });
+
+      it('reports no_permission when every album refuses', async () => {
+        const { sut, auth, photoCopy, newLocalAlbum } = await setupLocal();
+        const album = await newLocalAlbum();
+
+        await expect(sut.addAssetsToAlbums(auth, { albumIds: [album.id], assetIds: [photoCopy.id] })).resolves.toEqual({
+          success: false,
+          error: 'no_permission',
+        });
+      });
+    });
+
+    describe('create', () => {
+      it('leaves out the photo of a user of another instance who is not in the album', async () => {
+        const { sut, auth, photoCopy, own, assetIds } = await setupLocal();
+
+        const album = await sut.create(auth, { albumName: 'New', assetIds: [photoCopy.id, own.id] });
+
+        await expect(assetIds(album.id)).resolves.toEqual([own.id]);
+      });
+
+      it('keeps the photo of a user who is in the album', async () => {
+        const { sut, auth, photoCopy, remoteOwner, assetIds } = await setupLocal();
+
+        const album = await sut.create(auth, {
+          albumName: 'New',
+          assetIds: [photoCopy.id],
+          albumUsers: [{ userId: remoteOwner, role: AlbumUserRole.Editor }],
+        });
+
+        await expect(assetIds(album.id)).resolves.toEqual([photoCopy.id]);
+      });
+    });
+
+    describe('removeUser', () => {
+      it("takes a removed member's photos out of the album, and the cover with them", async () => {
+        const { sut, auth, photoCopy, own, remoteOwner, newLocalAlbum, assetIds, read } = await setupLocal();
+        const album = await newLocalAlbum([photoCopy.id, own.id], remoteOwner);
+        await db.updateTable('album').set({ albumThumbnailAssetId: photoCopy.id }).where('id', '=', album.id).execute();
+
+        await sut.removeUser(auth, album.id, remoteOwner);
+
+        await expect(assetIds(album.id)).resolves.toEqual([own.id]);
+        await expect(read(album.id)).resolves.toMatchObject({ albumThumbnailAssetId: own.id });
+      });
+
+      it("takes a removed member's photos out of that album only", async () => {
+        const { sut, auth, photoCopy, own, remoteOwner, newLocalAlbum, assetIds } = await setupLocal();
+        const album = await newLocalAlbum([photoCopy.id, own.id], remoteOwner);
+        const other = await newLocalAlbum([photoCopy.id], remoteOwner);
+
+        await sut.removeUser(auth, album.id, remoteOwner);
+
+        await expect(assetIds(album.id)).resolves.toEqual([own.id]);
+        await expect(assetIds(other.id)).resolves.toEqual([photoCopy.id]);
+      });
+
+      it('takes the photos of a member of another instance who leaves', async () => {
+        const { sut, auth, photoCopy, own, remoteOwner, newLocalAlbum, assetIds } = await setupLocal();
+        const album = await newLocalAlbum([photoCopy.id, own.id], remoteOwner);
+
+        await sut.removeUser({ user: { ...auth.user, id: remoteOwner } } as never, album.id, 'me');
+
+        await expect(assetIds(album.id)).resolves.toEqual([own.id]);
+      });
+
+      it("leaves a local member's photos in the album", async () => {
+        const { sut, ctx, auth, own, newLocalAlbum, assetIds } = await setupLocal();
+        const { user: eve } = await ctx.newUser();
+        const { asset } = await ctx.newAsset({ ownerId: eve.id });
+        const album = await newLocalAlbum([own.id, asset.id], eve.id);
+
+        await sut.removeUser(auth, album.id, eve.id);
+
+        const remaining = await assetIds(album.id);
+        expect(remaining.toSorted()).toEqual([own.id, asset.id].toSorted());
+      });
     });
   });
 

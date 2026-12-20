@@ -6,12 +6,14 @@ import {
   AlbumResponseDto,
   AlbumsAddAssetsDto,
   AlbumsAddAssetsResponseDto,
+  CreateAlbumDto,
   UpdateAlbumDto,
   UpdateAlbumUserDto,
 } from 'src/dtos/album.dto.js';
 import { BulkIdErrorReason, BulkIdResponseDto, BulkIdsDto } from 'src/dtos/asset-ids.response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { Permission } from 'src/enum.js';
+import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { thisInstanceName } from 'src/fedimmich/config.js';
 import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
@@ -32,10 +34,21 @@ and is made to the local copy only once the home accepts it.
 @Injectable()
 export class RoutedAlbumService extends AlbumService {
   // Properties, so that the constructor stays Immich's.
+  @Inject(AlbumAssetRepository) private albumAssetRepository!: AlbumAssetRepository;
   @Inject(AlbumWriteRouter) private albumWriteRouter!: AlbumWriteRouter;
   @InjectKysely() private db!: Kysely<DB>;
   @Inject(PeerSyncRepository) private peerSyncRepository!: PeerSyncRepository;
   @Inject(RemoteAssetRepository) private remoteAssetRepository!: RemoteAssetRepository;
+
+  /** A photo of a user of another instance is left out unless its owner is among the album's users. */
+  override async create(auth: AuthDto, dto: CreateAlbumDto): Promise<AlbumResponseDto> {
+    const memberIds = (dto.albumUsers ?? []).map(({ userId }) => userId);
+    const refused = await this.albumAssetRepository.getRemoteAssetIdsOfNonMembers(dto.assetIds ?? [], memberIds);
+    if (refused.size > 0) {
+      return super.create(auth, { ...dto, assetIds: dto.assetIds?.filter((id) => !refused.has(id)) });
+    }
+    return super.create(auth, dto);
+  }
 
   override async update(auth: AuthDto, id: string, dto: UpdateAlbumDto): Promise<AlbumResponseDto> {
     const home = await this.albumWriteRouter.homeOf(id);
@@ -70,7 +83,7 @@ export class RoutedAlbumService extends AlbumService {
   override async addAssets(auth: AuthDto, id: string, dto: BulkIdsDto): Promise<BulkIdResponseDto[]> {
     const home = await this.albumWriteRouter.homeOf(id);
     if (!home) {
-      return super.addAssets(auth, id, dto);
+      return this.addAssetsToLocalAlbum(auth, id, dto);
     }
     // So that no photo's metadata leaves for an album the user cannot add to.
     await this.requireAccess({ auth, permission: Permission.AlbumAssetCreate, ids: [id] });
@@ -98,7 +111,8 @@ export class RoutedAlbumService extends AlbumService {
         local.push(albumId);
       }
     }
-    if (remote.length === 0) {
+    const refusedByAlbum = await this.albumAssetRepository.getRemoteAssetIdsOfNonMembersByAlbum(local, dto.assetIds);
+    if (remote.length === 0 && refusedByAlbum.size === 0) {
       return super.addAssetsToAlbums(auth, dto);
     }
 
@@ -119,8 +133,17 @@ export class RoutedAlbumService extends AlbumService {
         }
       }
     }
-    if (local.length > 0) {
-      tally(await super.addAssetsToAlbums(auth, { albumIds: local, assetIds: dto.assetIds }));
+    const unrefused = local.filter((albumId) => !refusedByAlbum.has(albumId));
+    if (unrefused.length > 0) {
+      tally(await super.addAssetsToAlbums(auth, { albumIds: unrefused, assetIds: dto.assetIds }));
+    }
+    for (const [albumId, refused] of refusedByAlbum) {
+      const assetIds = dto.assetIds.filter((id) => !refused.has(id));
+      tally(
+        assetIds.length > 0
+          ? await super.addAssetsToAlbums(auth, { albumIds: [albumId], assetIds })
+          : { success: false, error: BulkIdErrorReason.NO_PERMISSION },
+      );
     }
 
     if (added) {
@@ -129,6 +152,20 @@ export class RoutedAlbumService extends AlbumService {
     // `duplicate` only when every part already had the assets, as Immich's own answer means.
     const refusal = errors.find((error) => error !== BulkIdErrorReason.DUPLICATE);
     return { success: false, error: refusal ?? BulkIdErrorReason.DUPLICATE };
+  }
+
+  /** Immich's add, except for the photos of users of another instance who are not members of the album. */
+  private async addAssetsToLocalAlbum(auth: AuthDto, id: string, dto: BulkIdsDto): Promise<BulkIdResponseDto[]> {
+    const refusedByAlbum = await this.albumAssetRepository.getRemoteAssetIdsOfNonMembersByAlbum([id], dto.ids);
+    const refused = refusedByAlbum.get(id) ?? new Set<string>();
+    if (refused.size === 0) {
+      return super.addAssets(auth, id, dto);
+    }
+    const added = await super.addAssets(auth, id, { ids: dto.ids.filter((assetId) => !refused.has(assetId)) });
+    let next = 0;
+    return dto.ids.map((assetId) =>
+      refused.has(assetId) ? { id: assetId, success: false, error: BulkIdErrorReason.NO_PERMISSION } : added[next++],
+    );
   }
 
   /** What one chunk of assets sends to a home: `assets[i]` is the origin of `localIds[i]`. */
@@ -221,10 +258,15 @@ export class RoutedAlbumService extends AlbumService {
   // with `albumUserRepository`, which does nothing for a row that is gone, not with `super`.
   override async removeUser(auth: AuthDto, id: string, userId: string | 'me'): Promise<void> {
     const home = await this.albumWriteRouter.homeOf(id);
-    if (!home) {
-      return super.removeUser(auth, id, userId);
-    }
     const memberId = userId === 'me' ? auth.user.id : userId;
+    if (!home) {
+      await super.removeUser(auth, id, userId);
+      if (await this.shadowUserRepository.isShadow(memberId)) {
+        await this.albumAssetRepository.removeAssetsOwnedBy(id, memberId);
+        await this.albumRepository.updateThumbnails();
+      }
+      return;
+    }
     const member = await this.shadowUserRepository.originOf(memberId);
     await this.albumWriteRouter.send(home, (peer) =>
       peer.removeAlbumMember(home.remoteId, { userId: auth.user.id, member }),
