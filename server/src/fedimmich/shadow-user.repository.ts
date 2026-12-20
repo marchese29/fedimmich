@@ -88,6 +88,25 @@ export class ShadowUserRepository {
     return shadow ? { userId: shadow.remoteId, instance: shadow.instance } : { userId, instance: thisInstanceName() };
   }
 
+  /** Each user's instance and ID there, in one query. A user with no shadow row is this instance's own. */
+  async originsOf(userIds: string[]): Promise<Map<string, UserOrigin>> {
+    const origins = new Map<string, UserOrigin>(
+      userIds.map((userId) => [userId, { userId, instance: thisInstanceName() }]),
+    );
+    if (userIds.length === 0) {
+      return origins;
+    }
+    const shadows = await this.db
+      .selectFrom(TABLE)
+      .select(['userId', 'instance', 'remoteId'])
+      .where('userId', '=', sql<string>`any(${userIds})`)
+      .execute();
+    for (const { userId, instance, remoteId } of shadows) {
+      origins.set(userId, { userId: remoteId, instance });
+    }
+    return origins;
+  }
+
   /** The local user a user ID names: for this instance, one of its own users; otherwise the shadow user of `instance`. */
   async findUser(
     trx: Kysely<DB>,

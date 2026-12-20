@@ -18,6 +18,8 @@ import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
+import { PeerActivityService } from 'src/fedimmich/peer-activity.service.js';
+import { PeerActor } from 'src/fedimmich/peer-actor.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
@@ -201,8 +203,8 @@ describe(RoutedAlbumService.name, () => {
           provide: PeerWriteService,
           useValue: new PeerWriteService(
             db,
+            new PeerActor(db, new ShadowUserRepository(db), new RemoteAlbumRepository(), LoggingRepository.create()),
             new ShadowUserRepository(db),
-            new RemoteAlbumRepository(),
             new RemoteAssetRepository(),
             albums,
             new AccessRepository(db),
@@ -213,9 +215,9 @@ describe(RoutedAlbumService.name, () => {
               LoggingRepository.create(),
             ),
             new NullPeerEffectRunner(),
-            LoggingRepository.create(),
           ),
         },
+        { provide: PeerActivityService, useValue: {} },
         { provide: PeerSyncService, useValue: {} },
         { provide: PeerAssetFileService, useValue: {} },
         { provide: PeerAvatarService, useValue: {} },
