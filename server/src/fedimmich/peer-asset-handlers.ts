@@ -5,7 +5,7 @@ import { AssetStatus } from 'src/enum.js';
 import { isThisInstance } from 'src/fedimmich/config.js';
 import type { PeerEffect } from 'src/fedimmich/peer-effect-runner.js';
 import { LineHandler, eachLine } from 'src/fedimmich/peer-sync-applier.js';
-import { AssetLine, LinkLine } from 'src/fedimmich/peer-sync-payload.js';
+import { AssetDeleteLine, AssetLine, LinkLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetInput, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
@@ -66,7 +66,7 @@ const toInput = (line: AssetLine, ownerLocalId: string, videoLocalId: string | n
   };
 };
 
-/** `asset`, `link` and `linkDelete` lines, under the design's authority rule. A line that fails it is skipped. */
+/** `asset`, `assetDelete`, `link` and `linkDelete` lines, under the design's authority rule. A line that fails it is skipped. */
 @Injectable()
 export class PeerAssetHandlers {
   constructor(
@@ -129,6 +129,26 @@ export class PeerAssetHandlers {
         return { type: 'evict', paths: stalePaths };
       }
     }),
+  };
+
+  /** Looked up by the peer, so it can only delete assets of its own users. */
+  assetDelete: LineHandler<AssetDeleteLine> = {
+    apply: async (trx, peer, lines) => {
+      const { localIds, freeVideoIds } = await this.remoteAssetRepository.getDeletionOf(
+        trx,
+        peer,
+        lines.map(({ assetId }) => assetId),
+      );
+      for (const { assetId } of lines) {
+        if (!localIds.has(assetId)) {
+          this.logger.debug(`Skipping delete of asset ${assetId} from ${peer}: asset not known`);
+        }
+      }
+      const paths = await this.remoteAssetRepository.deleteAll(trx, [
+        ...new Set([...localIds.values(), ...freeVideoIds]),
+      ]);
+      return paths.length > 0 ? [{ type: 'evict', paths }] : [];
+    },
   };
 
   link: LineHandler<LinkLine> = {
