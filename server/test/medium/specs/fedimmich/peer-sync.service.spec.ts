@@ -2,6 +2,7 @@ import { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { AssetFileType, AssetType, AssetVisibility } from 'src/enum.js';
+import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
 import { Tables } from 'src/fedimmich/peer-sync-base.js';
 import { PeerSyncLine, SyncRequestSchema, parseAck, toAck } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
@@ -565,6 +566,28 @@ describe(PeerSyncService.name, () => {
         { albumId: album.id, assetId: remoteId, assetInstance: other },
       ]);
       expect(ofType(lines, 'albumDelete').map((line) => line.data)).toEqual([{ albumId: left.id }]);
+    });
+
+    it("sends link deletes for the photos of a removed member, and none for another member's", async () => {
+      const { ctx, db, other, newScopeAlbum, link, pull } = setup();
+      const { album, owner } = await newScopeAlbum();
+      const carol = await insertShadowUser(db, { instance: other, name: 'Carol' });
+      await ctx.newAlbumUser({ albumId: album.id, userId: carol });
+      const { asset: kept } = await ctx.newAsset({ ownerId: owner.id });
+      await link(album.id, kept.id);
+      const { asset: remote } = await ctx.newAsset({ ownerId: carol });
+      const remoteId = await insertRemoteAssetRow(db, remote.id, other);
+      await link(album.id, remote.id);
+      const cursors = cursorsOf(await pull());
+
+      await wait(2);
+      await db.deleteFrom('album_user').where('albumId', '=', album.id).where('userId', '=', carol).execute();
+      await new AlbumAssetRepository(db).removeAssetsOwnedBy(album.id, carol);
+      const lines = await pull(cursors.values());
+
+      expect(ofType(lines, 'linkDelete').map((line) => line.data)).toEqual([
+        { albumId: album.id, assetId: remoteId, assetInstance: other },
+      ]);
     });
 
     it('names a deleted remote asset by its origin in the link delete', async () => {

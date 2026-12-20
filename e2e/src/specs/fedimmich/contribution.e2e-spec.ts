@@ -200,4 +200,19 @@ describe('a contributed photo, served, locked and deleted', () => {
     await photoOn(a, dan, albumId, 0);
     await photoOn(c, carol, onC, 0);
   }, 100_000);
+
+  it("removes Bob's photos from A and C when Dan removes Bob", async () => {
+    await addToAlbum(await uploadImage(makeRandomImage()));
+    await photoOn(a, dan, albumId, 1);
+    await photoOn(c, carol, onC, 1);
+    const { body } = await request(a.url).get(`/api/albums/${albumId}`).set(auth(dan)).expect(200);
+    const bobOnA = (body.albumUsers as { user: { id: string; name: string } }[]).find(
+      ({ user }) => user.name === b.user.name,
+    )!.user.id;
+
+    await request(a.url).delete(`/api/albums/${albumId}/user/${bobOnA}`).set(auth(dan)).expect(204);
+
+    await photoOn(a, dan, albumId, 0);
+    await photoOn(c, carol, onC, 0);
+  }, 150_000);
 });
