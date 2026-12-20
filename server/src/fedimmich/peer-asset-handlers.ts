@@ -134,7 +134,7 @@ export class PeerAssetHandlers {
   /** Looked up by the peer, so it can only delete assets of its own users. */
   assetDelete: LineHandler<AssetDeleteLine> = {
     apply: async (trx, peer, lines) => {
-      const { localIds, freeVideoIds } = await this.remoteAssetRepository.getDeletionOf(
+      const { localIds, freeVideoIds } = await this.remoteAssetRepository.getAssetsToDelete(
         trx,
         peer,
         lines.map(({ assetId }) => assetId),
