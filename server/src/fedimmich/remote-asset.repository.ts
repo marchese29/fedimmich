@@ -372,6 +372,16 @@ export class RemoteAssetRepository {
     return [...originals.map(({ originalPath }) => originalPath), ...files.map(({ path }) => path)];
   }
 
+  /** Marks the origin rows of every asset the user owns deleted. */
+  async markDeletedOfOwner(trx: Kysely<DB>, ownerId: string): Promise<void> {
+    await inTransaction<Tables>(trx, 'A remote asset')
+      .updateTable(TABLE)
+      .set({ deletedAt: sql<Date>`now()` })
+      .where('deletedAt', 'is', null)
+      .where('assetId', 'in', (eb) => eb.selectFrom('asset').select('asset.id').where('asset.ownerId', '=', ownerId))
+      .execute();
+  }
+
   /** True when any of the assets was not yet in the album. */
   async link(trx: Kysely<DB>, albumId: string, localIds: string[]): Promise<boolean> {
     const albums = new AlbumRepository(inTransaction(trx, 'A remote link'));

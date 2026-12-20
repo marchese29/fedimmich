@@ -1,4 +1,5 @@
 import { Kysely } from 'kysely';
+import { DateTime } from 'luxon';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -52,6 +53,18 @@ describe('user list predicates for shadow users', () => {
     const { users, before } = await setup();
 
     await expect(users.getCount()).resolves.toBe(before + 1);
+  });
+
+  it('getDeletedAfter skips a soft-deleted shadow user and selects a soft-deleted local one', async () => {
+    const { users, local, shadowId } = await setup();
+    const deletedAt = DateTime.now().minus({ days: 30 }).toJSDate();
+    await defaultDatabase.updateTable('user').set({ deletedAt }).where('id', 'in', [local.id, shadowId]).execute();
+
+    const deleted = await users.getDeletedAfter(DateTime.now().minus({ days: 7 }));
+    const ids = deleted.map(({ id }) => id);
+
+    expect(ids).toContain(local.id);
+    expect(ids).not.toContain(shadowId);
   });
 
   it('get still finds a shadow user', async () => {
