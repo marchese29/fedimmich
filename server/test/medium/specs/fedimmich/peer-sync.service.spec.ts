@@ -1,7 +1,8 @@
 import { Kysely } from 'kysely';
 import { randomUUID } from 'node:crypto';
 import { PassThrough } from 'node:stream';
-import { AssetType, AssetVisibility } from 'src/enum.js';
+import { AssetFileType, AssetType, AssetVisibility } from 'src/enum.js';
+import { Tables } from 'src/fedimmich/peer-sync-base.js';
 import { PeerSyncLine, SyncRequestSchema, parseAck, toAck } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
@@ -114,6 +115,18 @@ const setup = () => {
   };
 
   return { ctx, db, sut, peer, other, newScopeAlbum, link, pull };
+};
+
+/** An album on this instance whose home is `home`. */
+const newHomedAlbum = async (ctx: ReturnType<typeof setup>['ctx'], db: Kysely<DB>, home: string) => {
+  const { user: owner } = await ctx.newUser();
+  const { album } = await ctx.newAlbum({ ownerId: owner.id });
+  await db
+    .withTables<Pick<Tables, 'fedimmich_remote_album'>>()
+    .insertInto('fedimmich_remote_album')
+    .values({ albumId: album.id, home, remoteId: randomUUID() })
+    .execute();
+  return album;
 };
 
 describe(PeerSyncService.name, () => {
@@ -319,6 +332,77 @@ describe(PeerSyncService.name, () => {
       expect(lines[ackAt].ack).toBe(toAck('assetUpdate', complete.updateId));
       expect(ackAt).toBeGreaterThan(lines.indexOf(oldLines[0]));
       expect(ackAt).toBeLessThan(lines.indexOf(freshLines[0]));
+    });
+  });
+
+  describe('contributed assets', () => {
+    it('sends a local photo in the caller’s album when linked, and again after a thumbnail is added and after it is trashed', async () => {
+      const { ctx, db, peer, link, pull } = setup();
+      const { user: bob } = await ctx.newUser();
+      const album = await newHomedAlbum(ctx, db, peer);
+      const { asset } = await ctx.newAsset({ ownerId: bob.id });
+      await link(album.id, asset.id);
+
+      const first = await pull();
+      expect(assetLines(first, asset.id).map((line) => ackType(line))).toEqual(['assetCreate']);
+      expect(ofType(first, 'link')).toEqual([]);
+
+      await wait(2);
+      await ctx.newAssetFile({ assetId: asset.id, type: AssetFileType.Thumbnail, path: '/thumbs/a.jpg' });
+      const second = await pull(cursorsOf(first).values());
+      expect(assetLines(second, asset.id).map((line) => ackType(line))).toEqual(['assetUpdate']);
+      expect(assetLines(second, asset.id)[0].data.files.map((file) => file.type)).toEqual([AssetFileType.Thumbnail]);
+
+      await wait(2);
+      await ctx.softDeleteAsset(asset.id);
+      const third = await pull(cursorsOf(second).values());
+      const trashed = assetLines(third, asset.id);
+      expect(trashed).toHaveLength(1);
+      expect(trashed[0].data.deletedAt).not.toBeNull();
+    });
+
+    it('sends the video half of a live photo before its still', async () => {
+      const { ctx, db, peer, link, pull } = setup();
+      const { user: bob } = await ctx.newUser();
+      const album = await newHomedAlbum(ctx, db, peer);
+      const { asset: video } = await ctx.newAsset({
+        ownerId: bob.id,
+        type: AssetType.Video,
+        visibility: AssetVisibility.Hidden,
+      });
+      const { asset: still } = await ctx.newAsset({ ownerId: bob.id, livePhotoVideoId: video.id });
+      await link(album.id, still.id);
+
+      const first = await pull();
+      const videoAt = first.findIndex((line) => line.type === 'asset' && line.data.id === video.id);
+      expect(videoAt).toBeGreaterThanOrEqual(0);
+      expect(first[videoAt + 1]).toMatchObject({ type: 'asset', data: { id: still.id }, ack: /^assetCreate\|/ });
+
+      await wait(2);
+      await ctx.newAssetFile({ assetId: video.id, type: AssetFileType.Thumbnail, path: '/thumbs/v.jpg' });
+      const second = await pull(cursorsOf(first).values());
+      expect(assetLines(second, video.id).map((line) => ackType(line))).toEqual(['assetUpdate']);
+    });
+
+    it('does not send a remote user’s photo in that album, or a local photo in an album homed at another peer', async () => {
+      const { ctx, db, peer, other, link, pull } = setup();
+      const { user: bob } = await ctx.newUser();
+      const album = await newHomedAlbum(ctx, db, peer);
+      const elsewhere = await newHomedAlbum(ctx, db, other);
+      const remoteUser = await insertShadowUser(db, { instance: other, name: randomUUID() });
+      const { asset: remote } = await ctx.newAsset({ ownerId: remoteUser });
+      const { asset: mine } = await ctx.newAsset({ ownerId: bob.id });
+      await link(album.id, remote.id);
+      await link(elsewhere.id, mine.id);
+
+      const first = await pull();
+      expect(ofType(first, 'asset')).toEqual([]);
+
+      await wait(2);
+      await ctx.newAssetFile({ assetId: remote.id, type: AssetFileType.Thumbnail, path: '/thumbs/r.jpg' });
+      await ctx.newAssetFile({ assetId: mine.id, type: AssetFileType.Thumbnail, path: '/thumbs/m.jpg' });
+      const second = await pull(cursorsOf(first).values());
+      expect(ofType(second, 'asset')).toEqual([]);
     });
   });
 

@@ -5,6 +5,7 @@ import { DB } from 'src/schema/index.js';
 export type Tables = {
   fedimmich_shadow_user: { userId: string; instance: string; remoteId: string; handle: string };
   fedimmich_remote_asset: { assetId: string; instance: string; remoteId: string };
+  fedimmich_remote_album: { albumId: string; home: string; remoteId: string };
 };
 
 export type FedimmichDB = DB & Tables;
@@ -69,5 +70,13 @@ export class PeerSyncBase {
 
   protected scope(peer: string, nowId: string) {
     return this.peerMembers(peer, nowId).select('member.albumId');
+  }
+
+  /** Albums on this instance whose home is the peer. */
+  protected homedAt(peer: string) {
+    return this.db
+      .selectFrom('fedimmich_remote_album')
+      .select('fedimmich_remote_album.albumId')
+      .where('fedimmich_remote_album.home', '=', peer);
   }
 }
