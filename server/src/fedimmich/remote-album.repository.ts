@@ -104,6 +104,19 @@ export class RemoteAlbumRepository {
     return row !== undefined;
   }
 
+  /** True when the asset is in an album whose home is another instance. */
+  async anyHoldsAsset(db: Kysely<DB>, assetId: string): Promise<boolean> {
+    const row = await db
+      .withTables<Tables>()
+      .selectFrom('album_asset')
+      .innerJoin(TABLE, `${TABLE}.albumId`, 'album_asset.albumId')
+      .select('album_asset.albumId')
+      .where('album_asset.assetId', '=', assetId)
+      .limit(1)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
   /** Creates the album, and returns its local ID. */
   async create(trx: Kysely<DB>, home: string, input: RemoteAlbumInput): Promise<string> {
     const db = inTransaction<Tables>(trx, 'A remote album');

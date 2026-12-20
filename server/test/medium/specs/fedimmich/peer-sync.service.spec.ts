@@ -40,6 +40,7 @@ const STAGES: Record<string, number> = {
   assetBackfill: 1,
   assetUpdate: 1,
   assetCreate: 1,
+  assetDelete: 1,
   album: 2,
   albumDelete: 2,
   memberBackfill: 3,
@@ -74,6 +75,8 @@ const ofType = <T extends PeerSyncLine['type']>(lines: PeerSyncLine[], type: T) 
   lines.filter((line): line is Extract<PeerSyncLine, { type: T }> => line.type === type);
 
 const assetLines = (lines: PeerSyncLine[], id: string) => ofType(lines, 'asset').filter((line) => line.data.id === id);
+
+const deletes = (lines: PeerSyncLine[]) => ofType(lines, 'assetDelete').map((line) => line.data.assetId);
 
 const setup = () => {
   const { ctx } = newMediumService(BaseService, { database: defaultDatabase, real: [], mock: [LoggingRepository] });
@@ -404,6 +407,86 @@ describe(PeerSyncService.name, () => {
       await ctx.newAssetFile({ assetId: mine.id, type: AssetFileType.Thumbnail, path: '/thumbs/m.jpg' });
       const second = await pull(cursorsOf(first).values());
       expect(ofType(second, 'asset')).toEqual([]);
+    });
+  });
+
+  describe('contributed asset deletes', () => {
+    it('sends assetDelete for a contributed photo that is deleted, once', async () => {
+      const { ctx, db, peer, link, pull } = setup();
+      const { user: bob } = await ctx.newUser();
+      const album = await newHomedAlbum(ctx, db, peer);
+      const { asset } = await ctx.newAsset({ ownerId: bob.id });
+      await link(album.id, asset.id);
+      const first = await pull();
+      expect(deletes(first)).toEqual([]);
+
+      await wait(2);
+      await db.deleteFrom('asset').where('id', '=', asset.id).execute();
+      const second = await pull(cursorsOf(first).values());
+      expect(deletes(second)).toEqual([asset.id]);
+      expect(ofType(second, 'assetDelete')[0].ack).toMatch(/^assetDelete\|/);
+
+      const third = await pull(cursorsOf(second).values());
+      expect(deletes(third)).toEqual([]);
+    });
+
+    it('sends assetDelete for a contributed photo that is locked', async () => {
+      const { ctx, db, peer, link, pull } = setup();
+      const { user: bob } = await ctx.newUser();
+      const album = await newHomedAlbum(ctx, db, peer);
+      const { asset } = await ctx.newAsset({ ownerId: bob.id });
+      await link(album.id, asset.id);
+      const first = await pull();
+
+      await wait(2);
+      await db.updateTable('asset').set({ visibility: AssetVisibility.Locked }).where('id', '=', asset.id).execute();
+      await db.deleteFrom('album_asset').where('assetId', '=', asset.id).execute();
+      const second = await pull(cursorsOf(first).values());
+      expect(deletes(second)).toEqual([asset.id]);
+
+      const third = await pull(cursorsOf(second).values());
+      expect(deletes(third)).toEqual([]);
+    });
+
+    it('sends nothing for a photo only removed from the album', async () => {
+      const { ctx, db, peer, link, pull } = setup();
+      const { user: bob } = await ctx.newUser();
+      const album = await newHomedAlbum(ctx, db, peer);
+      const { asset } = await ctx.newAsset({ ownerId: bob.id });
+      await link(album.id, asset.id);
+      const first = await pull();
+
+      await wait(2);
+      await db.deleteFrom('album_asset').where('assetId', '=', asset.id).execute();
+      expect(deletes(await pull(cursorsOf(first).values()))).toEqual([]);
+    });
+
+    it('sends nothing for an unshared photo that is deleted', async () => {
+      const { ctx, db, pull } = setup();
+      const { user: bob } = await ctx.newUser();
+      const { asset } = await ctx.newAsset({ ownerId: bob.id });
+      const first = await pull();
+
+      await wait(2);
+      await db.deleteFrom('asset').where('id', '=', asset.id).execute();
+      expect(deletes(await pull(cursorsOf(first).values()))).toEqual([]);
+    });
+
+    it('sends nothing for a remote user’s photo, or a photo in an album homed at another peer', async () => {
+      const { ctx, db, peer, other, link, pull } = setup();
+      const { user: bob } = await ctx.newUser();
+      const album = await newHomedAlbum(ctx, db, peer);
+      const elsewhere = await newHomedAlbum(ctx, db, other);
+      const remoteUser = await insertShadowUser(db, { instance: other, name: randomUUID() });
+      const { asset: remote } = await ctx.newAsset({ ownerId: remoteUser });
+      const { asset: mine } = await ctx.newAsset({ ownerId: bob.id });
+      await link(album.id, remote.id);
+      await link(elsewhere.id, mine.id);
+      const first = await pull();
+
+      await wait(2);
+      await db.deleteFrom('asset').where('id', 'in', [remote.id, mine.id]).execute();
+      expect(deletes(await pull(cursorsOf(first).values()))).toEqual([]);
     });
   });
 

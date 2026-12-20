@@ -16,6 +16,7 @@ import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
 import { GrantHolder } from 'src/fedimmich/grant-holder.js';
 import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
+import { GuardedAssetService } from 'src/fedimmich/guarded-asset.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
@@ -48,6 +49,7 @@ import { ShareCandidatesService } from 'src/fedimmich/share-candidates.service.j
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { AlbumService } from 'src/services/album.service.js';
+import { AssetService } from 'src/services/asset.service.js';
 import { detectMediaLocation } from 'src/utils/storage.js';
 
 export const createFetcher = (settings: FedimmichSettings, peerFetcher: RemoteFetcher): RemoteFetcher => {
@@ -111,6 +113,7 @@ export const fedimmichProviders: Provider[] = [
   AlbumWriteRouter,
   // Replaces Immich's, which comes earlier in the app's providers.
   { provide: AlbumService, useClass: RoutedAlbumService },
+  { provide: AssetService, useClass: GuardedAssetService },
   PeerSyncWaker,
   PeerUserHandlers,
   PeerAlbumHandlers,

@@ -128,6 +128,10 @@ export class PeerSyncService {
     const { asset } = this.peerSyncRepository;
     const assetCreate = s.cursors.assetCreate;
 
+    for await (const { id, assetId } of asset.getDeletes(s.peer, this.range(s, 'assetDelete'))) {
+      await this.write(s, { type: 'assetDelete', data: { assetId }, ack: toAck('assetDelete', id) });
+    }
+
     await this.backfill(
       s,
       'assetBackfill',
