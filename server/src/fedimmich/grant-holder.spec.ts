@@ -1,5 +1,6 @@
 import { GRANT_RENEW_MARGIN_MS, GrantHolder } from 'src/fedimmich/grant-holder.js';
 import { GRANT_LIFETIME_MS } from 'src/fedimmich/grant.js';
+import { GrantService } from 'src/fedimmich/grant.service.js';
 import { PeerClient, PeerResponseError } from 'src/fedimmich/peer-client.js';
 
 const START = Date.parse('2026-12-07T10:00:00.000Z');
@@ -11,6 +12,7 @@ describe(GrantHolder.name, () => {
   let issued: number;
   let grant: ReturnType<typeof vi.fn>;
   let forInstance: ReturnType<typeof vi.fn>;
+  let issueToSelf: ReturnType<typeof vi.fn>;
   let sut: GrantHolder;
 
   const answer = () => {
@@ -23,7 +25,11 @@ describe(GrantHolder.name, () => {
     issued = 0;
     grant = vi.fn(answer);
     forInstance = vi.fn(() => ({ grant }));
-    sut = new GrantHolder({ forInstance } as unknown as PeerClient);
+    issueToSelf = vi.fn(() => {
+      issued++;
+      return Promise.resolve({ grant: `self-${issued}`, expiresAt: new Date(time + GRANT_LIFETIME_MS).toISOString() });
+    });
+    sut = new GrantHolder({ forInstance } as unknown as PeerClient, { issueToSelf } as unknown as GrantService);
     sut.now = () => time;
   });
 
@@ -73,6 +79,22 @@ describe(GrantHolder.name, () => {
 
     await expect(sut.get('a.example', ALBUM, 'b.example')).rejects.toThrow('down');
     await expect(sut.get('a.example', ALBUM, 'b.example')).resolves.toBe('grant-1');
+  });
+
+  it('signs for a null home without a call, and holds the grant', async () => {
+    await expect(sut.get(null, ALBUM, 'b.example')).resolves.toBe('self-1');
+    await expect(sut.get(null, ALBUM, 'b.example')).resolves.toBe('self-1');
+
+    expect(issueToSelf).toHaveBeenCalledOnce();
+    expect(issueToSelf).toHaveBeenCalledWith({ album: ALBUM, audience: 'b.example' });
+    expect(forInstance).not.toHaveBeenCalled();
+  });
+
+  it('renews a self-signed grant within the margin of its expiry', async () => {
+    await sut.get(null, ALBUM, 'b.example');
+    time += GRANT_LIFETIME_MS - GRANT_RENEW_MARGIN_MS;
+
+    await expect(sut.get(null, ALBUM, 'b.example')).resolves.toBe('self-2');
   });
 
   it('asks again after forget', async () => {
