@@ -29,3 +29,11 @@ Scope in [roadmap.md](../roadmap.md), epic 6 tasks 7 and 8.
   foreign key that would leave a live row for a missing asset, and the
   owner's instance decides when the photo goes. The job's stream now
   skips remote assets.
+
+## 31c: member side
+
+- **The single-photo lock is refused, not made to remove the photo from
+  its albums.** Only the bulk route does that, in Immich's code. Making
+  the single route do it too would change Immich's behaviour for every
+  photo. A refusal changes nothing, and only touches photos in an album
+  of another instance.

@@ -3,9 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
 import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
+import { GuardedAssetService } from 'src/fedimmich/guarded-asset.service.js';
 import { createFetcher, fedimmichProviders } from 'src/fedimmich/providers.js';
 import { RoutedAlbumService } from 'src/fedimmich/routed-album.service.js';
 import { AlbumService } from 'src/services/album.service.js';
+import { AssetService } from 'src/services/asset.service.js';
+import { getMethodNames } from 'src/utils/misc.js';
 
 const settings = { remoteContentCacheMaxBytes: 1, trustedInstances: [], allowHttp: false };
 const peerFetcher: RemoteFetcher = { fetch: () => Promise.reject(new Error('unused')) };
@@ -40,6 +43,22 @@ describe('fedimmichProviders', () => {
 
     expect(service).toBeInstanceOf(RoutedAlbumService);
     expect(service).toMatchObject({ albumWriteRouter });
+  });
+});
+
+describe('fedimmichProviders asset service', () => {
+  it("replaces Immich's AssetService with the guarded one, whose job handlers Immich can find", async () => {
+    const override = fedimmichProviders.find((provider) => 'provide' in provider && provider.provide === AssetService)!;
+    const moduleRef = await Test.createTestingModule({ providers: [AssetService, override] })
+      .useMocker(() => ({ setContext: () => {} }))
+      .compile();
+
+    const service = moduleRef.get(AssetService);
+
+    expect(service).toBeInstanceOf(GuardedAssetService);
+    expect(getMethodNames(service)).toEqual(
+      expect.arrayContaining(['handleAssetDeletionCheck', 'handleAssetDeletion']),
+    );
   });
 });
 
