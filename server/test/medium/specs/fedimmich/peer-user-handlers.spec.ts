@@ -173,12 +173,14 @@ describe(PeerUserHandlers.name, () => {
       const owner = await insertShadowUser(db, { instance: PEER, remoteId, name: 'Bob' });
       const { asset } = await ctx.newAsset({ ownerId: owner });
       const assetRemoteId = await insertRemoteAssetRow(db, asset.id, PEER);
+      const other = await insertShadowUser(db, { instance: PEER, remoteId: randomUUID(), name: 'Erin' });
+      const { asset: kept } = await ctx.newAsset({ ownerId: other });
+      const keptRemoteId = await insertRemoteAssetRow(db, kept.id, PEER);
 
       await userDelete(remoteId);
 
       expect(await db.selectFrom('asset').select('id').where('id', '=', asset.id).execute()).toEqual([]);
-      const remoteAssets = new RemoteAssetRepository();
-      await expect(remoteAssets.find(db, PEER, assetRemoteId)).resolves.toBeUndefined();
+      await expect(new RemoteAssetRepository().find(db, PEER, keptRemoteId)).resolves.toBeDefined();
       const row = await db
         .withTables<{ fedimmich_remote_asset: { instance: string; remoteId: string; deletedAt: Date | null } }>()
         .selectFrom('fedimmich_remote_asset')

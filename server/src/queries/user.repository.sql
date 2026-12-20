@@ -233,6 +233,14 @@ from
   "user"
 where
   "user"."deletedAt" < $1
+  and not exists (
+    select
+      1
+    from
+      "fedimmich_shadow_user"
+    where
+      "fedimmich_shadow_user"."userId" = "user"."id"
+  )
 
 -- UserRepository.getList (with deleted)
 select

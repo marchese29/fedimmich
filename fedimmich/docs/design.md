@@ -164,7 +164,8 @@ The name is as the directory gives it, and the other `user` columns take
 their defaults. A
 changed name updates the name, email and avatar in one upsert. A user the
 directory sends as soft-deleted has its `deletedAt` mirrored on the
-shadow user.
+shadow user. Immich's nightly user delete check skips shadow users: the
+peer's `userDelete` line or the departed instance sweep deletes one.
 
 **Login is blocked** at every entry point (verified):
 
