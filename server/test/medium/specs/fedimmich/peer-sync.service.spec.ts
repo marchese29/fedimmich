@@ -6,6 +6,7 @@ import { Tables } from 'src/fedimmich/peer-sync-base.js';
 import { PeerSyncLine, SyncRequestSchema, parseAck, toAck } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
+import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
@@ -481,6 +482,24 @@ describe(PeerSyncService.name, () => {
         { albumId: album.id, assetId: remoteId, assetInstance: other },
       ]);
       expect(ofType(lines, 'albumDelete').map((line) => line.data)).toEqual([{ albumId: left.id }]);
+    });
+
+    it('names a deleted remote asset by its origin in the link delete', async () => {
+      const { ctx, db, other, newScopeAlbum, link, pull } = setup();
+      const { album } = await newScopeAlbum();
+      const carol = await insertShadowUser(db, { instance: other, name: 'Carol' });
+      const { asset: remote } = await ctx.newAsset({ ownerId: carol });
+      const remoteId = await insertRemoteAssetRow(db, remote.id, other);
+      await link(album.id, remote.id);
+      const cursors = cursorsOf(await pull());
+
+      await wait(2);
+      await new RemoteAssetRepository().deleteAll(db, [remote.id]);
+      const lines = await pull(cursors.values());
+
+      expect(ofType(lines, 'linkDelete').map((line) => line.data)).toEqual([
+        { albumId: album.id, assetId: remoteId, assetInstance: other },
+      ]);
     });
 
     it('resets a pull whose complete cursor is older than 30 days', async () => {

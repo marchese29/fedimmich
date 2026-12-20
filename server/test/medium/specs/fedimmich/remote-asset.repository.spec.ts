@@ -132,6 +132,14 @@ const setup = async () => {
   return { sut, ctx, ownerId, write, upsert, getUpdateIds, getFiles, getEdits, getAsset };
 };
 
+const getRow = (remoteId: string) =>
+  db
+    .withTables<{ fedimmich_remote_asset: { assetId: string; remoteId: string; deletedAt: Date | null } }>()
+    .selectFrom('fedimmich_remote_asset')
+    .select(['assetId', 'deletedAt'])
+    .where('remoteId', '=', remoteId)
+    .execute();
+
 describe(RemoteAssetRepository.name, () => {
   describe('create and update', () => {
     it('creates the asset with its EXIF, files and edits, under a local ID', async () => {
@@ -457,6 +465,73 @@ describe(RemoteAssetRepository.name, () => {
       await expect(sut.hasChecksum(db, ownerId, checksum)).resolves.toBe(true);
       await expect(sut.hasChecksum(db, ownerId, checksum, assetId)).resolves.toBe(false);
       await expect(sut.hasChecksum(db, user.id, checksum)).resolves.toBe(false);
+    });
+  });
+
+  describe('deleteAll', () => {
+    it('keeps the origin row of a deleted asset, marked deleted', async () => {
+      const { sut, ownerId, upsert } = await setup();
+      const value = input(ownerId);
+      const assetId = await upsert(value);
+
+      await sut.deleteAll(db, [assetId]);
+
+      await expect(db.selectFrom('asset').select('id').where('id', '=', assetId).execute()).resolves.toEqual([]);
+      await expect(getRow(value.remoteId)).resolves.toEqual([{ assetId, deletedAt: expect.any(Date) }]);
+    });
+
+    it('leaves a deleted asset out of find, localIdsOf and the sweep of unlinked assets', async () => {
+      vi.stubEnv('FEDIMMICH_INSTANCE_NAME', 'a.example');
+      const { sut, ownerId, upsert } = await setup();
+      const value = input(ownerId);
+      const origin = { assetInstance: OWNER, assetId: value.remoteId };
+      const assetId = await upsert(value);
+      await expect(sut.getUnlinkedOfUnlisted(db, [], 1000)).resolves.toContain(assetId);
+
+      await sut.deleteAll(db, [assetId]);
+
+      await expect(sut.find(db, OWNER, value.remoteId)).resolves.toBeUndefined();
+      const localIds = await sut.localIdsOf(db, [origin]);
+      expect(localIds.get(origin)).toBeUndefined();
+      await expect(sut.getUnlinkedOfUnlisted(db, [], 1000)).resolves.not.toContain(assetId);
+      vi.unstubAllEnvs();
+    });
+
+    it('lets the same remote ID create a new asset, and keeps the old row', async () => {
+      const { sut, ownerId, upsert } = await setup();
+      const value = input(ownerId);
+      const first = await upsert(value);
+      await sut.deleteAll(db, [first]);
+
+      const second = await upsert(value);
+
+      expect(second).not.toBe(first);
+      await expect(sut.find(db, OWNER, value.remoteId)).resolves.toMatchObject({ assetId: second });
+      const rows = await getRow(value.remoteId);
+      expect(rows.map(({ assetId }) => assetId).toSorted()).toEqual([first, second].toSorted());
+    });
+
+    it('marks a row once, and ignores an asset that has no row', async () => {
+      const { sut, ctx, ownerId, upsert } = await setup();
+      const value = input(ownerId);
+      const assetId = await upsert(value);
+      const { user } = await ctx.newUser();
+      const { asset: local } = await ctx.newAsset({ ownerId: user.id });
+      await sut.deleteAll(db, [assetId]);
+      const marked = await getRow(value.remoteId);
+
+      await sut.deleteAll(db, [assetId, local.id]);
+
+      await expect(getRow(value.remoteId)).resolves.toEqual(marked);
+      await expect(db.selectFrom('asset').select('id').where('id', '=', local.id).execute()).resolves.toEqual([]);
+      await expect(
+        db
+          .withTables<{ fedimmich_remote_asset: { assetId: string } }>()
+          .selectFrom('fedimmich_remote_asset')
+          .select('assetId')
+          .where('assetId', '=', local.id)
+          .execute(),
+      ).resolves.toEqual([]);
     });
   });
 });

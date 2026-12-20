@@ -458,6 +458,19 @@ describe(PeerAssetHandlers.name, () => {
       expect(await exists(assetId)).toBe(true);
     });
 
+    it('creates a new asset when an asset line for the deleted remote ID arrives again', async () => {
+      const { sut, asset, find, newAsset } = setup();
+      const { line, assetId } = await newAsset(PEER);
+      await deleteAssets(sut, [line.id]);
+
+      await asset(line);
+
+      const created = (await find(line))!;
+      expect(created).not.toBe(assetId);
+      expect(await exists(created)).toBe(true);
+      expect(await exists(assetId)).toBe(false);
+    });
+
     it("skips the asset of another instance's user", async () => {
       const { sut, newAsset } = setup();
       const { line, assetId } = await newAsset(OTHER);

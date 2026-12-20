@@ -501,7 +501,9 @@ home. The home passes it on to the album's other instances.
 that was in one of A's albums and has since been permanently deleted,
 or moved to the locked folder. B never sends this for an asset that was
 in none of A's albums. A deletes its copy, and its own stream then
-removes the links on the album's other instances.
+removes the links on the album's other instances. A keeps the asset's
+origin row, marked deleted, so its stream can still name the asset to
+those instances.
 
 - **Unlocking sends nothing.** Immich takes a locked asset out of every
   album and does not put it back on unlock, so the asset is in no album

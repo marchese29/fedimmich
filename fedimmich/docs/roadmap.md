@@ -477,7 +477,7 @@ Order: 1 first. Then each home-side task before its member-side task.
 | 5 | Member | Routing point, with tasks 1 and 2's writes | One place decides that an album's home is another instance and sends the write there. A client method per route. When the home accepts, the same change is made to the local copy; when it refuses or cannot be reached, the user gets an error and nothing changes. Medium tests against an instance that calls itself. | 2 days |
 | 6 | Member | Adding assets | Build the asset lines for the user's own assets, call the home, and add locally only what the home accepted. `PUT /albums/assets` is split: each remote album goes to its home, the local ones to Immich. Medium tests. | 1½ days |
 | 7 | Member | Contributed assets in the sync stream | The stream an instance serves gains its own users' assets that sit in the caller's albums, so a later thumbnail, edit or trashing reaches the home. Medium tests. | 1 day |
-| 8 | Home | A contributor's deleted asset | The home removes an asset its owner's instance has deleted. Needs a design decision first (note below). Medium tests. | 1 day |
+| 8 | Home | A contributor's deleted asset | The home removes an asset its owner's instance has deleted. Decision made: `assetDelete`; the origin row outlives the asset. Medium tests. | 1 day |
 | 9 | Member | Comments and likes | The four `/activities` routes are answered from the home for a shadow album, with users and assets turned back into local IDs. Nothing is stored locally. Medium tests. | 1½ days |
 
 Notes:
@@ -488,11 +488,8 @@ Notes:
 - **The home already accepts task 7's lines.** The asset handler takes
   a change from the owner's instance (verified,
   `peer-asset-handlers.ts`). So task 7 has no home-side half.
-- **Task 8 is a gap in the design.** The stream has no line for a
-  deleted asset. Today a deletion reaches other instances as a removed
-  link, which only an album's home may send. When Bob deletes his own
-  photo on B, nothing tells A. To be settled in the design before
-  cycle 31.
+- **Task 8 was a gap in the design.** The stream had no line for a
+  deleted asset. `assetDelete` settled it, in cycle 31.
 - **Task 5 applies a write locally by letting Immich's own service
   run** after the home accepts. The pull that follows finds the rows
   already there and changes nothing. This is the design's rule, under

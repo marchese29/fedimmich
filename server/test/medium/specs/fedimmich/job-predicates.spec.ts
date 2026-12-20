@@ -86,15 +86,16 @@ describe('job predicates for remote assets', () => {
     });
   });
 
-  it('streamForDeletedJob still selects a trashed remote asset', async () => {
+  it('streamForDeletedJob skips a trashed remote asset and selects a trashed local one', async () => {
     const { ctx, user, jobs } = await setup();
-    const { asset } = await ctx.newAsset({
-      ownerId: user.id,
-      originalPath: REMOTE_PATH,
-      deletedAt: new Date('2020-01-01'),
-    });
+    const deletedAt = new Date('2020-01-01');
+    const { asset: remote } = await ctx.newAsset({ ownerId: user.id, originalPath: REMOTE_PATH, deletedAt });
+    const { asset: local } = await ctx.newAsset({ ownerId: user.id, deletedAt });
 
-    await expect(ids(jobs.streamForDeletedJob(new Date()))).resolves.toContain(asset.id);
+    const selected = await ids(jobs.streamForDeletedJob(new Date()));
+
+    expect(selected).toContain(local.id);
+    expect(selected).not.toContain(remote.id);
   });
 
   describe('integrity streams', () => {
