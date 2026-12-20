@@ -42,18 +42,19 @@ export class AlbumAssetRepository {
     return row?.originalPath;
   }
 
-  /** Each of the assets that a user of another instance owns, with its owner. */
-  async getRemoteOwners(assetIds: string[]): Promise<Map<string, string>> {
+  /** The assets that a user of another instance owns, where that user is not one of `memberIds`. */
+  async getRemoteAssetIdsOfNonMembers(assetIds: string[], memberIds: string[]): Promise<Set<string>> {
     if (assetIds.length === 0) {
-      return new Map();
+      return new Set();
     }
     const rows = await this.db
       .selectFrom('asset')
       .innerJoin('fedimmich_shadow_user', 'fedimmich_shadow_user.userId', 'asset.ownerId')
-      .select(['asset.id', 'asset.ownerId'])
+      .select('asset.id')
       .where('asset.id', 'in', assetIds)
+      .$if(memberIds.length > 0, (qb) => qb.where('asset.ownerId', 'not in', memberIds))
       .execute();
-    return new Map(rows.map(({ id, ownerId }) => [id, ownerId]));
+    return new Set(rows.map(({ id }) => id));
   }
 
   /** For each album that refuses any, the assets of users of another instance who are not its members. */
@@ -61,15 +62,14 @@ export class AlbumAssetRepository {
     albumIds: string[],
     assetIds: string[],
   ): Promise<Map<string, Set<string>>> {
-    const byAlbum = new Map<string, Set<string>>();
     if (albumIds.length === 0 || assetIds.length === 0) {
-      return byAlbum;
+      return new Map();
     }
     const rows = await this.db
       .selectFrom('album')
       .crossJoin('asset')
       .innerJoin('fedimmich_shadow_user', 'fedimmich_shadow_user.userId', 'asset.ownerId')
-      .select(['album.id as albumId', 'asset.id as assetId'])
+      .select((eb) => ['album.id as albumId', eb.fn.agg<string[]>('array_agg', ['asset.id']).as('assetIds')])
       .where('album.id', 'in', albumIds)
       .where('asset.id', 'in', assetIds)
       .where((eb) =>
@@ -83,13 +83,9 @@ export class AlbumAssetRepository {
           ),
         ),
       )
+      .groupBy('album.id')
       .execute();
-    for (const { albumId, assetId } of rows) {
-      const refused = byAlbum.get(albumId) ?? new Set<string>();
-      refused.add(assetId);
-      byAlbum.set(albumId, refused);
-    }
-    return byAlbum;
+    return new Map(rows.map(({ albumId, assetIds }) => [albumId, new Set(assetIds)]));
   }
 
   async removeAssetsOwnedBy(albumId: string, ownerId: string): Promise<void> {

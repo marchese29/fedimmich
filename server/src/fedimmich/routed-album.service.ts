@@ -42,11 +42,10 @@ export class RoutedAlbumService extends AlbumService {
 
   /** A photo of a user of another instance is left out unless its owner is among the album's users. */
   override async create(auth: AuthDto, dto: CreateAlbumDto): Promise<AlbumResponseDto> {
-    const owners = await this.albumAssetRepository.getRemoteOwners(dto.assetIds ?? []);
-    if (owners.size > 0) {
-      const memberIds = new Set((dto.albumUsers ?? []).map(({ userId }) => userId));
-      const assetIds = dto.assetIds?.filter((id) => !owners.has(id) || memberIds.has(owners.get(id)!));
-      return super.create(auth, { ...dto, assetIds });
+    const memberIds = (dto.albumUsers ?? []).map(({ userId }) => userId);
+    const refused = await this.albumAssetRepository.getRemoteAssetIdsOfNonMembers(dto.assetIds ?? [], memberIds);
+    if (refused.size > 0) {
+      return super.create(auth, { ...dto, assetIds: dto.assetIds?.filter((id) => !refused.has(id)) });
     }
     return super.create(auth, dto);
   }
