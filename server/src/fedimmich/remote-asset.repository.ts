@@ -293,7 +293,7 @@ export class RemoteAssetRepository {
   The local IDs, by remote ID, of those assets the `instance` holds, and the IDs of the video halves of
   those that no asset outside them uses.
   */
-  async getDeletionOf(
+  async getAssetsToDelete(
     db: Kysely<DB>,
     instance: string,
     remoteIds: string[],
