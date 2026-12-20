@@ -623,6 +623,13 @@ relayed through another member's instance.
   changed the copy, and a change to a row already gone is not an error.
 - The decision "this album's home is a peer, call it instead of writing
   locally" is made in one place, not per endpoint.
+- **Limit: workflow plugins skip that place.** Immich's workflow feature
+  builds its own album and asset services
+  (`workflow-execution.service.ts`), so a plugin's album and asset writes
+  run Immich's code alone: a change to a shadow album stays local, and
+  the fork's refusals do not apply. The built-in plugin acts only on the
+  workflow owner's own photos and cannot reach this. A plugin an admin
+  installs could.
 - **Writes to an asset itself** (edit, delete) are refused unless the
   asset is local. Immich already restricts them to the owner.
 - If the home instance is offline the user sees an error.
