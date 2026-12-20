@@ -189,6 +189,17 @@ describe('line data schemas', () => {
     expect(LINE_DATA_SCHEMAS.linkDelete.safeParse({ albumId: ID, assetId: OTHER }).success).toBe(false);
   });
 
+  it('accepts an asset removal that names an asset', () => {
+    expect(LINE_DATA_SCHEMAS.assetDelete.parse({ assetId: ID })).toEqual({ assetId: ID });
+  });
+
+  it.each([
+    ['no asset', {}],
+    ['an asset that is not a uuid', { assetId: 'not-a-uuid' }],
+  ])('refuses an asset removal with %s', (_, data) => {
+    expect(LINE_DATA_SCHEMAS.assetDelete.safeParse(data).success).toBe(false);
+  });
+
   it('refuses data on a control line', () => {
     expect(LINE_DATA_SCHEMAS.ack.safeParse({ extra: 1 }).success).toBe(false);
   });

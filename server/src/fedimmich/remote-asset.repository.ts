@@ -289,6 +289,51 @@ export class RemoteAssetRepository {
     return rows.map(({ assetId }) => assetId);
   }
 
+  /**
+  The local IDs, by remote ID, of those assets the `instance` holds, and the IDs of the video halves of
+  those that no asset outside them uses.
+  */
+  async getDeletionOf(
+    db: Kysely<DB>,
+    instance: string,
+    remoteIds: string[],
+  ): Promise<{ localIds: Map<string, string>; freeVideoIds: string[] }> {
+    if (remoteIds.length === 0) {
+      return { localIds: new Map(), freeVideoIds: [] };
+    }
+    const rows = await db
+      .withTables<Tables>()
+      .selectFrom(TABLE)
+      .innerJoin('asset', 'asset.id', `${TABLE}.assetId`)
+      .select([`${TABLE}.remoteId`, `${TABLE}.assetId`, 'asset.livePhotoVideoId'])
+      .where(`${TABLE}.instance`, '=', instance)
+      .where(`${TABLE}.remoteId`, 'in', remoteIds)
+      .execute();
+    const localIds = new Map(rows.map(({ remoteId, assetId }) => [remoteId, assetId]));
+    const videoIds = [...new Set(rows.map(({ livePhotoVideoId }) => livePhotoVideoId))].filter((id) => id !== null);
+    if (videoIds.length === 0) {
+      return { localIds, freeVideoIds: [] };
+    }
+
+    const free = await db
+      .selectFrom('asset')
+      .select('asset.id')
+      .where('asset.id', 'in', videoIds)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('asset as still')
+              .select('still.id')
+              .whereRef('still.livePhotoVideoId', '=', 'asset.id')
+              .where('still.id', 'not in', localIds.values().toArray()),
+          ),
+        ),
+      )
+      .execute();
+    return { localIds, freeVideoIds: free.map(({ id }) => id) };
+  }
+
   /** Deletes the assets, and returns the paths of their originals and files. */
   async deleteAll(db: Kysely<DB>, ids: string[]): Promise<string[]> {
     if (ids.length === 0) {

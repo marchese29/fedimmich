@@ -26,6 +26,7 @@ export const createPeerSyncApplier = (
       member: peerAlbumHandlers.member,
       memberDelete: peerAlbumHandlers.memberDelete,
       asset: peerAssetHandlers.asset,
+      assetDelete: peerAssetHandlers.assetDelete,
       link: peerAssetHandlers.link,
       linkDelete: peerAssetHandlers.linkDelete,
     },
