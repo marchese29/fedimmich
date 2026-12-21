@@ -12,6 +12,7 @@ import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { signGrant } from 'src/fedimmich/grant.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
+import { PeerActivityService } from 'src/fedimmich/peer-activity.service.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
 import { PeerKeyError, PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
@@ -39,6 +40,8 @@ describe(FederationController.name, () => {
     removeAlbumMember: vi.fn(),
     updateAlbumMember: vi.fn(),
   };
+
+  const peerActivities = { search: vi.fn(), statistics: vi.fn(), create: vi.fn(), delete: vi.fn() };
 
   const signed = async (
     method: 'GET' | 'POST',
@@ -74,6 +77,7 @@ describe(FederationController.name, () => {
       { provide: PeerAssetFileService, useValue: assetFiles },
       { provide: PeerAvatarService, useValue: { getAvatar: vi.fn() } },
       { provide: PeerWriteService, useValue: peerWrites },
+      { provide: PeerActivityService, useValue: peerActivities },
     ]);
     return () => ctx.close();
   });
@@ -84,7 +88,7 @@ describe(FederationController.name, () => {
     peerSync.stream.mockReset();
     grants.issue.mockReset();
     instanceKeys.getOrCreate.mockReset();
-    for (const write of Object.values(peerWrites)) {
+    for (const write of [...Object.values(peerWrites), ...Object.values(peerActivities)]) {
       write.mockReset();
     }
     ctx.reset();
@@ -576,6 +580,68 @@ describe(FederationController.name, () => {
       expect(peerWrites.removeAlbumAssets).not.toHaveBeenCalled();
       expect(peerWrites.removeAlbumMember).not.toHaveBeenCalled();
       expect(peerWrites.updateAlbumMember).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('album activities', () => {
+    const ALBUM = '0b6a8bd5-6c7a-4a43-9a4c-1a1f5e0c2f11';
+    const USER = '6f0c3a52-2b1e-4d8e-9a77-0c5b1d2e3f40';
+    const asset = { assetId: USER, assetInstance: 'c.example' };
+    const base = `/federation/v1/albums/${ALBUM}/activities`;
+
+    it('passes a search on and answers with the activities', async () => {
+      const answer = { activities: [] };
+      peerActivities.search.mockResolvedValue(answer);
+      const write = { userId: USER, asset, type: 'comment' };
+
+      const { status, body } = await sendWrite('POST', `${base}/search`, write);
+
+      expect(status).toBe(200);
+      expect(body).toEqual(answer);
+      expect(peerActivities.search).toHaveBeenCalledWith('b.example', ALBUM, write);
+    });
+
+    it('passes a statistics request on and answers with the counts', async () => {
+      peerActivities.statistics.mockResolvedValue({ comments: 1, likes: 2 });
+
+      const { status, body } = await sendWrite('POST', `${base}/statistics`, { userId: USER });
+
+      expect(status).toBe(200);
+      expect(body).toEqual({ comments: 1, likes: 2 });
+      expect(peerActivities.statistics).toHaveBeenCalledWith('b.example', ALBUM, { userId: USER });
+    });
+
+    it('passes a creation on and answers with the result', async () => {
+      peerActivities.create.mockResolvedValue({ duplicate: true });
+      const write = { userId: USER, type: 'like', asset };
+
+      const { status, body } = await sendWrite('POST', base, write);
+
+      expect(status).toBe(200);
+      expect(body).toEqual({ duplicate: true });
+      expect(peerActivities.create).toHaveBeenCalledWith('b.example', ALBUM, write);
+    });
+
+    it('passes a deletion on', async () => {
+      const { status } = await sendWrite('POST', `${base}/${USER}/delete`, { userId: USER });
+
+      expect(status).toBe(204);
+      expect(peerActivities.delete).toHaveBeenCalledWith('b.example', ALBUM, USER, { userId: USER });
+    });
+
+    it.each([
+      ['a comment without text', base, { userId: USER, type: 'comment' }],
+      ['a like with text', base, { userId: USER, type: 'like', comment: 'hi' }],
+      ['an unknown level', `${base}/search`, { userId: USER, level: 'sideways' }],
+      ['an author without an instance', `${base}/search`, { userId: USER, author: { userId: USER } }],
+      ['no user', `${base}/statistics`, {}],
+    ])('refuses %s', async (_, path, body) => {
+      const { status } = await sendWrite('POST', path, body);
+
+      expect(status).toBe(400);
+      expect(peerActivities.search).not.toHaveBeenCalled();
+      expect(peerActivities.statistics).not.toHaveBeenCalled();
+      expect(peerActivities.create).not.toHaveBeenCalled();
     });
   });
 

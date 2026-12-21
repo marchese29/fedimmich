@@ -21,6 +21,7 @@ import { GrantGuard } from 'src/fedimmich/grant.guard.js';
 import { GrantService } from 'src/fedimmich/grant.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
+import { PeerActivityService } from 'src/fedimmich/peer-activity.service.js';
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
@@ -445,6 +446,7 @@ describe(PeerPullService.name, () => {
           },
           { provide: PeerAvatarService, useValue: { getAvatar: vi.fn() } },
           { provide: PeerWriteService, useValue: {} },
+          { provide: PeerActivityService, useValue: {} },
           PeerSyncService,
           GrantService,
           FederationGuard,

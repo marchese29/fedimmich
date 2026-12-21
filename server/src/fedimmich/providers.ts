@@ -19,6 +19,8 @@ import { GrantService } from 'src/fedimmich/grant.service.js';
 import { GuardedAssetService } from 'src/fedimmich/guarded-asset.service.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
+import { PeerActivityService } from 'src/fedimmich/peer-activity.service.js';
+import { PeerActor } from 'src/fedimmich/peer-actor.js';
 import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
@@ -109,7 +111,9 @@ export const fedimmichProviders: Provider[] = [
   AlbumAssetRepository,
   PeerAssetFileService,
   PeerAvatarService,
+  PeerActor,
   PeerWriteService,
+  PeerActivityService,
   AlbumWriteRouter,
   // Replaces Immich's, which comes earlier in the app's providers.
   { provide: AlbumService, useClass: RoutedAlbumService },
