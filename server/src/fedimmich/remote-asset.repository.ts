@@ -120,6 +120,20 @@ export class RemoteAssetRepository {
     );
   }
 
+  /** The IDs among `assetIds` of assets that are not in the trash. */
+  async untrashedAmong(db: Kysely<DB>, assetIds: string[]): Promise<Set<string>> {
+    if (assetIds.length === 0) {
+      return new Set();
+    }
+    const rows = await db
+      .selectFrom('asset')
+      .select('asset.id')
+      .where('asset.id', 'in', assetIds)
+      .where('asset.deletedAt', 'is', null)
+      .execute();
+    return new Set(rows.map(({ id }) => id));
+  }
+
   /**
   The instance holding each asset's original, and the asset's ID there, by local ID. An asset with a remote
   row is that instance's; one without, whose original is not a remote path, is this instance's own.

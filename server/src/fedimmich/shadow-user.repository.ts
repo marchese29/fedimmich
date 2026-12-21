@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import { AuthUser, columns } from 'src/database.js';
+import { AuthUser, User, columns } from 'src/database.js';
 import { isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
@@ -40,6 +40,18 @@ export type ShadowUserRecord = {
 
 /** A user as other instances name them: their ID on their own instance. */
 export type UserOrigin = { userId: string; instance: string };
+
+const originKey = ({ instance, userId }: UserOrigin) =>
+  JSON.stringify([isThisInstance(instance) ? thisInstanceName() : instance, userId]);
+
+/** The local users a lookup found, read by each user's origin. */
+export class LocalUsers {
+  constructor(private readonly found: Map<string, User>) {}
+
+  get(origin: UserOrigin): User | undefined {
+    return this.found.get(originKey(origin));
+  }
+}
 
 export type ShadowUserInput = {
   instance: string;
@@ -130,6 +142,52 @@ export class ShadowUserRepository {
       .where('remoteId', '=', userId)
       .executeTakeFirst();
     return shadow && { userId: shadow.userId, isLocal: false };
+  }
+
+  /** The users `origins` name that this instance has: its own users, and shadow users. One query. */
+  async findUsers(origins: UserOrigin[]): Promise<LocalUsers> {
+    const distinct = new Map(origins.map((origin) => [originKey(origin), origin])).values().toArray();
+    const own = distinct.filter(({ instance }) => isThisInstance(instance)).map(({ userId }) => userId);
+    const shadows = distinct
+      .filter(({ instance }) => !isThisInstance(instance))
+      .map(({ instance, userId }) => ({ instance, remoteId: userId }));
+    if (own.length === 0 && shadows.length === 0) {
+      return new LocalUsers(new Map());
+    }
+
+    // A union rather than a join with `or`, so each half keeps its index.
+    const rows = await this.db
+      .selectFrom(TABLE)
+      .innerJoin('user', 'user.id', `${TABLE}.userId`)
+      .select([...columns.userPrefix, `${TABLE}.instance`, `${TABLE}.remoteId`])
+      .where('user.deletedAt', 'is', null)
+      .where(({ eb, refTuple, tuple, lit }) =>
+        shadows.length === 0
+          ? lit(false)
+          : eb(
+              refTuple(`${TABLE}.instance`, `${TABLE}.remoteId`),
+              'in',
+              shadows.map(({ instance, remoteId }) => tuple(instance, remoteId)),
+            ),
+      )
+      .unionAll((eb) =>
+        eb
+          .selectFrom('user')
+          .leftJoin(TABLE, `${TABLE}.userId`, 'user.id')
+          .select([
+            ...columns.userPrefix,
+            sql<string>`cast(${thisInstanceName()} as text)`.as('instance'),
+            'user.id as remoteId',
+          ])
+          .where('user.deletedAt', 'is', null)
+          .where((eb) => (own.length === 0 ? eb.lit(false) : eb('user.id', 'in', own)))
+          .where(`${TABLE}.userId`, 'is', null),
+      )
+      .execute();
+
+    return new LocalUsers(
+      new Map(rows.map(({ instance, remoteId, ...user }) => [originKey({ instance, userId: remoteId }), user as User])),
+    );
   }
 
   /** The shadow user of `instance` with this remote ID, as the user a request acts as, with when it was deleted. */

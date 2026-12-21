@@ -14,6 +14,18 @@ import {
 } from 'src/fedimmich/federation-api.js';
 import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js';
 import {
+  ActivityCreate,
+  ActivityCreateAnswer,
+  ActivityCreateAnswerSchema,
+  ActivityDelete,
+  ActivitySearch,
+  ActivitySearchAnswer,
+  ActivitySearchAnswerSchema,
+  ActivityStatistics,
+  ActivityStatisticsAnswer,
+  ActivityStatisticsAnswerSchema,
+} from 'src/fedimmich/peer-activity.js';
+import {
   AlbumAssetsAdd,
   AlbumAssetsAddAnswer,
   AlbumAssetsAddAnswerSchema,
@@ -98,6 +110,10 @@ export interface Peer {
   removeAlbumAssets(albumId: string, write: AlbumAssetsRemove): Promise<void>;
   removeAlbumMember(albumId: string, write: AlbumMemberRemove): Promise<void>;
   updateAlbumMember(albumId: string, write: AlbumMemberUpdate): Promise<void>;
+  searchActivities(albumId: string, search: ActivitySearch): Promise<ActivitySearchAnswer>;
+  activityStatistics(albumId: string, request: ActivityStatistics): Promise<ActivityStatisticsAnswer>;
+  createActivity(albumId: string, write: ActivityCreate): Promise<ActivityCreateAnswer>;
+  deleteActivity(albumId: string, activityId: string, write: ActivityDelete): Promise<void>;
 }
 
 /** With a `grant`, the instance need not be on the trusted-instance list. */
@@ -140,6 +156,29 @@ export class PeerClient {
         this.write(instance, { method: 'POST', path: `/albums/${albumId}/members/remove`, body }),
       updateAlbumMember: (albumId, body) =>
         this.write(instance, { method: 'PATCH', path: `/albums/${albumId}/members`, body }),
+      searchActivities: (albumId, body) =>
+        this.call(
+          instance,
+          { method: 'POST', path: `/albums/${albumId}/activities/search`, body },
+          ActivitySearchAnswerSchema,
+          'activity list',
+        ),
+      activityStatistics: (albumId, body) =>
+        this.call(
+          instance,
+          { method: 'POST', path: `/albums/${albumId}/activities/statistics`, body },
+          ActivityStatisticsAnswerSchema,
+          'activity statistics',
+        ),
+      createActivity: (albumId, body) =>
+        this.call(
+          instance,
+          { method: 'POST', path: `/albums/${albumId}/activities`, body },
+          ActivityCreateAnswerSchema,
+          'activity',
+        ),
+      deleteActivity: (albumId, activityId, body) =>
+        this.write(instance, { method: 'POST', path: `/albums/${albumId}/activities/${activityId}/delete`, body }),
     };
   }
 
