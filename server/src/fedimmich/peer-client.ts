@@ -32,6 +32,7 @@ import {
   AlbumAssetsRemove,
   AlbumMemberRemove,
   AlbumMemberUpdate,
+  AlbumMembersAdd,
   AlbumWrite,
 } from 'src/fedimmich/peer-write.js';
 import { signRequest } from 'src/fedimmich/signature.js';
@@ -108,6 +109,7 @@ export interface Peer {
   updateAlbum(albumId: string, write: AlbumWrite): Promise<void>;
   addAlbumAssets(albumId: string, write: AlbumAssetsAdd): Promise<AlbumAssetsAddAnswer>;
   removeAlbumAssets(albumId: string, write: AlbumAssetsRemove): Promise<void>;
+  addAlbumMembers(albumId: string, write: AlbumMembersAdd): Promise<void>;
   removeAlbumMember(albumId: string, write: AlbumMemberRemove): Promise<void>;
   updateAlbumMember(albumId: string, write: AlbumMemberUpdate): Promise<void>;
   searchActivities(albumId: string, search: ActivitySearch): Promise<ActivitySearchAnswer>;
@@ -152,6 +154,8 @@ export class PeerClient {
         ),
       removeAlbumAssets: (albumId, body) =>
         this.write(instance, { method: 'POST', path: `/albums/${albumId}/assets/remove`, body }),
+      addAlbumMembers: (albumId, body) =>
+        this.write(instance, { method: 'POST', path: `/albums/${albumId}/members`, body }),
       removeAlbumMember: (albumId, body) =>
         this.write(instance, { method: 'POST', path: `/albums/${albumId}/members/remove`, body }),
       updateAlbumMember: (albumId, body) =>
