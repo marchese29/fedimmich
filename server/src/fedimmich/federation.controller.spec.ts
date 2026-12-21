@@ -37,6 +37,7 @@ describe(FederationController.name, () => {
     updateAlbum: vi.fn(),
     removeAlbumAssets: vi.fn(),
     addAlbumAssets: vi.fn(),
+    addAlbumMembers: vi.fn(),
     removeAlbumMember: vi.fn(),
     updateAlbumMember: vi.fn(),
   };
@@ -541,6 +542,15 @@ describe(FederationController.name, () => {
       expect(peerWrites.addAlbumAssets).toHaveBeenCalledWith('b.example', ALBUM, write);
     });
 
+    it('passes a member addition on', async () => {
+      const write = { userId: USER, members: [{ ...member, role: 'viewer' }] };
+
+      const { status } = await sendWrite('POST', members, write);
+
+      expect(status).toBe(204);
+      expect(peerWrites.addAlbumMembers).toHaveBeenCalledWith('b.example', ALBUM, write);
+    });
+
     it('passes a member removal on', async () => {
       const write = { userId: USER, member };
 
@@ -572,10 +582,37 @@ describe(FederationController.name, () => {
         { userId: USER, assets: Array.from({ length: 251 }, () => asset), lines: [] },
       ],
       ['a malformed line', 'POST', additions, { userId: USER, assets: [asset], lines: [{ id: USER }] }],
+      ['no members to add', 'POST', members, { userId: USER, members: [] }],
+      [
+        'too many members to add',
+        'POST',
+        members,
+        { userId: USER, members: Array.from({ length: 101 }, () => ({ ...member, role: 'viewer' })) },
+      ],
+      ['an owner to add', 'POST', members, { userId: USER, members: [{ ...member, role: 'owner' }] }],
+      [
+        'a member to add without an instance',
+        'POST',
+        members,
+        { userId: USER, members: [{ userId: USER, role: 'viewer' }] },
+      ],
+      [
+        'a member to add whose ID is not a UUID',
+        'POST',
+        members,
+        { userId: USER, members: [{ ...member, userId: 'bob', role: 'viewer' }] },
+      ],
+      [
+        'a member to add whose instance is not an instance name',
+        'POST',
+        members,
+        { userId: USER, members: [{ ...member, instance: 'not an instance', role: 'viewer' }] },
+      ],
     ] as const)('refuses %s', async (_, method, path, body) => {
       const { status } = await sendWrite(method, path, body);
 
       expect(status).toBe(400);
+      expect(peerWrites.addAlbumMembers).not.toHaveBeenCalled();
       expect(peerWrites.addAlbumAssets).not.toHaveBeenCalled();
       expect(peerWrites.removeAlbumAssets).not.toHaveBeenCalled();
       expect(peerWrites.removeAlbumMember).not.toHaveBeenCalled();

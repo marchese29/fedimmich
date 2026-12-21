@@ -1,8 +1,9 @@
-import { BadGatewayException, Inject, Injectable } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { chunk } from 'lodash-es';
 import { InjectKysely } from 'nestjs-kysely';
 import {
+  AddUsersDto,
   AlbumResponseDto,
   AlbumsAddAssetsDto,
   AlbumsAddAssetsResponseDto,
@@ -24,6 +25,8 @@ import { AssetOrigin, RemoteAssetRepository } from 'src/fedimmich/remote-asset.r
 import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
 
+const INDIRECT_USER_REFUSAL = 'Cannot share with a user of a server that is not trusted';
+
 /** `unsendable`: the user's own assets that no line can name, refused without asking the home. */
 type AddSelection = { localIds: string[]; assets: AssetOrigin[]; lines: AssetLine[]; unsendable: Set<string> };
 
@@ -40,14 +43,26 @@ export class RoutedAlbumService extends AlbumService {
   @Inject(PeerSyncRepository) private peerSyncRepository!: PeerSyncRepository;
   @Inject(RemoteAssetRepository) private remoteAssetRepository!: RemoteAssetRepository;
 
+  private async refuseIndirect(userIds: string[]): Promise<void> {
+    if (await this.shadowUserRepository.hasIndirect(userIds)) {
+      throw new BadRequestException(INDIRECT_USER_REFUSAL);
+    }
+  }
+
   /** A photo of a user of another instance is left out unless its owner is among the album's users. */
   override async create(auth: AuthDto, dto: CreateAlbumDto): Promise<AlbumResponseDto> {
     const memberIds = (dto.albumUsers ?? []).map(({ userId }) => userId);
+    await this.refuseIndirect(memberIds);
     const refused = await this.albumAssetRepository.getRemoteAssetIdsOfNonMembers(dto.assetIds ?? [], memberIds);
     if (refused.size > 0) {
       return super.create(auth, { ...dto, assetIds: dto.assetIds?.filter((id) => !refused.has(id)) });
     }
     return super.create(auth, dto);
+  }
+
+  override async addUsers(auth: AuthDto, id: string, dto: AddUsersDto): Promise<AlbumResponseDto> {
+    await this.refuseIndirect(dto.albumUsers.map(({ userId }) => userId));
+    return super.addUsers(auth, id, dto);
   }
 
   override async update(auth: AuthDto, id: string, dto: UpdateAlbumDto): Promise<AlbumResponseDto> {
