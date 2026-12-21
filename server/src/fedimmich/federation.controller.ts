@@ -37,6 +37,7 @@ import {
   AlbumAssetsRemoveDto,
   AlbumMemberRemoveDto,
   AlbumMemberUpdateDto,
+  AlbumMembersAddDto,
   AlbumWriteDto,
 } from 'src/fedimmich/peer-write.js';
 import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
@@ -113,6 +114,13 @@ export class FederationController {
   @FederationRoute()
   addAlbumAssets(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumAssetsAddDto) {
     return this.peerWriteService.addAlbumAssets(peer, id, body);
+  }
+
+  @Post('v1/albums/:id/members')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @FederationRoute()
+  addAlbumMembers(@Peer() peer: string, @Param('id') id: string, @Body() body: AlbumMembersAddDto) {
+    return this.peerWriteService.addAlbumMembers(peer, id, body);
   }
 
   @Post('v1/albums/:id/members/remove')

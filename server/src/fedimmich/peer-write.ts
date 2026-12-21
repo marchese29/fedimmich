@@ -75,11 +75,30 @@ export type AlbumMemberRemove = z.infer<typeof AlbumMemberRemoveSchema>;
 
 export class AlbumMemberRemoveDto extends createZodDto(AlbumMemberRemoveSchema) {}
 
+// An album has one owner, and ownership does not move. The `boolean` keeps the type that of Immich's role.
+const MemberRoleSchema = z
+  .enum(AlbumUserRole)
+  .refine((role): boolean => role !== AlbumUserRole.Owner, 'Ownership cannot be given');
+
+/** How many members one request may add: the home runs a few queries and queues a job for each. */
+export const MAX_MEMBERS_PER_ADD = 100;
+
+export const AlbumMembersAddSchema = z.object({
+  userId: z.uuid(),
+  members: z
+    .array(MemberSchema.extend({ role: MemberRoleSchema }))
+    .min(1)
+    .max(MAX_MEMBERS_PER_ADD),
+});
+
+export type AlbumMembersAdd = z.infer<typeof AlbumMembersAddSchema>;
+
+export class AlbumMembersAddDto extends createZodDto(AlbumMembersAddSchema) {}
+
 export const AlbumMemberUpdateSchema = z.object({
   userId: z.uuid(),
   member: MemberSchema,
-  // An album has one owner, and ownership does not move. The `boolean` keeps the type that of Immich's role.
-  role: z.enum(AlbumUserRole).refine((role): boolean => role !== AlbumUserRole.Owner, 'Ownership cannot be given'),
+  role: MemberRoleSchema,
 });
 
 export type AlbumMemberUpdate = z.infer<typeof AlbumMemberUpdateSchema>;

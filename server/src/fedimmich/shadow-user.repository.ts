@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Kysely, sql } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
 import { AuthUser, User, columns } from 'src/database.js';
-import { isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
+import { fedimmichSettings, isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { inTransaction } from 'src/fedimmich/transaction.js';
 import { buildRemoteUri, isValidPeer, peerHost } from 'src/fedimmich/uri.js';
@@ -226,10 +226,20 @@ export class ShadowUserRepository {
     return (await this.get(userId)) !== undefined;
   }
 
-  /** True when the user is a shadow user of an instance that is not in `trusted`. */
-  async isIndirect(userId: string, trusted: string[]): Promise<boolean> {
-    const shadow = await this.get(userId);
-    return shadow !== undefined && !trusted.includes(shadow.instance);
+  /** True when any of the users is a shadow user of an instance that is not on the trusted-instance list. */
+  async hasIndirect(userIds: string[]): Promise<boolean> {
+    if (userIds.length === 0) {
+      return false;
+    }
+    const { trustedInstances } = fedimmichSettings();
+    const row = await this.db
+      .selectFrom(TABLE)
+      .select('userId')
+      .where('userId', '=', sql<string>`any(${userIds})`)
+      .where('instance', '<>', sql<string>`all(${trustedInstances})`)
+      .limit(1)
+      .executeTakeFirst();
+    return row !== undefined;
   }
 
   /** Shadow users of the `trusted` instances, newest first. */

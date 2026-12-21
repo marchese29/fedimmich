@@ -294,19 +294,47 @@ describe(ShadowUserRepository.name, () => {
     });
   });
 
-  describe('isIndirect', () => {
+  describe('hasIndirect', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
     it('follows the trusted list with no write between', async () => {
       const userId = await upsert(input());
 
-      expect(await sut.isIndirect(userId, [])).toBe(true);
-      expect(await sut.isIndirect(userId, ['b.example'])).toBe(false);
-      expect(await sut.isIndirect(userId, ['c.example'])).toBe(true);
+      vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', 'b.example');
+      expect(await sut.hasIndirect([userId])).toBe(false);
+      vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', 'c.example');
+      expect(await sut.hasIndirect([userId])).toBe(true);
+      vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', 'b.example');
+      expect(await sut.hasIndirect([userId])).toBe(false);
     });
 
-    it('is false for a local user', async () => {
+    it('is false for local users, and for no users', async () => {
+      vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', 'c.example');
       await insertLocalUser(db, ID);
 
-      expect(await sut.isIndirect(ID, [])).toBe(false);
+      expect(await sut.hasIndirect([ID])).toBe(false);
+      expect(await sut.hasIndirect([])).toBe(false);
+    });
+
+    it('is true when one of several users is indirect', async () => {
+      vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', 'b.example');
+      await insertLocalUser(db, ID);
+      const listed = await upsert(input({ remoteId: OTHER_ID }));
+      const unlisted = await upsert(input({ instance: 'c.example' }));
+
+      expect(await sut.hasIndirect([ID, listed])).toBe(false);
+      expect(await sut.hasIndirect([ID, listed, unlisted])).toBe(true);
+    });
+
+    it('makes every shadow user indirect when the list is empty, and no local user', async () => {
+      vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', '');
+      await insertLocalUser(db, ID);
+      const shadow = await upsert(input({ remoteId: OTHER_ID }));
+
+      expect(await sut.hasIndirect([shadow])).toBe(true);
+      expect(await sut.hasIndirect([ID])).toBe(false);
     });
   });
 

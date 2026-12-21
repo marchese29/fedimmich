@@ -358,6 +358,174 @@ describe(PeerWriteService.name, () => {
     });
   });
 
+  describe('addAlbumMembers', () => {
+    beforeEach(() => {
+      vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${PEER},${THIRD}`);
+    });
+
+    it('lets an editor add a user of the peer, a user of a third instance and a local user, each with the role asked', async () => {
+      const { sut, ctx, album, bobId, carol, carolId, roles } = await setup();
+      const erinId = randomUUID();
+      const erin = await insertShadowUser(db, { instance: PEER, remoteId: erinId, name: 'Erin' });
+      const { user } = await ctx.newUser();
+      const local = user.id;
+
+      await sut.addAlbumMembers(PEER, album.id, {
+        userId: bobId,
+        members: [
+          { userId: erinId, instance: PEER, role: AlbumUserRole.Viewer },
+          { userId: carolId, instance: THIRD, role: AlbumUserRole.Editor },
+          { userId: local, instance: THIS, role: AlbumUserRole.Viewer },
+        ],
+      });
+
+      await expect(roles()).resolves.toMatchObject({
+        [erin]: AlbumUserRole.Viewer,
+        [carol]: AlbumUserRole.Editor,
+        [local]: AlbumUserRole.Viewer,
+      });
+    });
+
+    it("raises AlbumInvite for each added member with the acting user's name as sender", async () => {
+      const { sut, ctx, album, bobId, carolId, carol } = await setup();
+      const { user } = await ctx.newUser();
+      const local = user.id;
+
+      await sut.addAlbumMembers(PEER, album.id, {
+        userId: bobId,
+        members: [
+          { userId: carolId, instance: THIRD, role: AlbumUserRole.Viewer },
+          { userId: local, instance: THIS, role: AlbumUserRole.Viewer },
+        ],
+      });
+
+      const { emit } = ctx.getMock(EventRepository);
+      expect(emit).toHaveBeenCalledTimes(2);
+      expect(emit).toHaveBeenCalledWith('AlbumInvite', { id: album.id, userId: carol, senderName: 'Bob' });
+      expect(emit).toHaveBeenCalledWith('AlbumInvite', { id: album.id, userId: local, senderName: 'Bob' });
+    });
+
+    it('skips a member who is already in the album, and leaves their role', async () => {
+      const { sut, ctx, album, bobId, carolId, roles, carol, addCarol } = await setup();
+      await addCarol(AlbumUserRole.Viewer);
+      ctx.getMock(EventRepository).emit.mockClear();
+
+      await sut.addAlbumMembers(PEER, album.id, {
+        userId: bobId,
+        members: [{ userId: carolId, instance: THIRD, role: AlbumUserRole.Editor }],
+      });
+
+      await expect(roles()).resolves.toHaveProperty(carol, AlbumUserRole.Viewer);
+      expect(ctx.getMock(EventRepository).emit).not.toHaveBeenCalled();
+    });
+
+    it('does not let a viewer add a member', async () => {
+      const { sut, album, bobId, carol, carolId, roles } = await setup(AlbumUserRole.Viewer);
+
+      await expect(
+        sut.addAlbumMembers(PEER, album.id, {
+          userId: bobId,
+          members: [{ userId: carolId, instance: THIRD, role: AlbumUserRole.Viewer }],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(roles()).resolves.not.toHaveProperty(carol);
+    });
+
+    it("answers a viewer with Immich's refusal even when a member named is not known", async () => {
+      const { sut, album, bobId } = await setup(AlbumUserRole.Viewer);
+
+      await expect(
+        sut.addAlbumMembers(PEER, album.id, {
+          userId: bobId,
+          members: [{ userId: randomUUID(), instance: THIRD, role: AlbumUserRole.Viewer }],
+        }),
+      ).rejects.toThrow(new BadRequestException('Not found or no album.share access'));
+    });
+
+    it('refuses a member that is not known, and adds nobody', async () => {
+      const { sut, album, bobId, carol, carolId, roles } = await setup();
+
+      await expect(
+        sut.addAlbumMembers(PEER, album.id, {
+          userId: bobId,
+          members: [
+            { userId: carolId, instance: THIRD, role: AlbumUserRole.Viewer },
+            { userId: randomUUID(), instance: THIRD, role: AlbumUserRole.Viewer },
+          ],
+        }),
+      ).rejects.toThrow(WriteRefusedException);
+
+      await expect(roles()).resolves.not.toHaveProperty(carol);
+    });
+
+    it('refuses a deleted user as not known', async () => {
+      const { sut, album, bobId, carol, carolId, roles } = await setup();
+      await db.updateTable('user').set({ deletedAt: new Date() }).where('id', '=', carol).execute();
+
+      await expect(
+        sut.addAlbumMembers(PEER, album.id, {
+          userId: bobId,
+          members: [{ userId: carolId, instance: THIRD, role: AlbumUserRole.Viewer }],
+        }),
+      ).rejects.toThrow(WriteRefusedException);
+
+      await expect(roles()).resolves.not.toHaveProperty(carol);
+    });
+
+    it('refuses a member whose instance is off the list, and adds nobody', async () => {
+      vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', PEER);
+      const { sut, ctx, album, bobId, carol, carolId, roles } = await setup();
+      const { user } = await ctx.newUser();
+      const local = user.id;
+
+      await expect(
+        sut.addAlbumMembers(PEER, album.id, {
+          userId: bobId,
+          members: [
+            { userId: local, instance: THIS, role: AlbumUserRole.Viewer },
+            { userId: carolId, instance: THIRD, role: AlbumUserRole.Viewer },
+          ],
+        }),
+      ).rejects.toThrow(new BadRequestException('Cannot share with a user of a server that is not trusted'));
+
+      const added = await roles();
+      expect(added).not.toHaveProperty(carol);
+      expect(added).not.toHaveProperty(local);
+    });
+
+    it('refuses a user of another instance than the caller as the acting user', async () => {
+      const { sut, album, carolId } = await setup();
+
+      await expect(
+        sut.addAlbumMembers(PEER, album.id, {
+          userId: carolId,
+          members: [{ userId: carolId, instance: THIRD, role: AlbumUserRole.Viewer }],
+        }),
+      ).rejects.toThrow(WriteRefusedException);
+    });
+
+    it('adds 100 members in one call', async () => {
+      const { sut, album, bobId, roles } = await setup();
+      const members = Array.from({ length: 100 }, (_, i) => ({
+        userId: randomUUID(),
+        instance: THIRD,
+        role: AlbumUserRole.Viewer,
+        name: `Member ${i}`,
+      }));
+      for (const { userId, name } of members) {
+        await insertShadowUser(db, { instance: THIRD, remoteId: userId, name });
+      }
+
+      await sut.addAlbumMembers(PEER, album.id, {
+        userId: bobId,
+        members: members.map(({ userId, instance, role }) => ({ userId, instance, role })),
+      });
+
+      expect(Object.keys(await roles())).toHaveLength(102);
+    });
+  });
+
   describe('removeAlbumMember', () => {
     it('lets a user leave', async () => {
       const { sut, album, bob, bobId, roles } = await setup(AlbumUserRole.Viewer);

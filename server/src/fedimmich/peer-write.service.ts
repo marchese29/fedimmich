@@ -12,6 +12,7 @@ import {
   AlbumAssetsRemove,
   AlbumMemberRemove,
   AlbumMemberUpdate,
+  AlbumMembersAdd,
   AlbumWrite,
 } from 'src/fedimmich/peer-write.js';
 import { AssetOrigin, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
@@ -99,6 +100,21 @@ export class PeerWriteService {
           : { success: false, error: BulkIdErrorReason.NOT_FOUND };
       }),
     };
+  }
+
+  /** Adds no one unless every member named is known here. */
+  async addAlbumMembers(peer: string, albumId: string, write: AlbumMembersAdd): Promise<void> {
+    const auth = await this.peerActor.authorize(peer, albumId, write.userId);
+    // Before the members are looked up, so that a viewer cannot learn which users are known here.
+    await requireAccess(this.accessRepository, { auth, permission: Permission.AlbumShare, ids: [albumId] });
+
+    const refuse = this.peerActor.refusal(peer, albumId);
+    const users = await this.shadowUserRepository.findUsers(write.members);
+    const albumUsers = write.members.map((member) => ({
+      userId: users.get(member)?.id ?? refuse(`no user ${member.userId} of ${member.instance}`),
+      role: member.role,
+    }));
+    await this.albumService.addUsers(auth, albumId, { albumUsers });
   }
 
   async removeAlbumMember(peer: string, albumId: string, write: AlbumMemberRemove): Promise<void> {
