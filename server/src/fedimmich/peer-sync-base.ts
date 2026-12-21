@@ -6,6 +6,7 @@ export type Tables = {
   fedimmich_shadow_user: { userId: string; instance: string; remoteId: string; handle: string };
   fedimmich_remote_asset: { assetId: string; instance: string; remoteId: string };
   fedimmich_remote_album: { albumId: string; home: string; remoteId: string };
+  fedimmich_album_inviter: { albumId: string; userId: string; inviterId: string };
 };
 
 export type FedimmichDB = DB & Tables;

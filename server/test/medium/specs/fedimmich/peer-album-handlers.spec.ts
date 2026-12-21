@@ -58,7 +58,10 @@ const setup = async () => {
   });
 
   const album = (line: AlbumLine, peer = PEER) => db.transaction().execute((trx) => sut.album.apply(trx, peer, [line]));
-  const member = (line: MemberLine) => db.transaction().execute((trx) => sut.member.apply(trx, PEER, [line]));
+  const member = (line: Omit<MemberLine, 'inviterId' | 'inviterInstance'>) =>
+    db
+      .transaction()
+      .execute((trx) => sut.member.apply(trx, PEER, [{ ...line, inviterId: null, inviterInstance: null }]));
   const albumDelete = (albumId: string) =>
     db.transaction().execute((trx) => sut.albumDelete.apply(trx, PEER, [{ albumId }]));
   const memberDelete = (line: MemberDeleteLine) =>

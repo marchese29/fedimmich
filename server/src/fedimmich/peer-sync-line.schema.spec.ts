@@ -105,7 +105,7 @@ const album = mapAlbum({
   thumbnailInstance: null,
 });
 
-const member = { albumId: ID, userId: OTHER, instance: HERE, role: 'editor' };
+const member = { albumId: ID, userId: OTHER, instance: HERE, role: 'editor', inviterId: null, inviterInstance: null };
 
 const link = { albumId: ID, assetId: OTHER, assetInstance: HERE };
 
@@ -161,6 +161,21 @@ describe('line data schemas', () => {
     expect(LINE_DATA_SCHEMAS.member.safeParse({ ...member, ...overrides }).success).toBe(false);
   });
 
+  it('accepts a member with an inviter', () => {
+    const value = { ...member, inviterId: ID, inviterInstance: HERE };
+    expect(LINE_DATA_SCHEMAS.member.parse(value)).toEqual(value);
+  });
+
+  it.each([
+    ['an inviter with no instance', { inviterId: ID }],
+    ['an instance with no inviter', { inviterInstance: HERE }],
+    ['an invalid inviter', { inviterId: 'ada', inviterInstance: HERE }],
+    ['an invalid inviter instance', { inviterId: ID, inviterInstance: 'not a host' }],
+    ['no inviter fields', { inviterId: undefined, inviterInstance: undefined }],
+  ])('refuses a member with %s', (_, overrides) => {
+    expect(LINE_DATA_SCHEMAS.member.safeParse({ ...member, ...overrides }).success).toBe(false);
+  });
+
   it.each([
     ['a thumbnail with no instance', { thumbnailAssetInstance: null }],
     ['an instance with no thumbnail', { thumbnailAssetId: null }],
@@ -179,7 +194,7 @@ describe('line data schemas', () => {
   });
 
   it('accepts removals that name their instance', () => {
-    const { role: _, ...memberDelete } = member;
+    const { role: _, inviterId: __, inviterInstance: ___, ...memberDelete } = member;
     expect(LINE_DATA_SCHEMAS.memberDelete.parse(memberDelete)).toEqual(memberDelete);
     expect(LINE_DATA_SCHEMAS.linkDelete.parse(link)).toEqual(link);
   });

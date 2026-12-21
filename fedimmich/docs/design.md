@@ -487,8 +487,14 @@ ID and that instance, never its local ID. Each user or asset ID on a
 line has a sibling field naming its instance, and a local row is named
 by this instance and its own ID. An album ID needs none: only the
 album's home sends it. An `album` line names its owner, a user of the
-home, so no album is known here without one. An album's thumbnail is kept when this
-instance has the asset, and is otherwise null, so Immich picks one.
+home, so no album is known here without one. An album's thumbnail is kept
+when this instance has the asset, and is otherwise null, so Immich picks
+one. A `member` line names who added the member, by `inviterId` and
+`inviterInstance`. Both are null for the owner, for a member an album was
+created with, for a member added before the home kept this, and once the
+inviter's account is deleted. The home keeps it in
+`fedimmich_album_inviter`, written before Immich adds the member, only
+for a user who is not a member yet.
 
 **A member's instance also sends its own users' assets that sit in the
 caller's albums.** Example: Bob on B added a photo to Dan's album on A.

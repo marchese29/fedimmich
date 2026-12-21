@@ -94,7 +94,7 @@ const setup = async (stubResolver?: Pick<Resolver, 'evict'>) => {
   };
   const memberLine = (userId: string) => ({
     type: 'member',
-    data: { albumId, userId, instance: THIS, role: AlbumUserRole.Viewer },
+    data: { albumId, userId, instance: THIS, role: AlbumUserRole.Viewer, inviterId: null, inviterInstance: null },
     ack: toAck('member', randomUUID()),
   });
   const linkLine = (assetId: string) => ({

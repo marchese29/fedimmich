@@ -145,6 +145,18 @@ const AlbumSchema = z
   ) satisfies z.ZodType<AlbumLine>;
 
 const albumMember = z.object({ albumId: uuid, userId: uuid });
+
+const MemberSchema = albumMember
+  .extend({
+    instance: peer,
+    role: z.enum(AlbumUserRole),
+    inviterId: uuid.nullable(),
+    inviterInstance: peer.nullable(),
+  })
+  .refine(
+    (member) => (member.inviterId === null) === (member.inviterInstance === null),
+    'Inviter and instance are null together',
+  ) satisfies z.ZodType<MemberLine>;
 const LinkSchema = z.object({ albumId: uuid, assetId: uuid, assetInstance: peer }) satisfies z.ZodType<LinkLine>;
 const empty = z.record(z.string(), z.never());
 
@@ -159,7 +171,7 @@ export const LINE_DATA_SCHEMAS: { [T in LineType]: z.ZodType<LineData[T]> } = {
   assetDelete: z.object({ assetId: uuid }) satisfies z.ZodType<AssetDeleteLine>,
   album: AlbumSchema,
   albumDelete: z.object({ albumId: uuid }),
-  member: albumMember.extend({ instance: peer, role: z.enum(AlbumUserRole) }) satisfies z.ZodType<MemberLine>,
+  member: MemberSchema,
   memberDelete: albumMember.extend({ instance: peer }) satisfies z.ZodType<MemberDeleteLine>,
   link: LinkSchema,
   linkDelete: LinkSchema,

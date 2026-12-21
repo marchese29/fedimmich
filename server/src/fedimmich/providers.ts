@@ -3,6 +3,7 @@ import { Kysely } from 'kysely';
 import { KYSELY_MODULE_CONNECTION_TOKEN } from 'nestjs-kysely';
 import { existsSync } from 'node:fs';
 import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
+import { AlbumInviterRepository } from 'src/fedimmich/album-inviter.repository.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { checkCacheDirectory } from 'src/fedimmich/cache-directory.js';
 import { FedimmichSettings, fedimmichSettings, resolveRemoteContentCacheDir } from 'src/fedimmich/config.js';
@@ -112,6 +113,7 @@ export const fedimmichProviders: Provider[] = [
   GrantHolder,
   PeerFetcher,
   AlbumAssetRepository,
+  AlbumInviterRepository,
   PeerAssetFileService,
   PeerAvatarService,
   PeerActor,
