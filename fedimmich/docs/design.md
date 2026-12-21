@@ -669,8 +669,11 @@ of comment ID and album is kept, filled on list and create.
 
 ### Invites
 
-The one message that must survive a peer being offline. Stored in an outbox
-table and retried.
+An invite is a member row on the album's home, and the invited person's
+instance pulls it. No message is queued: an instance that was offline
+gets the row on its next pull. A member on another instance invites
+through a write to the home, as for any other change, and sees an error
+when the home cannot be reached.
 
 **The album's home instance decides who can join.** A new member must be
 a local user of the home instance or a user on one of its peers.
