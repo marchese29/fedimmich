@@ -264,6 +264,7 @@ describe(PeerClient.name, () => {
         '/assets/remove',
         { userId: 'bob', assets: [{ assetId: 'a1', assetInstance: 'a.example' }] },
       ],
+      ['addAlbumMembers', 'POST', '/members', { userId: 'bob', members: [{ ...member, role: 'editor' }] }],
       ['removeAlbumMember', 'POST', '/members/remove', { userId: 'bob', member }],
       ['updateAlbumMember', 'PATCH', '/members', { userId: 'bob', member, role: 'editor' }],
     ] as const)('%s sends a signed %s with the write as its body', async (method, httpMethod, path, write) => {

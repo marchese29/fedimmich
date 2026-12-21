@@ -176,6 +176,24 @@ export class RemoteAlbumRepository {
     });
   }
 
+  /** Adds the users who are not yet members, and returns their IDs. A member's role is left as it is. */
+  async addNewMembers(
+    db: Kysely<DB>,
+    albumId: string,
+    members: { userId: string; role: AlbumUserRole }[],
+  ): Promise<string[]> {
+    if (members.length === 0) {
+      return [];
+    }
+    const rows = await db
+      .insertInto('album_user')
+      .values(members.map(({ userId, role }) => ({ albumId, userId, role })))
+      .onConflict((oc) => oc.columns(['albumId', 'userId']).doNothing())
+      .returning('userId')
+      .execute();
+    return rows.map(({ userId }) => userId);
+  }
+
   async removeMember(trx: Kysely<DB>, albumId: string, userId: string): Promise<void> {
     await new AlbumUserRepository(inTransaction(trx, 'A remote album member')).delete({ albumId, userId });
   }

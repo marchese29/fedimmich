@@ -623,9 +623,13 @@ relayed through another member's instance.
   first, then looks the members up, so a user who may not invite cannot
   learn which users it knows. A member it does not know refuses the whole
   request, and nobody is added. A member already in the album is skipped.
+- A member's instance refuses an indirect shadow user before it calls the
+  home, and sends more than 100 new members in several requests. A failure
+  part-way keeps the members already added.
 - Once the home accepts, the member side changes its copy of a member or
   a role directly, not through Immich's service: a pull may already have
-  changed the copy, and a change to a row already gone is not an error.
+  changed the copy, and a change to a row already gone is not an error. A
+  new member is inserted only if the row is not there yet.
 - The decision "this album's home is a peer, call it instead of writing
   locally" is made in one place, not per endpoint.
 - **Limit: workflow plugins skip that place.** Immich's workflow feature
@@ -693,7 +697,12 @@ notifications to shadow users. When the peer sync stream adds a local
 user to a shadow album, or adds assets to one, that instance raises
 Immich's own `AlbumInvite` and `AlbumUpdate` events, which only
 `album.service.ts` raises otherwise. The member gets the usual email and
-in-app notice, under their own notification settings.
+in-app notice, under their own notification settings. When a member
+invites a user of their own instance, that instance writes the row to its
+copy as soon as the home accepts, and the pull brings the same row.
+Whichever inserts it raises `AlbumInvite`, so the person is told once. The
+write names the inviter as the sender; the pull names the album's owner,
+since the stream does not say who invited.
 
 **A photo of a user of another instance is in an album only while that
 user is a member of it.** The photo's file stays on its owner's instance,

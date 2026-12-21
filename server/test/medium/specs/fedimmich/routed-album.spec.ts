@@ -20,10 +20,11 @@ import { InstanceKeyRepository } from 'src/fedimmich/instance-key.repository.js'
 import { KeyDocumentController } from 'src/fedimmich/key-document.controller.js';
 import { PeerActivityService } from 'src/fedimmich/peer-activity.service.js';
 import { PeerActor } from 'src/fedimmich/peer-actor.js';
+import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
-import { PeerClient } from 'src/fedimmich/peer-client.js';
+import { PeerClient, WriteRefusedByPeerError } from 'src/fedimmich/peer-client.js';
 import { NullPeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerAssetSync } from 'src/fedimmich/peer-sync-asset.js';
@@ -47,6 +48,10 @@ import { DB } from 'src/schema/index.js';
 import { AuthService } from 'src/services/auth.service.js';
 import { newMediumService } from 'test/medium.factory.js';
 import { getKyselyDB, insertRemoteAssetRow, insertShadowUser, upsertRemoteAlbum } from 'test/utils.js';
+
+const invitesOf = (ctx: {
+  getMock: (repository: typeof EventRepository) => { emit: { mock: { calls: unknown[][] } } };
+}) => ctx.getMock(EventRepository).emit.mock.calls.filter(([event]) => event === 'AlbumInvite');
 
 /** An instance that calls itself: one album is both the real one and, as a second row, a copy of it. */
 describe(RoutedAlbumService.name, () => {
@@ -74,6 +79,7 @@ describe(RoutedAlbumService.name, () => {
       albumWriteRouter,
       db,
       peerSyncRepository: new PeerSyncRepository(db),
+      remoteAlbumRepository: new RemoteAlbumRepository(),
       remoteAssetRepository: new RemoteAssetRepository(),
       shadowUserRepository: new ShadowUserRepository(db),
     });
@@ -92,6 +98,12 @@ describe(RoutedAlbumService.name, () => {
     }
     vi.spyOn(client, 'forInstance').mockReturnValue({ addAlbumAssets } as never);
     return addAlbumAssets;
+  };
+
+  /** Replaces the home with one that answers `addAlbumMembers` as given. */
+  const fakeMemberPeer = (addAlbumMembers = vi.fn().mockResolvedValue(undefined)) => {
+    vi.spyOn(client, 'forInstance').mockReturnValue({ addAlbumMembers } as never);
+    return addAlbumMembers;
   };
 
   /** A real album of Dan's and a copy of it, each shared with Bob, both holding one photo. */
@@ -704,6 +716,207 @@ describe(RoutedAlbumService.name, () => {
         expect(addAlbumAssets).toHaveBeenCalledTimes(2);
         expect(read).toHaveBeenCalledTimes(1);
         await expect(assetIds(second.copy)).resolves.toContain(asset.id);
+      });
+    });
+  });
+
+  describe('addUsers', () => {
+    describe('over HTTP, to itself', () => {
+      it('adds a second local user to the real album and then the copy, and answers with the album listing them', async () => {
+        const { sut, ctx, auth, real, copy, roles } = await setup();
+        const { user: eve } = await ctx.newUser();
+
+        const album = await sut.addUsers(auth, copy, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }] });
+
+        expect(album.albumUsers).toContainEqual(
+          expect.objectContaining({ role: AlbumUserRole.Viewer, user: expect.objectContaining({ id: eve.id }) }),
+        );
+        await expect(roles(real.id)).resolves.toMatchObject({ [eve.id]: AlbumUserRole.Viewer });
+        await expect(roles(copy)).resolves.toMatchObject({ [eve.id]: AlbumUserRole.Viewer });
+      });
+
+      it("gives the home's refusal of a viewer, and changes neither", async () => {
+        const { sut, ctx, auth, real, copy, roles } = await setup({ role: AlbumUserRole.Viewer });
+        const { user: eve } = await ctx.newUser();
+
+        await expect(
+          sut.addUsers(auth, copy, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }] }),
+        ).rejects.toThrow(new BadRequestException('Not found or no album.share access'));
+
+        await expect(roles(real.id)).resolves.not.toHaveProperty(eve.id);
+        await expect(roles(copy)).resolves.not.toHaveProperty(eve.id);
+      });
+
+      it('leaves the copy alone and raises no notice when the home cannot be reached', async () => {
+        const home = '127.0.0.1:1';
+        const { sut, ctx, auth, copy, roles } = await setup({ home });
+        const { user: eve } = await ctx.newUser();
+        vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${name},${home}`);
+
+        await expect(
+          sut.addUsers(auth, copy, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }] }),
+        ).rejects.toThrow(BadGatewayException);
+
+        await expect(roles(copy)).resolves.not.toHaveProperty(eve.id);
+        expect(invitesOf(ctx)).toHaveLength(0);
+      });
+
+      it('calls no one for an album whose home is this instance', async () => {
+        const { sut, ctx, auth, roles } = await setup();
+        const { user: eve } = await ctx.newUser();
+        const { album } = await ctx.newAlbum({ ownerId: auth.user.id });
+        const call = vi.spyOn(client, 'forInstance');
+
+        await sut.addUsers(auth, album.id, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }] });
+
+        expect(call).not.toHaveBeenCalled();
+        await expect(roles(album.id)).resolves.toMatchObject({ [eve.id]: AlbumUserRole.Viewer });
+      });
+    });
+
+    describe('with a fake peer', () => {
+      it('sends a local user as their ID here and a shadow user as their instance and ID there', async () => {
+        const { sut, ctx, auth, real, copy } = await setup();
+        const { user: eve } = await ctx.newUser();
+        const remoteId = randomUUID();
+        const zed = await insertShadowUser(db, { instance: name, remoteId, name: 'Zed' });
+        const addAlbumMembers = fakeMemberPeer();
+
+        await sut.addUsers(auth, copy, {
+          albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }, { userId: zed }],
+        });
+
+        expect(addAlbumMembers).toHaveBeenCalledWith(real.id, {
+          userId: auth.user.id,
+          members: [
+            { userId: eve.id, instance: name, role: AlbumUserRole.Viewer },
+            { userId: remoteId, instance: name, role: AlbumUserRole.Editor },
+          ],
+        });
+      });
+
+      it('refuses an indirect shadow user, and calls no one', async () => {
+        const { sut, auth, copy, carol } = await setup();
+        const call = vi.spyOn(client, 'forInstance');
+
+        await expect(
+          sut.addUsers(auth, copy, { albumUsers: [{ userId: carol, role: AlbumUserRole.Viewer }] }),
+        ).rejects.toThrow(new BadRequestException('Cannot share with a user of a server that is not trusted'));
+
+        expect(call).not.toHaveBeenCalled();
+      });
+
+      it('refuses a role of owner, and calls no one', async () => {
+        const { sut, ctx, auth, copy } = await setup();
+        const { user: eve } = await ctx.newUser();
+        const call = vi.spyOn(client, 'forInstance');
+
+        await expect(
+          sut.addUsers(auth, copy, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Owner }] }),
+        ).rejects.toThrow(new BadRequestException('Cannot add another owner'));
+
+        expect(call).not.toHaveBeenCalled();
+      });
+
+      it("raises the notice once for a local user, with the acting user's name, and none for a shadow user", async () => {
+        const { sut, ctx, auth, bob, copy } = await setup();
+        const { user: eve } = await ctx.newUser();
+        const zed = await insertShadowUser(db, { instance: 'd.example', name: 'Zed' });
+        vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${name},d.example`);
+        fakeMemberPeer();
+
+        await sut.addUsers(auth, copy, {
+          albumUsers: [
+            { userId: eve.id, role: AlbumUserRole.Viewer },
+            { userId: zed, role: AlbumUserRole.Viewer },
+          ],
+        });
+
+        expect(invitesOf(ctx)).toEqual([['AlbumInvite', { id: copy, userId: eve.id, senderName: bob.name }]]);
+      });
+
+      it('raises nothing when the pull added the member to the copy during the call, and succeeds', async () => {
+        const { sut, ctx, auth, copy, roles } = await setup();
+        const { user: eve } = await ctx.newUser();
+        fakeMemberPeer(
+          vi.fn(async () => {
+            await ctx.newAlbumUser({ albumId: copy, userId: eve.id, role: AlbumUserRole.Viewer });
+          }),
+        );
+
+        await expect(
+          sut.addUsers(auth, copy, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }] }),
+        ).resolves.toBeDefined();
+
+        expect(invitesOf(ctx)).toHaveLength(0);
+        await expect(roles(copy)).resolves.toMatchObject({ [eve.id]: AlbumUserRole.Viewer });
+      });
+
+      it('leaves nothing for the pull to raise afterwards', async () => {
+        const { sut, ctx, auth, real, copy } = await setup();
+        const { user: eve } = await ctx.newUser();
+        fakeMemberPeer();
+        await sut.addUsers(auth, copy, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }] });
+        const handlers = new PeerAlbumHandlers(
+          new RemoteAlbumRepository(),
+          new RemoteAssetRepository(),
+          new ShadowUserRepository(db),
+          LoggingRepository.create(),
+        );
+
+        const effects = await db
+          .transaction()
+          .execute((trx) =>
+            handlers.member.apply(trx, name, [
+              { albumId: real.id, userId: eve.id, instance: name, role: AlbumUserRole.Viewer },
+            ]),
+          );
+
+        expect(effects).toEqual([]);
+      });
+
+      it('adds nobody and raises nothing for a member already in the copy, and leaves their role', async () => {
+        const { sut, ctx, auth, copy, roles } = await setup();
+        const { user: eve } = await ctx.newUser();
+        await ctx.newAlbumUser({ albumId: copy, userId: eve.id, role: AlbumUserRole.Viewer });
+        fakeMemberPeer();
+
+        await sut.addUsers(auth, copy, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Editor }] });
+
+        expect(invitesOf(ctx)).toHaveLength(0);
+        await expect(roles(copy)).resolves.toMatchObject({ [eve.id]: AlbumUserRole.Viewer });
+      });
+
+      it('sends 100 to a request, and keeps the members and notices of the requests before a failure', async () => {
+        const { sut, ctx, auth, copy, roles } = await setup();
+        const users = await Promise.all(Array.from({ length: 101 }, () => ctx.newUser()));
+        const addAlbumMembers = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('down'));
+        fakeMemberPeer(addAlbumMembers);
+
+        await expect(
+          sut.addUsers(auth, copy, {
+            albumUsers: users.map(({ user }) => ({ userId: user.id, role: AlbumUserRole.Viewer })),
+          }),
+        ).rejects.toThrow('down');
+
+        expect(addAlbumMembers.mock.calls.map(([, write]) => write.members.length)).toEqual([100, 1]);
+        const members = await roles(copy);
+        expect(users.filter(({ user }) => user.id in members)).toHaveLength(100);
+        expect(members).not.toHaveProperty(users[100].user.id);
+        expect(invitesOf(ctx)).toHaveLength(100);
+      });
+
+      it('answers 400 with the generic message when the home refuses with write_refused, and leaves the copy alone', async () => {
+        const { sut, ctx, auth, copy, roles } = await setup();
+        const { user: eve } = await ctx.newUser();
+        fakeMemberPeer(vi.fn().mockRejectedValue(new WriteRefusedByPeerError('refused')));
+
+        await expect(
+          sut.addUsers(auth, copy, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }] }),
+        ).rejects.toThrow(new BadRequestException("The album's instance refused the write"));
+
+        await expect(roles(copy)).resolves.not.toHaveProperty(eve.id);
+        expect(invitesOf(ctx)).toHaveLength(0);
       });
     });
   });

@@ -180,4 +180,24 @@ describe(RemoteAlbumRepository.name, () => {
       expect(await getMember(albumId, user.id)).toMatchObject({ role: AlbumUserRole.Editor });
     });
   });
+
+  describe('addNewMembers', () => {
+    it('adds only the users who are not yet members, returns them, and leaves an existing role', async () => {
+      const { sut, ctx, owner, upsert, addMember, getMember } = await setup();
+      const { user: member } = await ctx.newUser();
+      const { user: fresh } = await ctx.newUser();
+      const albumId = await upsert(input(owner.id));
+      await addMember(albumId, member.id, AlbumUserRole.Viewer);
+
+      const added = await sut.addNewMembers(db, albumId, [
+        { userId: member.id, role: AlbumUserRole.Editor },
+        { userId: fresh.id, role: AlbumUserRole.Editor },
+      ]);
+
+      expect(added).toEqual([fresh.id]);
+      expect(await getMember(albumId, member.id)).toMatchObject({ role: AlbumUserRole.Viewer });
+      expect(await getMember(albumId, fresh.id)).toMatchObject({ role: AlbumUserRole.Editor });
+      await expect(sut.addNewMembers(db, albumId, [])).resolves.toEqual([]);
+    });
+  });
 });
