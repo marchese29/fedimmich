@@ -828,6 +828,69 @@ describe(RoutedAlbumService.name, () => {
 
         await expect(assetIds(album.id)).resolves.toEqual([photoCopy.id]);
       });
+
+      it('refuses an indirect member, and creates no album', async () => {
+        const { sut, auth, carol } = await setupLocal();
+        const before = await db.selectFrom('album').select('id').execute();
+
+        await expect(
+          sut.create(auth, { albumName: 'New', albumUsers: [{ userId: carol, role: AlbumUserRole.Viewer }] }),
+        ).rejects.toThrow(new BadRequestException('Cannot share with a user of a server that is not trusted'));
+
+        await expect(db.selectFrom('album').select('id').execute()).resolves.toHaveLength(before.length);
+      });
+    });
+
+    describe('addUsers', () => {
+      const refusal = new BadRequestException('Cannot share with a user of a server that is not trusted');
+
+      it('refuses an indirect shadow user, and adds nobody, not even a local user named with her', async () => {
+        const { sut, ctx, auth, carol, newLocalAlbum, roles } = await setupLocal();
+        const { user: eve } = await ctx.newUser();
+        const album = await newLocalAlbum();
+
+        await expect(
+          sut.addUsers(auth, album.id, {
+            albumUsers: [
+              { userId: eve.id, role: AlbumUserRole.Editor },
+              { userId: carol, role: AlbumUserRole.Viewer },
+            ],
+          }),
+        ).rejects.toThrow(refusal);
+
+        await expect(roles(album.id)).resolves.toEqual({ [auth.user.id]: AlbumUserRole.Owner });
+      });
+
+      it('adds a shadow user of a listed instance and a local user', async () => {
+        const { sut, ctx, auth, remoteOwner, newLocalAlbum, roles } = await setupLocal();
+        const { user: eve } = await ctx.newUser();
+        const album = await newLocalAlbum();
+
+        await sut.addUsers(auth, album.id, {
+          albumUsers: [
+            { userId: remoteOwner, role: AlbumUserRole.Viewer },
+            { userId: eve.id, role: AlbumUserRole.Editor },
+          ],
+        });
+
+        await expect(roles(album.id)).resolves.toEqual({
+          [auth.user.id]: AlbumUserRole.Owner,
+          [remoteOwner]: AlbumUserRole.Viewer,
+          [eve.id]: AlbumUserRole.Editor,
+        });
+      });
+
+      it('adds the same shadow user once her instance is on the list', async () => {
+        const { sut, auth, carol, newLocalAlbum, roles } = await setupLocal();
+        const album = await newLocalAlbum();
+        const dto = { albumUsers: [{ userId: carol, role: AlbumUserRole.Viewer }] };
+        await expect(sut.addUsers(auth, album.id, dto)).rejects.toThrow(refusal);
+
+        vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${name},c.example`);
+        await sut.addUsers(auth, album.id, dto);
+
+        await expect(roles(album.id)).resolves.toMatchObject({ [carol]: AlbumUserRole.Viewer });
+      });
     });
 
     describe('removeUser', () => {

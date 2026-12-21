@@ -618,6 +618,11 @@ relayed through another member's instance.
   and the others by their origin. It adds to its copy only what the home
   accepted, and a photo the home refuses is reported with the home's
   reason.
+- One request to add members names at most 100, each by their instance and
+  their ID there, with a role. The home checks the acting user's permission
+  first, then looks the members up, so a user who may not invite cannot
+  learn which users it knows. A member it does not know refuses the whole
+  request, and nobody is added. A member already in the album is skipped.
 - Once the home accepts, the member side changes its copy of a member or
   a role directly, not through Immich's service: a pull may already have
   changed the copy, and a change to a row already gone is not an error.
@@ -936,7 +941,11 @@ an album without them.
   user of `b.example`, because A says so; C never checks with B.
 - **Indirect shadow users cannot receive new shares** (see Shadow
   albums). C refuses shares and invites to users whose instance it does
-  not list, and leaves them out of the share picker.
+  not list, and leaves them out of the share picker. The refusal is in the
+  album service the fork puts in Immich's place, for adding a member and
+  for creating an album with members. A peer's request to add members runs
+  the same service, so it is also how an album's home refuses a user of an
+  instance it does not list.
 
 ## Rejected alternatives
 
