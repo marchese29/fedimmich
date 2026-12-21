@@ -707,8 +707,9 @@ in-app notice, under their own notification settings. When a member
 invites a user of their own instance, that instance writes the row to its
 copy as soon as the home accepts, and the pull brings the same row.
 Whichever inserts it raises `AlbumInvite`, so the person is told once. The
-write names the inviter as the sender; the pull names the album's owner,
-since the stream does not say who invited.
+write names the inviter as the sender, and so does the pull, from the
+`member` line's inviter. The pull names the album's owner when the line
+has no inviter or the inviter is not a member of the copy.
 
 **A photo of a user of another instance is in an album only while that
 user is a member of it.** The photo's file stays on its owner's instance,

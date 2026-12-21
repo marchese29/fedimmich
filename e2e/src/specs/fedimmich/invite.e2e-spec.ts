@@ -11,11 +11,13 @@ type Detail = Album & { albumUsers: { role: string; user: { id: string; name: st
 type Candidate = { id: string; name: string };
 
 const beth = { name: 'Beth', email: 'beth@b.example' };
+const erin = { name: 'Erin', email: 'erin@a.example' };
 
 // Unique per run, so a run against a stack left up by an earlier one does not find its albums.
 const run = Date.now().toString(36);
 const trip = `Trip ${run}`;
 const other = `Other ${run}`;
+const team = `Team ${run}`;
 
 const refusal = 'Cannot share with a user of a server that is not trusted';
 
@@ -42,6 +44,7 @@ describe('inviting a user to an album of another instance', () => {
   let bob: Login;
   let carol: Login;
   let bethOnB: Login;
+  let erinOnA: Login;
   let tripOnA: string;
   let otherOnA: string;
   let tripName = trip;
@@ -70,21 +73,33 @@ describe('inviting a user to an album of another instance', () => {
   };
 
   // Immich stores and answers a notice's data as a JSON string.
-  const inviteNoticeAlbumIds = async () => {
-    const { status, body } = await request(b.url).get('/api/notifications').set(auth(bethOnB));
+  const inviteNotices = async (login: Login) => {
+    const { status, body } = await request(b.url).get('/api/notifications').set(auth(login));
     expect(status).toBe(200);
-    return (body as { type: string; data: string }[])
+    return (body as { type: string; description: string; data: string }[])
       .filter(({ type }) => type === 'AlbumInvite')
-      .map(({ data }) => (JSON.parse(data) as { albumId: string }).albumId);
+      .map(({ description, data }) => ({ description, albumId: (JSON.parse(data) as { albumId: string }).albumId }));
+  };
+
+  const inviteNoticesFor = async (login: Login, albumId: string) => {
+    const notices = await inviteNotices(login);
+    return notices.filter((notice) => notice.albumId === albumId);
+  };
+
+  const candidatesFor = async (login: Login, albumId: string) => {
+    const { body } = await request(a.url).get(`/api/albums/${albumId}/share-candidates`).set(auth(login));
+    return body as Candidate[];
   };
 
   beforeAll(async () => {
     const { user, admin } = await seed(b);
     bob = user;
-    ({ user: dan } = await seed(a));
+    const { user: danLogin, admin: adminOnA } = await seed(a);
+    dan = danLogin;
     ({ user: carol } = await seed(c));
     bethOnB = await seedUser(b, admin, beth);
-  });
+    erinOnA = await seedUser(a, adminOnA, erin);
+  }, 30_000);
 
   it('shares two albums with Bob and Carol', async () => {
     tripOnA = await createAlbum(trip);
@@ -140,11 +155,12 @@ describe('inviting a user to an album of another instance', () => {
     expect((albums as Album[]).map(({ albumName }) => albumName)).toContain(trip);
   }, 70_000);
 
-  it('tells Beth once, however the album reaches her', async () => {
+  it('tells Beth once, naming Bob, however the album reaches her', async () => {
     const onB = await findAlbum(b, bob, trip);
     await eventually(async () => {
-      const albumIds = await inviteNoticeAlbumIds();
-      expect(albumIds.filter((albumId) => albumId === onB.id)).toHaveLength(1);
+      const notices = await inviteNoticesFor(bethOnB, onB.id);
+      expect(notices).toHaveLength(1);
+      expect(notices[0].description).toContain(`${b.user.name} shared`);
     });
 
     // A response carries every change up to one point in A's history, so the pull that
@@ -153,8 +169,31 @@ describe('inviting a user to an album of another instance', () => {
     await rename(`${trip} renamed`);
     await rename(`${trip} renamed again`);
 
-    const albumIds = await inviteNoticeAlbumIds();
-    expect(albumIds.filter((albumId) => albumId === onB.id)).toHaveLength(1);
+    expect(await inviteNoticesFor(bethOnB, onB.id)).toHaveLength(1);
+  }, 70_000);
+
+  it("names an editor on A in Bob's notice when the editor invites him", async () => {
+    const teamOnA = await createAlbum(team);
+    await request(a.url)
+      .put(`/api/albums/${teamOnA}/users`)
+      .set(auth(dan))
+      .send({ albumUsers: [{ userId: erinOnA.userId, role: 'editor' }] })
+      .expect(200);
+    const candidates = await candidatesFor(erinOnA, teamOnA);
+    const bobId = candidates.find(({ name }) => name === b.user.name)!.id;
+
+    await request(a.url)
+      .put(`/api/albums/${teamOnA}/users`)
+      .set(auth(erinOnA))
+      .send({ albumUsers: [{ userId: bobId, role: 'viewer' }] })
+      .expect(200);
+
+    const onB = await waitForAlbum(b, bob, team);
+    await eventually(async () => {
+      const notices = await inviteNoticesFor(bob, onB.id);
+      expect(notices).toHaveLength(1);
+      expect(notices[0].description).toContain(`${erin.name} shared`);
+    });
   }, 70_000);
 
   it('refuses on B to add Carol to an album she is not in, since she is indirect there', async () => {

@@ -92,11 +92,35 @@ const setup = async (stubResolver?: Pick<Resolver, 'evict'>) => {
       order: AssetOrder.Desc,
     },
   };
-  const memberLine = (userId: string) => ({
+  const memberLine = (userId: string, inviter?: { id: string; instance: string }) => ({
     type: 'member',
-    data: { albumId, userId, instance: THIS, role: AlbumUserRole.Viewer, inviterId: null, inviterInstance: null },
+    data: {
+      albumId,
+      userId,
+      instance: THIS,
+      role: AlbumUserRole.Viewer,
+      inviterId: inviter?.id ?? null,
+      inviterInstance: inviter?.instance ?? null,
+    },
     ack: toAck('member', randomUUID()),
   });
+  const newMemberOnPeer = async (name: string) => {
+    const remoteId = randomUUID();
+    await insertShadowUser(db, { instance: peer, remoteId, name });
+    const line = {
+      type: 'member',
+      data: {
+        albumId,
+        userId: remoteId,
+        instance: peer,
+        role: AlbumUserRole.Editor,
+        inviterId: null,
+        inviterInstance: null,
+      },
+      ack: toAck('member', randomUUID()),
+    };
+    return { line, inviter: { id: remoteId, instance: peer } };
+  };
   const linkLine = (assetId: string) => ({
     type: 'link',
     data: { albumId, assetId, assetInstance: THIS },
@@ -153,6 +177,7 @@ const setup = async (stubResolver?: Pick<Resolver, 'evict'>) => {
     apply,
     albumLine,
     memberLine,
+    newMemberOnPeer,
     linkLine,
     asset,
     second,
@@ -175,6 +200,26 @@ describe(PeerEffectRunner.name, () => {
     expect(emit).toHaveBeenCalledWith('AlbumInvite', { id, userId, senderName: 'Bob' });
     expect(emit).toHaveBeenCalledWith('AlbumUpdate', { id, userIds: [userId], recipientIds: [] });
     expect(emit).toHaveBeenCalledTimes(2);
+  });
+
+  it('names the inviter in the invite when the inviter is a member', async () => {
+    const { emit, apply, albumLine, memberLine, newMemberOnPeer, newLocalUser, localAlbumId } = await setup();
+    const userId = await newLocalUser();
+    const erin = await newMemberOnPeer('Erin');
+
+    await apply([albumLine, erin.line, memberLine(userId, erin.inviter)]);
+
+    expect(emit).toHaveBeenCalledWith('AlbumInvite', { id: await localAlbumId(), userId, senderName: 'Erin' });
+  });
+
+  it('names the owner in the invite when the inviter is not a member of the album', async () => {
+    const { emit, apply, albumLine, memberLine, newMemberOnPeer, newLocalUser, localAlbumId } = await setup();
+    const userId = await newLocalUser();
+    const erin = await newMemberOnPeer('Erin');
+
+    await apply([albumLine, memberLine(userId, erin.inviter)]);
+
+    expect(emit).toHaveBeenCalledWith('AlbumInvite', { id: await localAlbumId(), userId, senderName: 'Bob' });
   });
 
   it('updates local members only for a later link', async () => {
