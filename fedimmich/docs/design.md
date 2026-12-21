@@ -646,6 +646,27 @@ Two album writes need more than a single call:
 Not part of Immich's sync stream; clients read them from `/activities`. For
 a shadow album, that read is proxied to the home instance.
 
+All four `/activities` routes (list, statistics, create, delete) are
+answered from the home for a shadow album. The member turns users and
+assets in the answer back into local IDs, and sends the request's user and
+asset as origins. No comment or like is stored on the member. Only a table
+of comment ID and album is kept, filled on list and create.
+
+- **The home decides who may act**, by Immich's rule: members comment and
+  like while the album's activity switch is on; the author or the album's
+  owner deletes.
+- **Delete finds the album from the comment ID.** Immich's delete route
+  carries only the comment ID, so the member looks the album up in that
+  table. An ID it never listed gets Immich's own refusal.
+- **A comment by an unknown user, or on an unknown asset, is left out of
+  the list.** The rest keep the home's order.
+- **Reads answer empty when the home is unreachable**: no activities, zero
+  counts. Create and delete answer a gateway error.
+- **A refusal from the home reaches the user** as a bad request, with the
+  home's message.
+- **A hidden comment can make the count higher than the list.** The
+  statistics are the home's, and the list drops what the member cannot map.
+
 ### Invites
 
 The one message that must survive a peer being offline. Stored in an outbox

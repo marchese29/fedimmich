@@ -5,7 +5,9 @@ import { DirectoryFetcher } from 'src/fedimmich/fake-peer.js';
 import { NoPeerFetcher, RemoteFetcher } from 'src/fedimmich/fetch.js';
 import { GuardedAssetService } from 'src/fedimmich/guarded-asset.service.js';
 import { createFetcher, fedimmichProviders } from 'src/fedimmich/providers.js';
+import { RoutedActivityService } from 'src/fedimmich/routed-activity.service.js';
 import { RoutedAlbumService } from 'src/fedimmich/routed-album.service.js';
+import { ActivityService } from 'src/services/activity.service.js';
 import { AlbumService } from 'src/services/album.service.js';
 import { AssetService } from 'src/services/asset.service.js';
 import { getMethodNames } from 'src/utils/misc.js';
@@ -42,6 +44,25 @@ describe('fedimmichProviders', () => {
     const service = moduleRef.get(AlbumService);
 
     expect(service).toBeInstanceOf(RoutedAlbumService);
+    expect(service).toMatchObject({ albumWriteRouter });
+  });
+});
+
+describe('fedimmichProviders activity service', () => {
+  it("replaces Immich's ActivityService with the routed one, which has the album write router", async () => {
+    const override = fedimmichProviders.find(
+      (provider) => 'provide' in provider && provider.provide === ActivityService,
+    )!;
+    const albumWriteRouter = {};
+    const moduleRef = await Test.createTestingModule({
+      providers: [ActivityService, override, { provide: AlbumWriteRouter, useValue: albumWriteRouter }],
+    })
+      .useMocker(() => ({ setContext: () => {} }))
+      .compile();
+
+    const service = moduleRef.get(ActivityService);
+
+    expect(service).toBeInstanceOf(RoutedActivityService);
     expect(service).toMatchObject({ albumWriteRouter });
   });
 });
