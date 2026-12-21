@@ -722,9 +722,18 @@ the origin of every asset in it.
 **Picking users for someone else's album.** When Bob (B) adds people to
 Dan's album (home A), the candidates are the users B knows about that A
 would accept: the intersection of B's local and shadow users with A's
-local users and A's peers. B gets A's peer list from A for this. A does
-not publish its peers' directories to B, since those admins never agreed
-to share them with B.
+local users and A's peers. B gets A's peer list from A for this, from
+`GET /federation/trusted-instances`: the names only, to a peer only,
+asked each time the picker opens. A does not publish its peers'
+directories to B, since those admins never agreed to share them with B.
+
+When A cannot be reached, B offers its own users and A's users only, and
+the picker still opens. A accepts its own users, and B's users as long
+as it lists B.
+
+A answers its list, not the instances it holds users of. So B can offer
+a user A has not pulled: one of an instance that does not list A, or one
+created moments ago. A refuses the add.
 
 So a member can invite only people that both their own instance and the
 album's home trust, and trust does not chain. Members of one album on

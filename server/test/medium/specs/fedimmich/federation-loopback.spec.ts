@@ -224,6 +224,12 @@ describe('federation loopback', () => {
     expect(rows).toEqual([{ instance: name }]);
   });
 
+  it('answers a peer with its trusted-instance list', async () => {
+    vi.stubEnv('FEDIMMICH_TRUSTED_INSTANCES', `${name},b.example`);
+
+    await expect(client.forInstance(name).trustedInstances()).resolves.toEqual({ instances: [name, 'b.example'] });
+  });
+
   it('echoes a POST body', async () => {
     const body = { greeting: 'hi', list: [1, 2] };
 
@@ -628,5 +634,12 @@ describe('federation loopback', () => {
     });
     expect(avatar.status).toBe(403);
     await expect(avatar.json()).resolves.toMatchObject({ code: 'not_listed' });
+
+    const listUrl = `http://${name}/api/federation/v1/trusted-instances`;
+    const list = await fetch(listUrl, {
+      headers: await signRequest({ method: 'GET', url: listUrl }, { name, privateKey }),
+    });
+    expect(list.status).toBe(403);
+    await expect(list.json()).resolves.toMatchObject({ code: 'not_listed' });
   });
 });
