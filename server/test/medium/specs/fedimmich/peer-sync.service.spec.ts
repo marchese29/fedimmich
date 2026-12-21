@@ -134,6 +134,17 @@ const newHomedAlbum = async (ctx: ReturnType<typeof setup>['ctx'], db: Kysely<DB
   return album;
 };
 
+/** The member line of the album's member named by their ID on this instance, or by the instance they are of. */
+const memberLine = (lines: PeerSyncLine[], albumId: string, userIdOrInstance: string) =>
+  ofType(lines, 'member').find(
+    (line) =>
+      line.data.albumId === albumId &&
+      (line.data.userId === userIdOrInstance || line.data.instance === userIdOrInstance),
+  )?.data;
+
+const recordInviter = (db: Kysely<DB>, row: { albumId: string; userId: string; inviterId: string }) =>
+  db.withTables<Pick<Tables, 'fedimmich_album_inviter'>>().insertInto('fedimmich_album_inviter').values(row).execute();
+
 describe(PeerSyncService.name, () => {
   describe('first pull and resume', () => {
     it('sends the stages in order, a video half before its still, and ends with complete', async () => {
@@ -337,6 +348,49 @@ describe(PeerSyncService.name, () => {
       expect(lines[ackAt].ack).toBe(toAck('assetUpdate', complete.updateId));
       expect(ackAt).toBeGreaterThan(lines.indexOf(oldLines[0]));
       expect(ackAt).toBeLessThan(lines.indexOf(freshLines[0]));
+    });
+  });
+
+  describe('the inviter on a member line', () => {
+    it('names a local inviter by this instance and their ID', async () => {
+      const { ctx, db, peer, newScopeAlbum, pull } = setup();
+      const { album, peerUser } = await newScopeAlbum();
+      const { user: editor } = await ctx.newUser();
+      await recordInviter(db, { albumId: album.id, userId: peerUser, inviterId: editor.id });
+
+      const lines = await pull();
+
+      expect(memberLine(lines, album.id, peer)).toMatchObject({ inviterId: editor.id, inviterInstance: 'a.example' });
+    });
+
+    it("names a shadow user's inviter by their ID and instance there, whichever instance sent them", async () => {
+      const { ctx, db, peer, other, newScopeAlbum, pull } = setup();
+      const { album, peerUser } = await newScopeAlbum();
+      const bobRemoteId = randomUUID();
+      const bob = await insertShadowUser(db, { instance: peer, remoteId: bobRemoteId, name: 'Bob' });
+      const carolRemoteId = randomUUID();
+      const carol = await insertShadowUser(db, { instance: other, remoteId: carolRemoteId, name: 'Carol' });
+      const { user: eve } = await ctx.newUser();
+      await ctx.newAlbumUser({ albumId: album.id, userId: eve.id });
+      await recordInviter(db, { albumId: album.id, userId: peerUser, inviterId: bob });
+      await recordInviter(db, { albumId: album.id, userId: eve.id, inviterId: carol });
+
+      const lines = await pull();
+
+      expect(memberLine(lines, album.id, peer)).toMatchObject({ inviterId: bobRemoteId, inviterInstance: peer });
+      expect(memberLine(lines, album.id, eve.id)).toMatchObject({ inviterId: carolRemoteId, inviterInstance: other });
+    });
+
+    it('sends nulls for the owner and for a member with no record', async () => {
+      const { ctx, db, peer, newScopeAlbum, pull } = setup();
+      const { album, owner } = await newScopeAlbum();
+      const { user: stranger } = await ctx.newUser();
+      await recordInviter(db, { albumId: album.id, userId: stranger.id, inviterId: owner.id });
+
+      const lines = await pull();
+
+      expect(memberLine(lines, album.id, peer)).toMatchObject({ inviterId: null, inviterInstance: null });
+      expect(memberLine(lines, album.id, owner.id)).toMatchObject({ inviterId: null, inviterInstance: null });
     });
   });
 

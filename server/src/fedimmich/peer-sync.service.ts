@@ -184,10 +184,23 @@ export class PeerSyncService {
       instance: string | null;
       remoteId: string | null;
       name: string;
+      inviterId: string | null;
+      inviterInstance: string | null;
+      inviterRemoteId: string | null;
     };
-    const writeMember = async ({ albumId, userId, role, instance, remoteId, name }: MemberRow, ack: string) => {
+    const writeMember = async (
+      { albumId, userId, role, instance, remoteId, name, inviterId, inviterInstance, inviterRemoteId }: MemberRow,
+      ack: string,
+    ) => {
       await this.writeCoMember(s, { id: userId, instance, remoteId, name });
-      const data = { albumId, userId: remoteId ?? userId, instance: instance ?? thisInstanceName(), role };
+      const data = {
+        albumId,
+        userId: remoteId ?? userId,
+        instance: instance ?? thisInstanceName(),
+        role,
+        inviterId: inviterId && (inviterRemoteId ?? inviterId),
+        inviterInstance: inviterId && (inviterInstance ?? thisInstanceName()),
+      };
       await this.write(s, { type: 'member', data, ack });
     };
 

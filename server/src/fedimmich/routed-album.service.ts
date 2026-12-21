@@ -15,6 +15,7 @@ import { BulkIdErrorReason, BulkIdResponseDto, BulkIdsDto } from 'src/dtos/asset
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { AlbumUserRole, Permission } from 'src/enum.js';
 import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
+import { AlbumInviterRepository } from 'src/fedimmich/album-inviter.repository.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
 import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
@@ -40,6 +41,7 @@ and is made to the local copy only once the home accepts it.
 export class RoutedAlbumService extends AlbumService {
   // Properties, so that the constructor stays Immich's.
   @Inject(AlbumAssetRepository) private albumAssetRepository!: AlbumAssetRepository;
+  @Inject(AlbumInviterRepository) private albumInviterRepository!: AlbumInviterRepository;
   @Inject(AlbumWriteRouter) private albumWriteRouter!: AlbumWriteRouter;
   @InjectKysely() private db!: Kysely<DB>;
   @Inject(PeerSyncRepository) private peerSyncRepository!: PeerSyncRepository;
@@ -274,6 +276,12 @@ export class RoutedAlbumService extends AlbumService {
     await this.refuseIndirect(dto.albumUsers.map(({ userId }) => userId));
     const home = await this.albumWriteRouter.homeOf(id);
     if (!home) {
+      await this.requireAccess({ auth, permission: Permission.AlbumShare, ids: [id] });
+      await this.albumInviterRepository.record(
+        id,
+        auth.user.id,
+        dto.albumUsers.map(({ userId }) => userId),
+      );
       return super.addUsers(auth, id, dto);
     }
     if (dto.albumUsers.some(({ role }) => role === AlbumUserRole.Owner)) {

@@ -4,12 +4,14 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { BulkIdErrorReason } from 'src/dtos/asset-ids.response.dto.js';
 import { AlbumUserRole, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
+import { AlbumInviterRepository } from 'src/fedimmich/album-inviter.repository.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { WriteRefusedException } from 'src/fedimmich/federation-api.js';
 import { PeerActor } from 'src/fedimmich/peer-actor.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerClient } from 'src/fedimmich/peer-client.js';
 import { NullPeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
+import { Tables } from 'src/fedimmich/peer-sync-base.js';
 import { AssetLine } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
@@ -103,6 +105,7 @@ const setup = async (role = AlbumUserRole.Editor) => {
   ctx.getMock(EventRepository).emit.mockResolvedValue();
   Object.assign(albums, {
     albumAssetRepository: new AlbumAssetRepository(db),
+    albumInviterRepository: new AlbumInviterRepository(db),
     albumWriteRouter: new AlbumWriteRouter(
       db,
       new RemoteAlbumRepository(),
@@ -403,6 +406,32 @@ describe(PeerWriteService.name, () => {
       expect(emit).toHaveBeenCalledTimes(2);
       expect(emit).toHaveBeenCalledWith('AlbumInvite', { id: album.id, userId: carol, senderName: 'Bob' });
       expect(emit).toHaveBeenCalledWith('AlbumInvite', { id: album.id, userId: local, senderName: 'Bob' });
+    });
+
+    it("records the peer's user as the inviter of each added member", async () => {
+      const { sut, ctx, album, bob, bobId, carol, carolId } = await setup();
+      const { user } = await ctx.newUser();
+
+      await sut.addAlbumMembers(PEER, album.id, {
+        userId: bobId,
+        members: [
+          { userId: carolId, instance: THIRD, role: AlbumUserRole.Viewer },
+          { userId: user.id, instance: THIS, role: AlbumUserRole.Viewer },
+        ],
+      });
+
+      const rows = await db
+        .withTables<Pick<Tables, 'fedimmich_album_inviter'>>()
+        .selectFrom('fedimmich_album_inviter')
+        .select(['userId', 'inviterId'])
+        .where('albumId', '=', album.id)
+        .execute();
+      expect(rows.toSorted((a, b) => a.userId.localeCompare(b.userId))).toEqual(
+        [
+          { userId: carol, inviterId: bob },
+          { userId: user.id, inviterId: bob },
+        ].toSorted((a, b) => a.userId.localeCompare(b.userId)),
+      );
     });
 
     it('skips a member who is already in the album, and leaves their role', async () => {

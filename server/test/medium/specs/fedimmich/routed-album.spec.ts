@@ -10,6 +10,7 @@ import { AddressInfo } from 'node:net';
 import { excludePaths } from 'src/constants.js';
 import { AlbumUserRole, AssetOrder, AssetType, AssetVisibility } from 'src/enum.js';
 import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
+import { AlbumInviterRepository } from 'src/fedimmich/album-inviter.repository.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
 import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { FederationController } from 'src/fedimmich/federation.controller.js';
@@ -28,6 +29,7 @@ import { PeerClient, WriteRefusedByPeerError } from 'src/fedimmich/peer-client.j
 import { NullPeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
 import { PeerKeyRepository } from 'src/fedimmich/peer-key.repository.js';
 import { PeerAssetSync } from 'src/fedimmich/peer-sync-asset.js';
+import { Tables } from 'src/fedimmich/peer-sync-base.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
@@ -76,6 +78,7 @@ describe(RoutedAlbumService.name, () => {
     );
     Object.assign(sut, {
       albumAssetRepository: new AlbumAssetRepository(db),
+      albumInviterRepository: new AlbumInviterRepository(db),
       albumWriteRouter,
       db,
       peerSyncRepository: new PeerSyncRepository(db),
@@ -104,6 +107,17 @@ describe(RoutedAlbumService.name, () => {
   const fakeMemberPeer = (addAlbumMembers = vi.fn().mockResolvedValue(undefined)) => {
     vi.spyOn(client, 'forInstance').mockReturnValue({ addAlbumMembers } as never);
     return addAlbumMembers;
+  };
+
+  const inviterOf = async (albumId: string, userId: string) => {
+    const row = await db
+      .withTables<Pick<Tables, 'fedimmich_album_inviter'>>()
+      .selectFrom('fedimmich_album_inviter')
+      .select('inviterId')
+      .where('albumId', '=', albumId)
+      .where('userId', '=', userId)
+      .executeTakeFirst();
+    return row?.inviterId;
   };
 
   /** A real album of Dan's and a copy of it, each shared with Bob, both holding one photo. */
@@ -864,13 +878,18 @@ describe(RoutedAlbumService.name, () => {
           LoggingRepository.create(),
         );
 
-        const effects = await db
-          .transaction()
-          .execute((trx) =>
-            handlers.member.apply(trx, name, [
-              { albumId: real.id, userId: eve.id, instance: name, role: AlbumUserRole.Viewer },
-            ]),
-          );
+        const effects = await db.transaction().execute((trx) =>
+          handlers.member.apply(trx, name, [
+            {
+              albumId: real.id,
+              userId: eve.id,
+              instance: name,
+              role: AlbumUserRole.Viewer,
+              inviterId: null,
+              inviterInstance: null,
+            },
+          ]),
+        );
 
         expect(effects).toEqual([]);
       });
@@ -1103,6 +1122,95 @@ describe(RoutedAlbumService.name, () => {
         await sut.addUsers(auth, album.id, dto);
 
         await expect(roles(album.id)).resolves.toMatchObject({ [carol]: AlbumUserRole.Viewer });
+      });
+
+      describe('the inviter', () => {
+        it('is the editor who added a member', async () => {
+          const { sut, ctx, newLocalAlbum } = await setupLocal();
+          const { user: editor } = await ctx.newUser();
+          const { user: eve } = await ctx.newUser();
+          const album = await newLocalAlbum([], editor.id);
+
+          await sut.addUsers({ user: editor }, album.id, {
+            albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }],
+          });
+
+          expect(await inviterOf(album.id, eve.id)).toBe(editor.id);
+        });
+
+        it('is not recorded for the members an album was created with', async () => {
+          const { sut, ctx, auth } = await setupLocal();
+          const { user: eve } = await ctx.newUser();
+
+          const album = await sut.create(auth, {
+            albumName: 'New',
+            albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }],
+          });
+
+          expect(await inviterOf(album.id, eve.id)).toBeUndefined();
+          expect(await inviterOf(album.id, auth.user.id)).toBeUndefined();
+        });
+
+        it('stays with the first inviter when a member is named again', async () => {
+          const { sut, ctx, auth, newLocalAlbum } = await setupLocal();
+          const { user: editor } = await ctx.newUser();
+          const { user: eve } = await ctx.newUser();
+          const album = await newLocalAlbum([], editor.id);
+          await sut.addUsers(auth, album.id, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }] });
+
+          await sut.addUsers({ user: editor }, album.id, {
+            albumUsers: [{ userId: eve.id, role: AlbumUserRole.Editor }],
+          });
+
+          expect(await inviterOf(album.id, eve.id)).toBe(auth.user.id);
+        });
+
+        it('is the new inviter of a member who left and was added by someone else', async () => {
+          const { sut, ctx, auth, newLocalAlbum } = await setupLocal();
+          const { user: editor } = await ctx.newUser();
+          const { user: eve } = await ctx.newUser();
+          const album = await newLocalAlbum([], editor.id);
+          await sut.addUsers(auth, album.id, { albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }] });
+          await sut.removeUser(auth, album.id, eve.id);
+
+          await sut.addUsers({ user: editor }, album.id, {
+            albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }],
+          });
+
+          expect(await inviterOf(album.id, eve.id)).toBe(editor.id);
+        });
+
+        it('is recorded for nobody when the add is refused', async () => {
+          const { sut, ctx, auth, carol, newLocalAlbum } = await setupLocal();
+          const { user: eve } = await ctx.newUser();
+          const album = await newLocalAlbum();
+
+          await expect(
+            sut.addUsers(auth, album.id, {
+              albumUsers: [
+                { userId: eve.id, role: AlbumUserRole.Editor },
+                { userId: carol, role: AlbumUserRole.Viewer },
+              ],
+            }),
+          ).rejects.toThrow(refusal);
+
+          expect(await inviterOf(album.id, eve.id)).toBeUndefined();
+        });
+
+        it('is recorded for nobody when the caller cannot share the album', async () => {
+          const { sut, ctx, newLocalAlbum } = await setupLocal();
+          const { user: stranger } = await ctx.newUser();
+          const { user: eve } = await ctx.newUser();
+          const album = await newLocalAlbum();
+
+          await expect(
+            sut.addUsers({ user: stranger }, album.id, {
+              albumUsers: [{ userId: eve.id, role: AlbumUserRole.Viewer }],
+            }),
+          ).rejects.toThrow();
+
+          expect(await inviterOf(album.id, eve.id)).toBeUndefined();
+        });
       });
     });
 

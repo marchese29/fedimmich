@@ -175,6 +175,16 @@ class PeerMemberSync extends PeerSyncBase {
       .selectFrom('album_user')
       .innerJoin('user', 'user.id', 'album_user.userId')
       .leftJoin('fedimmich_shadow_user', 'fedimmich_shadow_user.userId', 'album_user.userId')
+      .leftJoin('fedimmich_album_inviter', (join) =>
+        join
+          .onRef('fedimmich_album_inviter.albumId', '=', 'album_user.albumId')
+          .onRef('fedimmich_album_inviter.userId', '=', 'album_user.userId'),
+      )
+      .leftJoin(
+        'fedimmich_shadow_user as inviter_shadow_user',
+        'inviter_shadow_user.userId',
+        'fedimmich_album_inviter.inviterId',
+      )
       .select([
         'album_user.albumId',
         'album_user.userId',
@@ -183,6 +193,9 @@ class PeerMemberSync extends PeerSyncBase {
         'fedimmich_shadow_user.instance',
         'fedimmich_shadow_user.remoteId',
         'user.name',
+        'fedimmich_album_inviter.inviterId',
+        'inviter_shadow_user.instance as inviterInstance',
+        'inviter_shadow_user.remoteId as inviterRemoteId',
       ]);
   }
 }

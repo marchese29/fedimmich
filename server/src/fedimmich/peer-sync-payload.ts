@@ -161,10 +161,17 @@ export type AlbumLine = {
   order: AssetOrder;
 };
 
-/** `userId` is the user's ID on `instance`. */
-export type MemberLine = { albumId: string; userId: string; instance: string; role: AlbumUserRole };
+/** `userId` is the user's ID on `instance`. `inviterId` is the ID on `inviterInstance` of who added the member; both are null together. */
+export type MemberLine = {
+  albumId: string;
+  userId: string;
+  instance: string;
+  role: AlbumUserRole;
+  inviterId: string | null;
+  inviterInstance: string | null;
+};
 
-export type MemberDeleteLine = Omit<MemberLine, 'role'>;
+export type MemberDeleteLine = Pick<MemberLine, 'albumId' | 'userId' | 'instance'>;
 
 /** `assetId` is the asset's ID on `assetInstance`. */
 export type LinkLine = { albumId: string; assetId: string; assetInstance: string };
