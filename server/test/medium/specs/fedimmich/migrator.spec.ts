@@ -24,6 +24,7 @@ describe('fedimmich migrator', () => {
         'fedimmich_instance_key',
         'fedimmich_peer_key',
         'fedimmich_peer_cursor',
+        'fedimmich_remote_activity',
         'fedimmich_remote_album',
         'fedimmich_remote_asset'
       )`.execute(db);
@@ -33,6 +34,7 @@ describe('fedimmich migrator', () => {
       'fedimmich_migrations',
       'fedimmich_peer_cursor',
       'fedimmich_peer_key',
+      'fedimmich_remote_activity',
       'fedimmich_remote_album',
       'fedimmich_remote_asset',
       'fedimmich_remote_content_cache',

@@ -19,6 +19,8 @@ x-database: &database
     POSTGRES_USER: postgres
     POSTGRES_DB: immich
   shm_size: 128mb
+  # Postgres as PID 1 takes a health check killed at its timeout for a crashed backend.
+  init: true
   healthcheck:
     test: ['CMD-SHELL', 'pg_isready -U postgres -d immich']
     interval: 1s

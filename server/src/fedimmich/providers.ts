@@ -39,17 +39,20 @@ import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import { PeerUserHandlers } from 'src/fedimmich/peer-user-handlers.js';
 import { PeerWriteService } from 'src/fedimmich/peer-write.service.js';
 import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-content-cache-index.js';
+import { RemoteActivityRepository } from 'src/fedimmich/remote-activity.repository.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { RemoteContentRepository } from 'src/fedimmich/remote-content.repository.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
+import { RoutedActivityService } from 'src/fedimmich/routed-activity.service.js';
 import { RoutedAlbumService } from 'src/fedimmich/routed-album.service.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { ShareCandidatesController } from 'src/fedimmich/share-candidates.controller.js';
 import { ShareCandidatesService } from 'src/fedimmich/share-candidates.service.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { ActivityService } from 'src/services/activity.service.js';
 import { AlbumService } from 'src/services/album.service.js';
 import { AssetService } from 'src/services/asset.service.js';
 import { detectMediaLocation } from 'src/utils/storage.js';
@@ -116,6 +119,7 @@ export const fedimmichProviders: Provider[] = [
   PeerActivityService,
   AlbumWriteRouter,
   // Replaces Immich's, which comes earlier in the app's providers.
+  { provide: ActivityService, useClass: RoutedActivityService },
   { provide: AlbumService, useClass: RoutedAlbumService },
   { provide: AssetService, useClass: GuardedAssetService },
   PeerSyncWaker,
@@ -140,6 +144,7 @@ export const fedimmichProviders: Provider[] = [
   PeerPullService,
   FederationGuard,
   GrantGuard,
+  RemoteActivityRepository,
   RemoteAlbumRepository,
   RemoteAssetRepository,
   ShadowUserRepository,

@@ -478,7 +478,7 @@ Order: 1 first. Then each home-side task before its member-side task.
 | 6 | Member | Adding assets | Build the asset lines for the user's own assets, call the home, and add locally only what the home accepted. `PUT /albums/assets` is split: each remote album goes to its home, the local ones to Immich. Medium tests. | 1½ days |
 | 7 | Member | Contributed assets in the sync stream | The stream an instance serves gains its own users' assets that sit in the caller's albums, so a later thumbnail, edit or trashing reaches the home. Medium tests. | 1 day |
 | 8 | Home | A contributor's deleted asset | The home removes an asset its owner's instance has deleted. Decision made: `assetDelete`; the origin row outlives the asset. Medium tests. | 1 day |
-| 9 | Member | Comments and likes | The four `/activities` routes are answered from the home for a shadow album, with users and assets turned back into local IDs. Nothing is stored locally. Medium tests. | 1½ days |
+| 9 | Member | Comments and likes | The four `/activities` routes are answered from the home for a shadow album, with users and assets turned back into local IDs. No comment is stored; only which album each listed ID belongs to. Medium tests. | 1½ days |
 
 Notes:
 

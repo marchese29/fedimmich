@@ -282,6 +282,65 @@ describe(PeerClient.name, () => {
     });
   });
 
+  describe('activities', () => {
+    const ID = '6f1d6a0e-7c0a-4f8e-9a53-0d2b1d0f4c11';
+    const user = { instance: 'a.example', userId: ID };
+    const activity = {
+      id: ID,
+      createdAt: '2026-12-20T10:00:00.000Z',
+      type: 'comment',
+      comment: 'hi',
+      user,
+      asset: null,
+    };
+
+    it.each([
+      [
+        'searchActivities',
+        '/activities/search',
+        { userId: ID },
+        { activities: [activity] },
+        { activities: [{ ...activity, type: 'shout' }] },
+      ],
+      ['activityStatistics', '/activities/statistics', { userId: ID }, { comments: 1, likes: 2 }, { comments: -1 }],
+      [
+        'createActivity',
+        '/activities',
+        { userId: ID, type: 'comment', comment: 'hi' },
+        { duplicate: false, activity },
+        { duplicate: 'no', activity },
+      ],
+    ] as const)('%s sends a signed POST and returns the parsed answer', async (method, path, write, answer, bad) => {
+      const call = client.forInstance(peer)[method].bind(client.forInstance(peer)) as (
+        id: string,
+        write: unknown,
+      ) => Promise<unknown>;
+      respond = reply(200, answer);
+
+      await expect(call('album', write)).resolves.toEqual(answer);
+
+      const request = await verifyReceived();
+      expect(request).toMatchObject({ method: 'POST', url: `/api/federation/v1/albums/album${path}` });
+      expect(JSON.parse(request.body.toString())).toEqual(write);
+
+      respond = reply(200, bad);
+      await expect(call('album', write)).rejects.toThrow(/malformed/);
+    });
+
+    it('deleteActivity sends a signed POST with the write as its body', async () => {
+      respond = (response) => void response.writeHead(204).end();
+
+      await expect(client.forInstance(peer).deleteActivity('album', ID, { userId: 'bob' })).resolves.toBeUndefined();
+
+      const request = await verifyReceived();
+      expect(request).toMatchObject({
+        method: 'POST',
+        url: `/api/federation/v1/albums/album/activities/${ID}/delete`,
+      });
+      expect(JSON.parse(request.body.toString())).toEqual({ userId: 'bob' });
+    });
+  });
+
   describe('bytes', () => {
     const DATA = Buffer.from('thumbnail bytes');
 
