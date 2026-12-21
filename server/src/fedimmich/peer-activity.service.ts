@@ -37,42 +37,42 @@ export class PeerActivityService {
 
   async search(peer: string, albumId: string, request: ActivitySearch): Promise<ActivitySearchAnswer> {
     const auth = await this.peerActor.authorize(peer, albumId, request.userId);
-    const asset = await this.filterAsset(request.asset);
-    const author = request.author ? await this.shadowUserRepository.findUser(this.db, request.author) : undefined;
-    if (asset === null || (request.author && !author)) {
+    const assetId = request.asset && (await this.localAssetId(request.asset));
+    const author = request.author && (await this.shadowUserRepository.findUser(this.db, request.author));
+    if ((request.asset && !assetId) || (request.author && !author)) {
       return { activities: [] };
     }
 
     const found = await this.activityService.getAll(auth, {
       albumId,
-      assetId: asset,
+      assetId,
       userId: author?.userId,
       type: request.type,
       level: request.level,
     });
-    return { activities: await this.named(found) };
+    return { activities: await this.toPeerActivities(found) };
   }
 
   async statistics(peer: string, albumId: string, request: ActivityStatistics): Promise<ActivityStatisticsAnswer> {
     const auth = await this.peerActor.authorize(peer, albumId, request.userId);
-    const asset = await this.filterAsset(request.asset);
-    if (asset === null) {
+    const assetId = request.asset && (await this.localAssetId(request.asset));
+    if (request.asset && !assetId) {
       return { comments: 0, likes: 0 };
     }
-    return this.activityService.getStatistics(auth, { albumId, assetId: asset });
+    return this.activityService.getStatistics(auth, { albumId, assetId });
   }
 
   async create(peer: string, albumId: string, request: ActivityCreate): Promise<ActivityCreateAnswer> {
     const auth = await this.peerActor.authorize(peer, albumId, request.userId);
     const refuse = this.peerActor.refusal(peer, albumId);
-    const assetId = await this.filterAsset(request.asset);
-    if (request.asset && assetId === null) {
+    const assetId = request.asset && (await this.localAssetId(request.asset));
+    if (request.asset && !assetId) {
       refuse(`no asset ${request.asset.assetId} of ${request.asset.assetInstance}`);
     }
 
     const { duplicate, value } = await this.activityService.create(auth, {
       albumId,
-      assetId: assetId ?? undefined,
+      assetId,
       type: request.type,
       comment: request.comment,
     });
@@ -101,42 +101,50 @@ export class PeerActivityService {
     await this.activityService.delete(auth, activityId);
   }
 
-  /** The local ID of a filter's asset; undefined for no filter, null for one this instance does not know. */
-  private async filterAsset(origin?: AssetOrigin): Promise<string | undefined | null> {
-    if (!origin) {
-      return;
-    }
+  /** This instance's ID for an asset another instance names, or undefined when this instance does not hold it. */
+  private async localAssetId(origin: AssetOrigin): Promise<string | undefined> {
     const localIds = await this.remoteAssetRepository.localIdsOf(this.db, [origin]);
-    return localIds.get(origin) ?? null;
+    return localIds.get(origin);
   }
 
-  /** Names each activity's author and asset as other instances do. One whose asset has no origin is left out. */
-  private async named(activities: ActivityResponseDto[]): Promise<PeerActivity[]> {
-    const assetIds = [...new Set(activities.map(({ assetId }) => assetId).filter((id) => id !== null))];
-    const assetOrigins = new Map<string, AssetOrigin>();
-    for (let start = 0; start < assetIds.length; start += ORIGIN_CHUNK) {
-      const chunk = await this.remoteAssetRepository.originsOf(this.db, assetIds.slice(start, start + ORIGIN_CHUNK));
-      for (const [id, origin] of chunk) {
-        assetOrigins.set(id, origin);
-      }
-    }
+  /**
+  The activities as the peer can read them: this instance's user and asset IDs are replaced with the instance
+  and ID the peer knows them by. An activity on an asset that has no such name is left out.
+  */
+  private async toPeerActivities(activities: ActivityResponseDto[]): Promise<PeerActivity[]> {
+    const assetOrigins = await this.assetOriginsOf(
+      activities.map(({ assetId }) => assetId).filter((assetId) => assetId !== null),
+    );
     const userOrigins = await this.shadowUserRepository.originsOf([...new Set(activities.map(({ user }) => user.id))]);
 
-    const named: PeerActivity[] = [];
+    const answer: PeerActivity[] = [];
     for (const activity of activities) {
-      const asset = activity.assetId ? assetOrigins.get(activity.assetId) : null;
-      const user = userOrigins.get(activity.user.id);
-      if (asset !== undefined && user !== undefined) {
-        named.push({
-          id: activity.id,
-          createdAt: activity.createdAt.toISOString(),
-          type: activity.type,
-          comment: activity.comment ?? null,
-          user: { instance: user.instance, userId: user.userId },
-          asset,
-        });
+      const userOrigin = userOrigins.get(activity.user.id);
+      const assetOrigin = activity.assetId ? assetOrigins.get(activity.assetId) : undefined;
+      if (!userOrigin || (activity.assetId && !assetOrigin)) {
+        continue;
+      }
+      answer.push({
+        id: activity.id,
+        createdAt: activity.createdAt.toISOString(),
+        type: activity.type,
+        comment: activity.comment ?? null,
+        user: userOrigin,
+        asset: assetOrigin ?? null,
+      });
+    }
+    return answer;
+  }
+
+  private async assetOriginsOf(assetIds: string[]): Promise<Map<string, AssetOrigin>> {
+    const distinct = [...new Set(assetIds)];
+    const origins = new Map<string, AssetOrigin>();
+    for (let start = 0; start < distinct.length; start += ORIGIN_CHUNK) {
+      const chunk = await this.remoteAssetRepository.originsOf(this.db, distinct.slice(start, start + ORIGIN_CHUNK));
+      for (const [assetId, origin] of chunk) {
+        origins.set(assetId, origin);
       }
     }
-    return named;
+    return origins;
   }
 }
