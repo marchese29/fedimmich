@@ -13,15 +13,17 @@ import {
 } from 'src/dtos/album.dto.js';
 import { BulkIdErrorReason, BulkIdResponseDto, BulkIdsDto } from 'src/dtos/asset-ids.response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
-import { Permission } from 'src/enum.js';
+import { AlbumUserRole, Permission } from 'src/enum.js';
 import { AlbumAssetRepository } from 'src/fedimmich/album-asset.repository.js';
 import { AlbumWriteRouter } from 'src/fedimmich/album-write-router.js';
-import { thisInstanceName } from 'src/fedimmich/config.js';
+import { isThisInstance, thisInstanceName } from 'src/fedimmich/config.js';
 import { RemoteRef } from 'src/fedimmich/peer-sync-base.js';
 import { AssetLine, assetLinesOf } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncRepository } from 'src/fedimmich/peer-sync.repository.js';
-import { MAX_ASSETS_PER_ADD, MAX_ASSETS_PER_WRITE } from 'src/fedimmich/peer-write.js';
+import { MAX_ASSETS_PER_ADD, MAX_ASSETS_PER_WRITE, MAX_MEMBERS_PER_ADD } from 'src/fedimmich/peer-write.js';
+import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { AssetOrigin, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
+import { UserOrigin } from 'src/fedimmich/shadow-user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AlbumService } from 'src/services/album.service.js';
 
@@ -41,6 +43,7 @@ export class RoutedAlbumService extends AlbumService {
   @Inject(AlbumWriteRouter) private albumWriteRouter!: AlbumWriteRouter;
   @InjectKysely() private db!: Kysely<DB>;
   @Inject(PeerSyncRepository) private peerSyncRepository!: PeerSyncRepository;
+  @Inject(RemoteAlbumRepository) private remoteAlbumRepository!: RemoteAlbumRepository;
   @Inject(RemoteAssetRepository) private remoteAssetRepository!: RemoteAssetRepository;
 
   private async refuseIndirect(userIds: string[]): Promise<void> {
@@ -58,11 +61,6 @@ export class RoutedAlbumService extends AlbumService {
       return super.create(auth, { ...dto, assetIds: dto.assetIds?.filter((id) => !refused.has(id)) });
     }
     return super.create(auth, dto);
-  }
-
-  override async addUsers(auth: AuthDto, id: string, dto: AddUsersDto): Promise<AlbumResponseDto> {
-    await this.refuseIndirect(dto.albumUsers.map(({ userId }) => userId));
-    return super.addUsers(auth, id, dto);
   }
 
   override async update(auth: AuthDto, id: string, dto: UpdateAlbumDto): Promise<AlbumResponseDto> {
@@ -270,7 +268,24 @@ export class RoutedAlbumService extends AlbumService {
   }
 
   // The pull may change the copy's members before the home answers, so the copy is changed
-  // with `albumUserRepository`, which does nothing for a row that is gone, not with `super`.
+  // with the repositories, which do nothing for a row that is gone or already there, not with `super`.
+  // A selection goes in requests of a bounded size. A failure part-way keeps what was already added.
+  override async addUsers(auth: AuthDto, id: string, dto: AddUsersDto): Promise<AlbumResponseDto> {
+    await this.refuseIndirect(dto.albumUsers.map(({ userId }) => userId));
+    const home = await this.albumWriteRouter.homeOf(id);
+    if (!home) {
+      return super.addUsers(auth, id, dto);
+    }
+    if (dto.albumUsers.some(({ role }) => role === AlbumUserRole.Owner)) {
+      throw new BadRequestException('Cannot add another owner');
+    }
+    const origins = await this.shadowUserRepository.originsOf(dto.albumUsers.map(({ userId }) => userId));
+    for (const users of chunk(dto.albumUsers, MAX_MEMBERS_PER_ADD)) {
+      await this.addMembersAtHomeAndCopy(auth, id, home, users, origins);
+    }
+    return this.get(auth, id);
+  }
+
   override async removeUser(auth: AuthDto, id: string, userId: string | 'me'): Promise<void> {
     const home = await this.albumWriteRouter.homeOf(id);
     const memberId = userId === 'me' ? auth.user.id : userId;
@@ -299,5 +314,28 @@ export class RoutedAlbumService extends AlbumService {
       peer.updateAlbumMember(home.remoteId, { userId: auth.user.id, member, role: dto.role }),
     );
     await this.albumUserRepository.update({ albumId: id, userId }, { role: dto.role });
+  }
+
+  /** Adds one chunk of users to the home of an album, and to the copy. Local users are told of it. */
+  private async addMembersAtHomeAndCopy(
+    auth: AuthDto,
+    albumId: string,
+    home: RemoteRef,
+    users: AddUsersDto['albumUsers'],
+    origins: Map<string, UserOrigin>,
+  ): Promise<void> {
+    const members = users.map(({ userId, role }) => ({ userId, role: role ?? AlbumUserRole.Editor }));
+    await this.albumWriteRouter.send(home, (peer) =>
+      peer.addAlbumMembers(home.remoteId, {
+        userId: auth.user.id,
+        members: members.map(({ userId, role }) => ({ ...origins.get(userId)!, role })),
+      }),
+    );
+    const added = await this.remoteAlbumRepository.addNewMembers(this.db, albumId, members);
+    for (const userId of added) {
+      if (isThisInstance(origins.get(userId)!.instance)) {
+        await this.eventRepository.emit('AlbumInvite', { id: albumId, userId, senderName: auth.user.name });
+      }
+    }
   }
 }

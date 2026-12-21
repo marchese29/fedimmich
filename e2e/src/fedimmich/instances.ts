@@ -31,6 +31,24 @@ const mustLogin = async (instance: Instance, email: string, password: string) =>
   return result;
 };
 
+/** Creates the user unless they exist, and logs in as them. */
+export const seedUser = async (
+  instance: Instance,
+  admin: Login,
+  user: { name: string; email: string },
+): Promise<Login> => {
+  const existing = await login(instance, user.email, password);
+  if (existing) {
+    return existing;
+  }
+  await request(instance.url)
+    .post('/api/admin/users')
+    .set('Authorization', `Bearer ${admin.accessToken}`)
+    .send({ ...user, password })
+    .expect(201);
+  return mustLogin(instance, user.email, password);
+};
+
 /** Signs up the admin and creates the instance's user, unless they exist. */
 export const seed = async (instance: Instance): Promise<{ admin: Login; user: Login }> => {
   const { email, password: adminPassword } = loginDto.admin;
@@ -40,15 +58,5 @@ export const seed = async (instance: Instance): Promise<{ admin: Login; user: Lo
     admin = await mustLogin(instance, email, adminPassword);
   }
 
-  let user = await login(instance, instance.user.email, password);
-  if (!user) {
-    await request(instance.url)
-      .post('/api/admin/users')
-      .set('Authorization', `Bearer ${admin.accessToken}`)
-      .send({ ...instance.user, password })
-      .expect(201);
-    user = await mustLogin(instance, instance.user.email, password);
-  }
-
-  return { admin, user };
+  return { admin, user: await seedUser(instance, admin, instance.user) };
 };
