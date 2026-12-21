@@ -431,7 +431,7 @@ Cycles; epics 8 and 9 are not yet.
 | # | Epic | Contents | Size |
 |---|---|---|---|
 | 6 | Writes | Server-to-server operations. Single routing point. Splitting multi-album requests. Publishing a local asset to the home instance before adding it. Comments and likes read from the home instance. | 1 week |
-| 7 | Invites | Refusing shares to indirect shadow users. The write that adds a member, on both sides. The remote-album case of the share-candidates endpoint. Three-instance end-to-end tests. | 3½–4 days |
+| 7 | Invites | Refusing shares to indirect shadow users. The write that adds a member, on both sides. The inviter, stored on the home and carried in the stream. The remote-album case of the share-candidates endpoint. Three-instance end-to-end tests. | 4–4½ days |
 | 8 | Video streaming | Proxying real-time streaming sessions to the origin; caching segments. | 2–3 days |
 | 9 | Public links | Per-album setting on the home instance: nobody, owner only, or owner and editors. The per-album setting for who may invite people from other instances, moved here from epic 7. Registering a link with the home before creating it locally. The home's list of links. Revoking, and deleting links when the setting tightens. Uploads through a link routed as album writes. | 4–5 days |
 
@@ -510,8 +510,8 @@ Notes:
 
 ### Epic 7 tasks
 
-About 3½ to 4 days. Sides as in epic 6. Order: 1 to 3 in sequence, then
-4 and 5.
+About 4 to 4½ days. Sides as in epic 6. Order: 1 to 3 in sequence, then
+6 and 7, then 4 and 5.
 
 | # | Side | Task | Contents | Size |
 |---|---|---|---|---|
@@ -520,6 +520,8 @@ About 3½ to 4 days. Sides as in epic 6. Order: 1 to 3 in sequence, then
 | 3 | Member | Adding members | Adding a member to a shadow album goes to the home first, then to the copy. A local user who was added gets Immich's invite notice once. Three-instance spec. | 1–1½ days |
 | 4 | Home | Trusted-instance list | A route that answers a peer with this instance's trusted-instance list. Medium tests. | ½ day |
 | 5 | Member | Share candidates for a shadow album | The endpoint returns local users and the shadow users of the instances the home lists, and of the home itself. Medium tests. | ½ day |
+| 6 | Home | The inviter in the stream | The home stores who added each member, for an add by a local user and for one a peer sent. The `member` line carries the inviter's instance and ID. Empty for a member added before this. Medium tests. | ¼ day |
+| 7 | Member | Naming the inviter | The pull names the line's inviter as the sender of the invite notice, and the album's owner when the line has none or the inviter is not known here. The spec asserts the name. | ¼ day |
 
 Notes:
 
@@ -539,6 +541,13 @@ Notes:
 - **Task 3 leaves one choice to its cycle's plan:** who raises
   `AlbumInvite` for a local user. The pull raises it only for a member
   row it adds, and the member side may have written the row first.
+- **Tasks 6 and 7 make the notice the same whichever path raises it.**
+  After task 3 the member side's write names the inviter and the pull
+  names the album's owner, so the name depends on which inserted the
+  row first. They also fix the name for an invite that never raced: an
+  editor on A who invites Bob is named, not the owner.
+- **Task 6 leaves one choice to its cycle's plan:** where the inviter is
+  stored. The fork has not added a column to a table of Immich's so far.
 - **Task 3's spec needs a second user on B.** The seeds have one user
   per instance.
 - **Task 5 has no three-instance spec.** B lists only A, so the
@@ -652,6 +661,7 @@ member-side request ends the cycle in a spec on the three instances.
 | 31 | Contributed assets stay current. | a, member: task 7. b, home: task 8. c, member: sending, the lock refusal and the spec. d, home: fetch from a local album. e, home: the origin row outlives the asset. f, home: a remote photo stays only in albums its owner is in. | None | A and C show the thumbnail of a photo Bob added before it was generated, C loads the original from B, and the photo leaves A and C when Bob deletes it, in a spec | 4½ days |
 | 32 | Comments and likes. | a, home: task 4. b, member: task 9. | None | Bob comments on B, and Dan and Carol read it; Bob deletes it, in a spec | 2½ days |
 | 33 | Epic 7: inviting to another instance's album. | a, home: tasks 1 and 2. b, member: task 3. | None | Bob on B invites a second user of B, and A and C show them; Bob inviting Carol is refused, in a spec. Milestone 2 | 2½–3 days |
+| 33.5 | Epic 7: the invite notice names the inviter. | a, home: task 6. b, member: task 7. | None | Beth's notice names Bob, and Bob's names the editor on A who invited him, in cycle 33's spec | ½ day |
 | 34 | Epic 7: share candidates for a shadow album. | a, home: task 4. b, member: task 5. | None | Medium tests, with an instance that calls itself | 1 day |
 
 Request 28b is the one to review most closely. Its routing point is in
