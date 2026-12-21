@@ -85,9 +85,15 @@ export class PeerAlbumHandlers {
       }
 
       const isNew = await this.remoteAlbumRepository.addMember(trx, album, user.userId, line.role);
-      if (isNew && user.isLocal) {
-        return { type: 'invite', albumId: album.id, userId: user.userId };
+      if (!isNew || !user.isLocal) {
+        return;
       }
+      const { inviterId, inviterInstance } = line;
+      const inviter =
+        inviterId && inviterInstance
+          ? await this.shadowUserRepository.findUser(trx, { instance: inviterInstance, userId: inviterId })
+          : undefined;
+      return { type: 'invite', albumId: album.id, userId: user.userId, inviterId: inviter?.userId };
     }),
   };
 

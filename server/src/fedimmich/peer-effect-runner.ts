@@ -8,7 +8,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
 /** What a line asks for once its batch has committed. IDs are local. */
 export type PeerEffect =
-  | { type: 'invite'; albumId: string; userId: string }
+  | { type: 'invite'; albumId: string; userId: string; inviterId?: string }
   | { type: 'assets'; albumId: string }
   | { type: 'evict'; paths: string[] };
 
@@ -46,9 +46,9 @@ export class PeerEffectRunner implements PeerEffectRunnerLike {
         const albums = new Set<string>();
         const stalePaths: string[] = [];
         const collect: EffectCollectors = {
-          invite: ({ albumId, userId }) => {
+          invite: ({ albumId, userId, inviterId }) => {
             invited.add(`${albumId}/${userId}`);
-            invites.push(this.logAndSkipErrors('raise a notification', () => this.invite(albumId, userId)));
+            invites.push(this.logAndSkipErrors('raise a notification', () => this.invite(albumId, userId, inviterId)));
           },
           assets: ({ albumId }) => albums.add(albumId),
           evict: ({ paths }) => {
@@ -82,11 +82,14 @@ export class PeerEffectRunner implements PeerEffectRunnerLike {
     }
   }
 
-  private async invite(id: string, userId: string) {
+  /** Names the inviter when they are a member of the album, otherwise the owner. */
+  private async invite(id: string, userId: string, inviterId?: string) {
     const album = await this.albumRepository.getById(id);
-    const owner = album?.albumUsers.find(({ role }) => role === AlbumUserRole.Owner);
-    if (owner) {
-      await this.eventRepository.emit('AlbumInvite', { id, userId, senderName: owner.user.name });
+    const sender =
+      album?.albumUsers.find(({ user }) => inviterId && user.id === inviterId) ??
+      album?.albumUsers.find(({ role }) => role === AlbumUserRole.Owner);
+    if (sender) {
+      await this.eventRepository.emit('AlbumInvite', { id, userId, senderName: sender.user.name });
     }
   }
 

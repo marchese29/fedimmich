@@ -58,10 +58,10 @@ const setup = async () => {
   });
 
   const album = (line: AlbumLine, peer = PEER) => db.transaction().execute((trx) => sut.album.apply(trx, peer, [line]));
-  const member = (line: Omit<MemberLine, 'inviterId' | 'inviterInstance'>) =>
+  const member = (line: Omit<MemberLine, 'inviterId' | 'inviterInstance'> & Partial<MemberLine>) =>
     db
       .transaction()
-      .execute((trx) => sut.member.apply(trx, PEER, [{ ...line, inviterId: null, inviterInstance: null }]));
+      .execute((trx) => sut.member.apply(trx, PEER, [{ inviterId: null, inviterInstance: null, ...line }]));
   const albumDelete = (albumId: string) =>
     db.transaction().execute((trx) => sut.albumDelete.apply(trx, PEER, [{ albumId }]));
   const memberDelete = (line: MemberDeleteLine) =>
@@ -278,6 +278,44 @@ describe(PeerAlbumHandlers.name, () => {
       await member({ albumId, userId: remoteId, instance, role: AlbumUserRole.Viewer });
 
       expect(await getMembers(albumId)).toContainEqual(expect.objectContaining({ userId, role: AlbumUserRole.Viewer }));
+    });
+
+    it('passes the local ID of the inviter on the invite', async () => {
+      const { ctx, member, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
+      const { user } = await ctx.newUser();
+      const remoteId = randomUUID();
+      const inviterId = await insertShadowUser(db, { instance: PEER, remoteId, name: 'Erin' });
+
+      const effects = await member({
+        albumId,
+        userId: user.id,
+        instance: THIS,
+        role: AlbumUserRole.Viewer,
+        inviterId: remoteId,
+        inviterInstance: PEER,
+      });
+
+      expect(effects).toEqual([{ type: 'invite', albumId: expect.any(String), userId: user.id, inviterId }]);
+    });
+
+    it.each([
+      ['has no inviter', {}],
+      ['names an inviter not known here', { inviterId: randomUUID(), inviterInstance: OTHER }],
+    ])('passes no inviter when the line %s', async (_, inviter) => {
+      const { ctx, member, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
+      const { user } = await ctx.newUser();
+
+      const effects = await member({
+        albumId,
+        userId: user.id,
+        instance: THIS,
+        role: AlbumUserRole.Viewer,
+        ...inviter,
+      });
+
+      expect(effects).toEqual([{ type: 'invite', albumId: expect.any(String), userId: user.id, inviterId: undefined }]);
     });
 
     it('skips a member of an album not known', async () => {
