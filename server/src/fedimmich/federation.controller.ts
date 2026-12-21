@@ -30,6 +30,7 @@ import {
 import { PeerActivityService } from 'src/fedimmich/peer-activity.service.js';
 import { PeerAssetFileService } from 'src/fedimmich/peer-asset-file.service.js';
 import { PeerAvatarService } from 'src/fedimmich/peer-avatar.service.js';
+import type { TrustedInstancesAnswer } from 'src/fedimmich/peer-client.js';
 import { SyncRequestDto } from 'src/fedimmich/peer-sync-payload.js';
 import { PeerSyncService } from 'src/fedimmich/peer-sync.service.js';
 import {
@@ -77,6 +78,12 @@ export class FederationController {
   @GrantRoute()
   helloGrant(@Granted() grant: GrantedAccess) {
     return { name: fedimmichSettings().instanceName, ...grant };
+  }
+
+  @Get('v1/trusted-instances')
+  @FederationRoute()
+  trustedInstances(): TrustedInstancesAnswer {
+    return { instances: fedimmichSettings().trustedInstances };
   }
 
   @Post('v1/sync')

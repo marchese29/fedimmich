@@ -84,6 +84,7 @@ export class PeerResponseError extends PeerError {
 }
 
 const HelloAnswerSchema = z.object({ name: z.string(), peer: z.string() });
+const TrustedInstancesAnswerSchema = z.object({ instances: z.array(z.string()) });
 const GrantHelloAnswerSchema = z.object({
   name: z.string(),
   holder: z.string(),
@@ -93,6 +94,7 @@ const GrantHelloAnswerSchema = z.object({
 const GrantAnswerSchema = z.object({ grant: z.string().min(1), expiresAt: z.iso.datetime() });
 
 export type HelloAnswer = z.infer<typeof HelloAnswerSchema>;
+export type TrustedInstancesAnswer = z.infer<typeof TrustedInstancesAnswerSchema>;
 export type GrantHelloAnswer = z.infer<typeof GrantHelloAnswerSchema>;
 export type GrantAnswer = z.infer<typeof GrantAnswerSchema>;
 export type PeerFile = { stream: Readable; length: number };
@@ -101,6 +103,7 @@ export type PeerFile = { stream: Readable; length: number };
 export interface Peer {
   hello(): Promise<HelloAnswer>;
   helloGrant(grant: string): Promise<GrantHelloAnswer>;
+  trustedInstances(): Promise<TrustedInstancesAnswer>;
   grant(album: string, audience: string): Promise<GrantAnswer>;
   /** One parsed JSON value per line. The lines are not validated. */
   sync(cursors: string[], signal?: AbortSignal): AsyncGenerator<unknown>;
@@ -138,6 +141,13 @@ export class PeerClient {
       hello: () => this.call(instance, { method: 'GET', path: '/hello' }, HelloAnswerSchema, 'hello'),
       helloGrant: (grant) =>
         this.call(instance, { method: 'GET', path: '/hello/grant', grant }, GrantHelloAnswerSchema, 'grant hello'),
+      trustedInstances: () =>
+        this.call(
+          instance,
+          { method: 'GET', path: '/trusted-instances' },
+          TrustedInstancesAnswerSchema,
+          'trusted-instance list',
+        ),
       grant: (album, audience) =>
         this.call(instance, { method: 'POST', path: '/grants', body: { album, audience } }, GrantAnswerSchema, 'grant'),
       sync: (cursors, signal) => this.stream(instance, { method: 'POST', path: '/sync', body: { cursors } }, signal),
