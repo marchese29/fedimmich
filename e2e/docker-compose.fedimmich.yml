@@ -1,7 +1,7 @@
 name: fedimmich-e2e
 
 x-server: &server
-  image: immich-server:latest
+  image: ${FEDIMMICH_E2E_IMAGE:-immich-server:latest}
   environment: &server-env
     DB_USERNAME: postgres
     DB_PASSWORD: postgres

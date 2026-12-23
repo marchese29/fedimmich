@@ -12,6 +12,16 @@ env:
   MISE_LOCKED: '1'
   MISE_ENV: ci
 jobs:
+  three-instance:
+    name: Three-Instance Specs
+    permissions:
+      contents: read
+    uses: ./.github/workflows/fedimmich-image.yml
+    with:
+      runner: ubuntu-24.04
+      arch: amd64
+      build-ref: ${{ github.ref_name }}
+
   server-unit:
     name: Test & Lint Server
     runs-on: ubuntu-latest
