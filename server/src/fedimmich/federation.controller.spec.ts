@@ -216,6 +216,17 @@ describe(FederationController.name, () => {
       expect(status).toBe(401);
       expect(body.code).toBe('bad_signature');
     });
+
+    it('refuses a body whose bytes were not kept', async () => {
+      const { status, body } = await request(ctx.getHttpServer())
+        .post(HELLO)
+        .set(await signed('POST'))
+        .set('Content-Type', 'text/plain')
+        .send(payload);
+
+      expect(status).toBe(401);
+      expect(body.code).toBe('bad_signature');
+    });
   });
 
   describe('POST /federation/v1/sync', () => {

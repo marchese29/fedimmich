@@ -18,17 +18,25 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 
 type FederationRequest = RawBodyRequest<Request> & { federationPeer?: string };
 
-/** The target URI is built from this instance's name, not from the Host header. */
+const declaresBody = (request: Request) =>
+  request.headers['transfer-encoding'] !== undefined || Number(request.headers['content-length'] ?? 0) !== 0;
+
+/** The target URI is built from this instance's name, not from the Host header. A body whose bytes were not kept is refused. */
 export const receivedRequest = (
   request: RawBodyRequest<Request>,
   settings: FedimmichSettings,
   instanceName: string,
-): ReceivedRequest => ({
-  method: request.method,
-  targetUri: instanceOrigin(settings, instanceName) + request.originalUrl,
-  headers: request.headers as ReceivedRequest['headers'],
-  body: request.rawBody,
-});
+): ReceivedRequest => {
+  if (request.rawBody === undefined && declaresBody(request)) {
+    throw new SignatureError('The body was not kept for the digest check');
+  }
+  return {
+    method: request.method,
+    targetUri: instanceOrigin(settings, instanceName) + request.originalUrl,
+    headers: request.headers as ReceivedRequest['headers'],
+    body: request.rawBody,
+  };
+};
 
 /** Admits a request signed by an instance on the trusted-instance list, and records that instance as the peer. */
 @Injectable()
