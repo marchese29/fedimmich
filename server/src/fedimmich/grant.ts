@@ -1,5 +1,5 @@
-import { SignJWT, decodeJwt, errors, jwtVerify } from 'jose';
 import { createZodDto } from '@immich/nestjs-standard-schema/zod';
+import { SignJWT, decodeJwt, errors, jwtVerify } from 'jose';
 import { KeyObject } from 'node:crypto';
 import z from 'zod';
 import { isValidPeer } from 'src/fedimmich/uri.js';
