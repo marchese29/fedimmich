@@ -1,7 +1,7 @@
 /* eslint-disable unicorn/no-this-outside-of-class */
 import { registerSchemas } from '@immich/nestjs-standard-schema';
 import { DatabaseConnectionParams, createPostgres } from '@immich/sql-tools';
-import { CallHandler, ExecutionContext, Provider } from '@nestjs/common';
+import { CallHandler, ExecutionContext, Provider, RawBodyRequest } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { transformException } from '@nestjs/platform-express/multer/multer/multer.utils';
 import { Test } from '@nestjs/testing';
@@ -12,11 +12,11 @@ import multer, { memoryStorage } from 'multer';
 import { ClsService } from 'nestjs-cls';
 import { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { IncomingMessage } from 'node:http';
 import { Duplex, Readable, Writable } from 'node:stream';
 import { PNG } from 'pngjs';
 import { Mock, Mocked, assert, expect, vitest } from 'vitest';
 import { UploadFieldName } from 'src/dtos/asset-media.dto.js';
-import { keepFederationRawBody } from 'src/fedimmich/federation-api.js';
 import { PeerSyncWaker } from 'src/fedimmich/peer-sync-waker.js';
 import { RemoteAlbumInput, RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
 import { RemoteAssetInput, RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js';
@@ -162,7 +162,13 @@ export const controllerSetup = async (controller: ControllerClass | ControllerCl
     routeConflictPolicy: { duplicate: 'error' },
     routeResolutionStrategy: 'specificity',
   });
-  app.use(json({ verify: keepFederationRawBody }));
+  app.use(
+    json({
+      verify: (request: RawBodyRequest<IncomingMessage>, _response, buffer) => {
+        request.rawBody = buffer;
+      },
+    }),
+  );
   await app.init();
 
   // allow the AuthController to override the AuthService itself

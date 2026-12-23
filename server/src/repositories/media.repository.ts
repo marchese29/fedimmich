@@ -176,7 +176,7 @@ export class MediaRepository {
     return { crop: crop && { left: crop.x, top: crop.y, width: crop.width, height: crop.height }, steps, size, fit };
   }
 
-  async generateThumbnail(image: Bitmap, options: GenerateThumbnailOptions, output: string): Promise<void> {
+  generateThumbnail(image: Bitmap, options: GenerateThumbnailOptions, output: string): Promise<void> {
     assertLocal(output, 'generateThumbnail');
     const { size, fit, edits, ...encode } = options;
     return image.save(output, encode, this.transform({ size, fit, edits }));
@@ -389,7 +389,7 @@ export class MediaRepository {
     return Buffer.concat(chunks);
   }
 
-  async getImageMetadata(input: string | Buffer): Promise<ImageDimensions> {
+  getImageMetadata(input: string | Buffer): Promise<ImageDimensions> {
     if (typeof input === 'string') {
       assertLocal(input, 'getImageMetadata');
     }

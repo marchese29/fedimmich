@@ -17,7 +17,7 @@ describe('processing repositories reject remote paths', () => {
     const options = {} as never;
 
     it.each([
-      ['extract', () => sut.extract(remote)],
+      ['getEmbeddedImages', () => sut.getEmbeddedImages(remote, [])],
       ['writeExif', () => sut.writeExif({}, remote)],
       ['copyTagGroup source', () => sut.copyTagGroup('XMP', remote, local)],
       ['copyTagGroup target', () => sut.copyTagGroup('XMP', local, remote)],

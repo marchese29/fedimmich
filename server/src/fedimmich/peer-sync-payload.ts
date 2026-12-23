@@ -1,5 +1,5 @@
 import { Selectable } from 'kysely';
-import { createZodDto } from 'nestjs-zod';
+import { createZodDto } from '@immich/nestjs-standard-schema/zod';
 import { extname } from 'node:path';
 import z from 'zod';
 import { columns } from 'src/database.js';

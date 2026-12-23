@@ -1,10 +1,10 @@
+import { registerSchemas } from '@immich/nestjs-standard-schema';
 import { INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { json } from 'body-parser';
 import { Kysely, sql } from 'kysely';
 import { ClsService } from 'nestjs-cls';
-import { ZodValidationPipe } from 'nestjs-zod';
 import { randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
@@ -43,6 +43,7 @@ import { RemoteAssetRepository } from 'src/fedimmich/remote-asset.repository.js'
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
+import { GlobalValidationPipe } from 'src/middleware/global-validation.pipe.js';
 import { AssetFileRepository } from 'src/repositories/asset-file.repository.js';
 import { ConfigRepository } from 'src/repositories/config.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
@@ -421,12 +422,14 @@ describe(PeerPullService.name, () => {
       waker = new PeerSyncWaker(config(), LoggingRepository.create());
       waker.holdMs = 400;
       waker.settleMs = 50;
+      const controllers = [FederationController, KeyDocumentController];
+      registerSchemas({ controllers });
       const moduleRef = await Test.createTestingModule({
-        controllers: [FederationController, KeyDocumentController],
+        controllers,
         providers: [
           { provide: APP_FILTER, useClass: GlobalExceptionFilter },
           { provide: APP_GUARD, useClass: AuthGuard },
-          { provide: APP_PIPE, useClass: ZodValidationPipe },
+          { provide: APP_PIPE, useClass: GlobalValidationPipe },
           { provide: LoggingRepository, useValue: LoggingRepository.create() },
           { provide: ClsService, useValue: { getId: vi.fn() } },
           { provide: AuthService, useValue: { authenticate: vi.fn(), requireSetupAvailable: vi.fn() } },

@@ -158,7 +158,7 @@ export class BaseModule implements OnModuleInit, OnModuleDestroy {
 })
 export class ApiModule extends BaseModule {
   static {
-    registerSchemas({ controllers });
+    registerSchemas({ controllers: [...controllers, ...fedimmichControllers] });
   }
 }
 

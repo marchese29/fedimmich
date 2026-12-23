@@ -1,10 +1,10 @@
+import { registerSchemas } from '@immich/nestjs-standard-schema';
 import { INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { json } from 'body-parser';
 import { Kysely } from 'kysely';
 import { ClsService } from 'nestjs-cls';
-import { ZodValidationPipe } from 'nestjs-zod';
 import { randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 import { excludePaths } from 'src/constants.js';
@@ -29,6 +29,7 @@ import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { ShareCandidatesService } from 'src/fedimmich/share-candidates.service.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
+import { GlobalValidationPipe } from 'src/middleware/global-validation.pipe.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
@@ -211,12 +212,14 @@ describe(`${ShareCandidatesService.name} for an album of another instance`, () =
   };
 
   beforeAll(async () => {
+    const controllers = [FederationController, KeyDocumentController];
+    registerSchemas({ controllers });
     const moduleRef = await Test.createTestingModule({
-      controllers: [FederationController, KeyDocumentController],
+      controllers,
       providers: [
         { provide: APP_FILTER, useClass: GlobalExceptionFilter },
         { provide: APP_GUARD, useClass: AuthGuard },
-        { provide: APP_PIPE, useClass: ZodValidationPipe },
+        { provide: APP_PIPE, useClass: GlobalValidationPipe },
         { provide: LoggingRepository, useValue: LoggingRepository.create() },
         { provide: ClsService, useValue: { getId: vi.fn() } },
         { provide: AuthService, useValue: { authenticate: vi.fn(), requireSetupAvailable: vi.fn() } },

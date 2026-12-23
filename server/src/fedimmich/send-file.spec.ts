@@ -12,7 +12,7 @@ import { MemoryRemoteContentCacheIndex } from 'src/fedimmich/memory-remote-conte
 import { RemoteContentCache } from 'src/fedimmich/remote-content-cache.js';
 import { Resolver } from 'src/fedimmich/resolver.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
-import { ImmichFileResponse, sendFile } from 'src/utils/file.js';
+import { ImmichFileResponse, getDownloadFile, sendFile } from 'src/utils/file.js';
 import { automock } from 'test/utils.js';
 
 const ID = '0a1b2c3d-4e5f-6789-abcd-ef0123456789';
@@ -167,5 +167,27 @@ describe(sendFile.name, () => {
     current = REMOTE;
 
     await request(server).get('/file').expect(404);
+  });
+});
+
+describe('getDownloadFile', () => {
+  const storageTemplate = { storageTemplate: { enabled: true } };
+
+  it('names a remote asset after its file name when the storage template is on', () => {
+    const originalPath = `fedimmich://b.example/${ID}/original.jpg`;
+
+    expect(getDownloadFile({ originalPath, originalFileName: 'IMG_0001.jpg' }, storageTemplate)).toEqual({
+      path: originalPath,
+      name: 'IMG_0001',
+      extension: '.jpg',
+    });
+  });
+
+  it('names a local asset after its path when the storage template is on', () => {
+    const originalPath = '/data/library/alice/2026/beach.jpg';
+
+    expect(getDownloadFile({ originalPath, originalFileName: 'IMG_0001.jpg' }, storageTemplate)).toMatchObject({
+      name: 'beach',
+    });
   });
 });

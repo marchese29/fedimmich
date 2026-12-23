@@ -24,6 +24,7 @@ import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { newMediumService } from 'test/medium.factory.js';
@@ -100,7 +101,7 @@ const setup = async (role = AlbumUserRole.Editor) => {
   const { sut: albums, ctx } = newMediumService(RoutedAlbumService, {
     database: db,
     real: [AccessRepository, AlbumRepository, AlbumUserRepository, AssetRepository, UserRepository],
-    mock: [EventRepository, LoggingRepository],
+    mock: [EventRepository, LoggingRepository, ResourceRepository],
   });
   ctx.getMock(EventRepository).emit.mockResolvedValue();
   Object.assign(albums, {

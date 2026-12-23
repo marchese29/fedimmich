@@ -294,11 +294,10 @@ export class RoutedAlbumService extends AlbumService {
     return this.get(auth, id);
   }
 
-  override async removeUser(auth: AuthDto, id: string, userId: string | 'me'): Promise<void> {
+  override async removeUser(auth: AuthDto, id: string, memberId: string): Promise<void> {
     const home = await this.albumWriteRouter.homeOf(id);
-    const memberId = userId === 'me' ? auth.user.id : userId;
     if (!home) {
-      await super.removeUser(auth, id, userId);
+      await super.removeUser(auth, id, memberId);
       if (await this.shadowUserRepository.isShadow(memberId)) {
         await this.albumAssetRepository.removeAssetsOwnedBy(id, memberId);
         await this.albumRepository.updateThumbnails();

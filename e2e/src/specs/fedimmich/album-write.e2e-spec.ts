@@ -168,7 +168,7 @@ describe('an album renamed from another instance', () => {
       const onB = await findAlbum(b, bob, renamed);
       const onC = await findAlbum(c, carol, renamed);
 
-      await request(b.url).delete(`/api/albums/${onB.id}/user/me`).set(auth(bob)).expect(204);
+      await request(b.url).delete(`/api/albums/${onB.id}/user/${bob.userId}`).set(auth(bob)).expect(204);
 
       const { body } = await request(b.url).get('/api/albums').set(auth(bob));
       expect((body as Album[]).map(({ id }) => id)).not.toContain(onB.id);

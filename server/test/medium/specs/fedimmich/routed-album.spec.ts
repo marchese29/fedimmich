@@ -1,10 +1,10 @@
+import { registerSchemas } from '@immich/nestjs-standard-schema';
 import { BadGatewayException, BadRequestException, INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { json } from 'body-parser';
 import { Kysely } from 'kysely';
 import { ClsService } from 'nestjs-cls';
-import { ZodValidationPipe } from 'nestjs-zod';
 import { UUID, randomUUID } from 'node:crypto';
 import { AddressInfo } from 'node:net';
 import { excludePaths } from 'src/constants.js';
@@ -39,12 +39,14 @@ import { RoutedAlbumService } from 'src/fedimmich/routed-album.service.js';
 import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
+import { GlobalValidationPipe } from 'src/middleware/global-validation.pipe.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AuthService } from 'src/services/auth.service.js';
@@ -66,7 +68,7 @@ describe(RoutedAlbumService.name, () => {
     const { sut, ctx } = newMediumService(RoutedAlbumService, {
       database: db,
       real: [AccessRepository, AlbumRepository, AlbumUserRepository, AssetRepository, UserRepository],
-      mock: [EventRepository, LoggingRepository],
+      mock: [EventRepository, LoggingRepository, ResourceRepository],
     });
     ctx.getMock(EventRepository).emit.mockResolvedValue();
     const albumWriteRouter = new AlbumWriteRouter(
@@ -214,12 +216,14 @@ describe(RoutedAlbumService.name, () => {
   beforeAll(async () => {
     db = await getKyselyDB();
     const { sut: albums } = newService();
+    const controllers = [FederationController, KeyDocumentController];
+    registerSchemas({ controllers });
     const moduleRef = await Test.createTestingModule({
-      controllers: [FederationController, KeyDocumentController],
+      controllers,
       providers: [
         { provide: APP_FILTER, useClass: GlobalExceptionFilter },
         { provide: APP_GUARD, useClass: AuthGuard },
-        { provide: APP_PIPE, useClass: ZodValidationPipe },
+        { provide: APP_PIPE, useClass: GlobalValidationPipe },
         { provide: LoggingRepository, useValue: LoggingRepository.create() },
         { provide: ClsService, useValue: { getId: vi.fn() } },
         { provide: AuthService, useValue: { authenticate: vi.fn(), requireSetupAvailable: vi.fn() } },
@@ -964,7 +968,7 @@ describe(RoutedAlbumService.name, () => {
       const removeAlbumMember = vi.fn().mockResolvedValue(undefined);
       vi.spyOn(client, 'forInstance').mockReturnValue({ removeAlbumMember } as never);
 
-      await sut.removeUser(auth, copy, 'me');
+      await sut.removeUser(auth, copy, auth.user.id);
 
       expect(removeAlbumMember).toHaveBeenCalledWith(real.id, {
         userId: auth.user.id,
@@ -980,7 +984,7 @@ describe(RoutedAlbumService.name, () => {
       });
       vi.spyOn(client, 'forInstance').mockReturnValue({ removeAlbumMember } as never);
 
-      await expect(sut.removeUser(auth, copy, 'me')).resolves.toBeUndefined();
+      await expect(sut.removeUser(auth, copy, auth.user.id)).resolves.toBeUndefined();
     });
   });
 
@@ -1241,7 +1245,7 @@ describe(RoutedAlbumService.name, () => {
         const { sut, auth, photoCopy, own, remoteOwner, newLocalAlbum, assetIds } = await setupLocal();
         const album = await newLocalAlbum([photoCopy.id, own.id], remoteOwner);
 
-        await sut.removeUser({ user: { ...auth.user, id: remoteOwner } } as never, album.id, 'me');
+        await sut.removeUser({ user: { ...auth.user, id: remoteOwner } } as never, album.id, remoteOwner);
 
         await expect(assetIds(album.id)).resolves.toEqual([own.id]);
       });

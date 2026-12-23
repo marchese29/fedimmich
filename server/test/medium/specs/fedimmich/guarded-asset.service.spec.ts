@@ -8,6 +8,7 @@ import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -27,7 +28,7 @@ describe(GuardedAssetService.name, () => {
     const { sut, ctx } = newMediumService(GuardedAssetService, {
       database: db,
       real: [AccessRepository, AlbumRepository, AssetRepository, UserRepository],
-      mock: [EventRepository, LoggingRepository, WebsocketRepository],
+      mock: [EventRepository, LoggingRepository, ResourceRepository, WebsocketRepository],
     });
     ctx.getMock(WebsocketRepository).clientSend.mockReturnValue();
     Object.assign(sut, { db, remoteAlbumRepository: new RemoteAlbumRepository() });

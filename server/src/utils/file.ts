@@ -7,6 +7,7 @@ import sanitize from 'sanitize-filename';
 import { CacheControl } from 'src/enum.js';
 import type { CachePin } from 'src/fedimmich/remote-content-cache.js';
 import type { Resolver } from 'src/fedimmich/resolver.js';
+import { isRemote } from 'src/fedimmich/uri.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { onRouteError } from 'src/utils/logger.js';
@@ -30,7 +31,7 @@ export function getDownloadFile(
   { storageTemplate }: { storageTemplate: { enabled: boolean } },
 ) {
   const path = editedPath ?? originalPath;
-  const libraryFileName = storageTemplate.enabled ? originalPath : originalFileName;
+  const libraryFileName = storageTemplate.enabled && !isRemote(originalPath) ? originalPath : originalFileName;
   const name = sanitize(getFileNameWithoutExtension(libraryFileName)) || 'unnamed';
   return { path, name, extension: getFilenameExtension(path) };
 }

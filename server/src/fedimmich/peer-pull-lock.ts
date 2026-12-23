@@ -49,8 +49,10 @@ export class PeerPullLock implements OnModuleDestroy {
   }
 
   private connection(): postgres.Sql {
+    const { ssl, ...config } = asPostgresConfig(this.configRepository.getEnv().database.config);
     this.sql ??= postgres({
-      ...asPostgresConfig(this.configRepository.getEnv().database.config),
+      ...config,
+      ssl: ssl as postgres.Options['ssl'],
       max: 1,
       // A recycled connection would silently drop the locks.
       max_lifetime: null,

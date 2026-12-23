@@ -1,4 +1,4 @@
-import { createZodDto } from 'nestjs-zod';
+import { createZodDto } from '@immich/nestjs-standard-schema/zod';
 import z from 'zod';
 import { ReactionLevel, ReactionType } from 'src/dtos/activity.dto.js';
 import { AssetOriginSchema, MemberSchema } from 'src/fedimmich/peer-write.js';

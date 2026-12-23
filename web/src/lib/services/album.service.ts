@@ -8,6 +8,7 @@ import {
   addAssetsToAlbumsMutation,
   addUsersToAlbumMutation,
   deleteAlbumMutation,
+  getAlbumShareCandidatesQuery,
   removeUserFromAlbumMutation,
   updateAlbumInfoMutation,
   updateAlbumUserMutation,
@@ -18,7 +19,7 @@ import { createAlbumAndRedirect } from '#lib/utils/album-utils.ts';
 import { downloadArchive } from '#lib/utils/asset-utils.ts';
 import { openFileUploadDialog } from '#lib/utils/file-uploader.ts';
 import { getFormatter } from '#lib/utils/i18n.ts';
-import { AlbumUserRole, getAlbumShareCandidates, type AlbumResponseDto, type UserResponseDto } from '@immich/sdk';
+import { AlbumUserRole, type AlbumResponseDto, type UserResponseDto } from '@immich/sdk';
 import { modalManager, type ActionItem } from '@immich/ui';
 import {
   mdiCogOutline,
@@ -65,7 +66,7 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
     onAction: () =>
       modalManager.show(AddUsersModal, {
         excludedUserIds: album.albumUsers.map(({ user: { id } }) => id),
-        loadUsers: () => getAlbumShareCandidates({ id: album.id }),
+        usersQuery: () => getAlbumShareCandidatesQuery(album.id),
         // TODO that explicit UserResponseDto[] shouldn't be necessary, but svelte's types seem to be messed up right now and AlbumAddUsersModal has a bad type
         onAddUsers: (users: UserResponseDto[]) => handleAddUsersToAlbum(album, users),
       }),

@@ -111,7 +111,7 @@ export class RoutedActivityService extends ActivityService {
   override async delete(auth: AuthDto, id: string): Promise<void> {
     const allowed = await this.checkAccess({ auth, permission: Permission.ActivityDelete, ids: [id] });
     if (allowed.has(id)) {
-      return this.activityRepository.delete(id);
+      return super.delete(auth, id);
     }
     const albumIds = await this.remoteActivityRepository.albumsOf(id);
     if (albumIds.length === 0) {

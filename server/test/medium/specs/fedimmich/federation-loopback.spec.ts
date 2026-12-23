@@ -1,10 +1,10 @@
+import { registerSchemas } from '@immich/nestjs-standard-schema';
 import { INestApplication } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { json } from 'body-parser';
 import { Kysely, sql } from 'kysely';
 import { ClsService } from 'nestjs-cls';
-import { ZodValidationPipe } from 'nestjs-zod';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { AddressInfo } from 'node:net';
@@ -44,6 +44,7 @@ import { signRequest } from 'src/fedimmich/signature.js';
 import { buildRemoteUri } from 'src/fedimmich/uri.js';
 import { AuthGuard } from 'src/middleware/auth.guard.js';
 import { GlobalExceptionFilter } from 'src/middleware/global-exception.filter.js';
+import { GlobalValidationPipe } from 'src/middleware/global-validation.pipe.js';
 import { AssetFileRepository } from 'src/repositories/asset-file.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
@@ -152,12 +153,14 @@ describe('federation loopback', () => {
   beforeAll(async () => {
     db = await getKyselyDB();
     const instanceKeys = new InstanceKeyRepository(db);
+    const controllers = [FederationController, KeyDocumentController];
+    registerSchemas({ controllers });
     const moduleRef = await Test.createTestingModule({
-      controllers: [FederationController, KeyDocumentController],
+      controllers,
       providers: [
         { provide: APP_FILTER, useClass: GlobalExceptionFilter },
         { provide: APP_GUARD, useClass: AuthGuard },
-        { provide: APP_PIPE, useClass: ZodValidationPipe },
+        { provide: APP_PIPE, useClass: GlobalValidationPipe },
         { provide: LoggingRepository, useValue: LoggingRepository.create() },
         { provide: ClsService, useValue: { getId: vi.fn() } },
         { provide: AuthService, useValue: { authenticate: vi.fn(), requireSetupAvailable: vi.fn() } },

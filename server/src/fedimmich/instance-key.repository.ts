@@ -29,8 +29,8 @@ export class InstanceKeyRepository {
         .insertInto(TABLE)
         .values({
           id: true,
-          publicKey: publicKey.export({ type: 'spki', format: 'pem' }).toString(),
-          privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+          publicKey: publicKey.export({ type: 'spki', format: 'pem' }),
+          privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
         })
         .onConflict((oc) => oc.doNothing())
         .execute();

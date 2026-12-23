@@ -16,6 +16,7 @@ import {
   getAlbumContributions,
   getAlbumInfo,
   getAlbumMapMarkers,
+  getAlbumShareCandidates,
   getAlbumStatistics,
   getAllAlbums,
   removeAssetFromAlbum,
@@ -83,6 +84,13 @@ export const getAlbumContributionsQuery = (id: string) =>
   queryOptions({
     queryKey: QueryKeys.albumContributions({ id }),
     queryFn: ({ signal }) => getAlbumContributions({ id }, { signal }),
+  });
+
+export const getAlbumShareCandidatesQuery = (id: string) =>
+  queryOptions({
+    queryKey: QueryKeys.albumShareCandidates({ id }),
+    queryFn: ({ signal }) => getAlbumShareCandidates({ id }, { signal }),
+    staleTime: 0,
   });
 
 export const getAlbumMapMarkersQuery = (id: string) =>

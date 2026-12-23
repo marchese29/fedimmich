@@ -97,7 +97,7 @@ export class PeerKeyRepository {
     const key = await this.fetchKey(instance);
     await this.db
       .updateTable(TABLE)
-      .set({ publicKey: key.export({ type: 'spki', format: 'pem' }).toString() })
+      .set({ publicKey: key.export({ type: 'spki', format: 'pem' }) })
       .where('instance', '=', instance)
       .execute();
     return key;

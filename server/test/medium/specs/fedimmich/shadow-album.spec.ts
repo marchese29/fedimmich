@@ -186,7 +186,7 @@ describe('shadow album', () => {
     expect(
       response.albumUsers
         .map(({ user, role }) => ({ name: user.name, role }))
-        .toSorted((a, b) => a.name.localeCompare(b.name)),
+        .toSorted((a, b) => (a.name ?? '').localeCompare(b.name ?? '')),
     ).toEqual([
       { name: 'Alice', role: AlbumUserRole.Editor },
       { name: 'Carol', role: AlbumUserRole.Viewer },
@@ -234,7 +234,7 @@ describe('shadow album', () => {
 
     const response = await albums.get(auth, albumId);
     expect(response).toMatchObject({ assetCount: 1 });
-    expect(response.albumUsers.map(({ user }) => user.name).toSorted()).toEqual(['Alice', 'Dan']);
+    expect(new Set(response.albumUsers.map(({ user }) => user.name))).toEqual(new Set(['Alice', 'Dan']));
 
     await removeMember(senderAlice);
     await expect(apply(await pull(await cursors.get(PEER)))).resolves.toBe(true);

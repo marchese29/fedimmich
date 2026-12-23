@@ -15,6 +15,7 @@ import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetRepository } from 'src/repositories/asset.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
 import { DB } from 'src/schema/index.js';
 import { ActivityService } from 'src/services/activity.service.js';
@@ -42,7 +43,7 @@ const setup = async ({ isActivityEnabled = true }: { isActivityEnabled?: boolean
   const { sut: activities, ctx } = newMediumService(ActivityService, {
     database: db,
     real: [AccessRepository, ActivityRepository, AlbumRepository, AlbumUserRepository, AssetRepository, UserRepository],
-    mock: [LoggingRepository],
+    mock: [LoggingRepository, ResourceRepository],
   });
   const sut = new PeerActivityService(
     db,
