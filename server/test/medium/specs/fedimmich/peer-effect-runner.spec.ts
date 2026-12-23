@@ -1,4 +1,5 @@
 import { Kysely } from 'kysely';
+import { ClsService } from 'nestjs-cls';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,7 @@ import { PeerAlbumHandlers } from 'src/fedimmich/peer-album-handlers.js';
 import { PeerAssetHandlers } from 'src/fedimmich/peer-asset-handlers.js';
 import { PeerCursorRepository } from 'src/fedimmich/peer-cursor.repository.js';
 import { PeerEffectRunner } from 'src/fedimmich/peer-effect-runner.js';
+import { BATCH_SIZE } from 'src/fedimmich/peer-sync-applier.js';
 import { AssetLine, toAck } from 'src/fedimmich/peer-sync-payload.js';
 import { PostgresRemoteContentCacheIndex } from 'src/fedimmich/postgres-remote-content-cache-index.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
@@ -21,6 +23,8 @@ import { ShadowUserRepository } from 'src/fedimmich/shadow-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
+import { WebsocketRepository } from 'src/repositories/websocket.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
@@ -56,14 +60,20 @@ const setup = async (stubResolver?: Pick<Resolver, 'evict'>) => {
     logger,
   });
   const resolver = (stubResolver as Resolver | undefined) ?? new Resolver(cache, fetcher);
+  const clientSend = vi.fn();
+  const recipients = new RemoteAlbumRepository();
   const effects = new PeerEffectRunner(
     new AlbumRepository(db),
     shadowUsers,
     { emit } as unknown as EventRepository,
     resolver,
     logger,
+    db,
+    recipients,
+    new ResourceRepository({ getId: () => {} } as ClsService, { clientSend } as unknown as WebsocketRepository),
   );
-  const albums = new PeerAlbumHandlers(new RemoteAlbumRepository(), new RemoteAssetRepository(), shadowUsers, logger);
+  const remoteAlbums = new RemoteAlbumRepository();
+  const albums = new PeerAlbumHandlers(remoteAlbums, new RemoteAssetRepository(), shadowUsers, logger);
   const assets = new PeerAssetHandlers(new RemoteAlbumRepository(), new RemoteAssetRepository(), shadowUsers, logger);
   const applier = createPeerSyncApplier(db, cursors, {} as any, albums, assets, effects);
   const { ctx } = newMediumService(BaseService, { database: db, real: [], mock: [LoggingRepository] });
@@ -170,9 +180,43 @@ const setup = async (stubResolver?: Pick<Resolver, 'evict'>) => {
     const { user } = await ctx.newUser();
     return user.id;
   };
-  const localAlbumId = async () => (await new RemoteAlbumRepository().find(db, peer, albumId))!.id;
+  const localAlbumId = async (remoteId = albumId) => (await new RemoteAlbumRepository().find(db, peer, remoteId))!.id;
+
+  const otherAlbumId = randomUUID();
+  const otherAlbumLine = { ...albumLine, data: { ...albumLine.data, id: otherAlbumId } };
+  const inOtherAlbum = <T extends { data: object }>(line: T) => ({
+    ...line,
+    data: { ...line.data, albumId: otherAlbumId },
+  });
+  const memberDeleteLine = (userId: string) => ({
+    type: 'memberDelete',
+    data: { albumId, userId, instance: THIS },
+    ack: toAck('memberDelete', randomUUID()),
+  });
+  const albumDeleteLine = { type: 'albumDelete', data: { albumId }, ack: toAck('albumDelete', randomUUID()) };
+  const assetDeleteLine = {
+    type: 'assetDelete',
+    data: { assetId: remoteAssetId },
+    ack: toAck('assetDelete', randomUUID()),
+  };
+  const sent = () =>
+    clientSend.mock.calls.map(([, userIds, { changed, deleted }]) => ({
+      userIds: (userIds as string[]).toSorted(),
+      changed: changed as string[],
+      deleted: deleted as string[],
+    }));
 
   return {
+    clientSend,
+    sent,
+    recipients,
+    remoteAlbums,
+    otherAlbumId,
+    otherAlbumLine,
+    inOtherAlbum,
+    memberDeleteLine,
+    albumDeleteLine,
+    assetDeleteLine,
     emit,
     apply,
     albumLine,
@@ -188,6 +232,9 @@ const setup = async (stubResolver?: Pick<Resolver, 'evict'>) => {
     assetLine,
   };
 };
+
+const changedPaths = (id: string) => [`/albums/${id}`];
+const listChangedPaths = (id: string) => [`/albums/${id}`, '/albums/statistics'];
 
 describe(PeerEffectRunner.name, () => {
   it('invites a local user and sends no update for links in the same response', async () => {
@@ -309,5 +356,165 @@ describe(PeerEffectRunner.name, () => {
 
     expect(evict).toHaveBeenCalledTimes(2);
     expect(new Set(evict.mock.calls.map(([path]) => path))).toEqual(new Set(files.map(({ path }) => path)));
+  });
+
+  describe('resource events', () => {
+    it('sends one event for an album named by many lines in a response, to its local members only', async () => {
+      const t = await setup();
+      const first = await t.newLocalUser();
+      const second = await t.newLocalUser();
+      const erin = await t.newMemberOnPeer('Erin');
+
+      await t.apply([
+        t.albumLine,
+        erin.line,
+        t.memberLine(first),
+        t.memberLine(second),
+        t.linkLine(t.asset.id),
+        t.linkLine(t.second.id),
+      ]);
+
+      const id = await t.localAlbumId();
+      expect(t.clientSend).toHaveBeenCalledExactlyOnceWith('ResourceEventV1', expect.any(Array), expect.any(Object));
+      expect(t.sent()).toEqual([{ userIds: [first, second].toSorted(), changed: listChangedPaths(id), deleted: [] }]);
+    });
+
+    it('sends an event also when the line changes no row, with the statistics for a local member line', async () => {
+      const t = await setup();
+      const userId = await t.newLocalUser();
+      await t.apply([t.albumLine, t.memberLine(userId)]);
+      t.clientSend.mockClear();
+
+      await t.apply([t.albumLine]);
+      await t.apply([t.memberLine(userId)]);
+
+      const id = await t.localAlbumId();
+      expect(t.sent()).toEqual([
+        { userIds: [userId], changed: changedPaths(id), deleted: [] },
+        { userIds: [userId], changed: listChangedPaths(id), deleted: [] },
+      ]);
+    });
+
+    it('names the album statistics when a local member is added', async () => {
+      const t = await setup();
+      await t.apply([t.albumLine]);
+      t.clientSend.mockClear();
+      const userId = await t.newLocalUser();
+
+      await t.apply([t.memberLine(userId)]);
+
+      expect(t.sent()).toEqual([{ userIds: [userId], changed: listChangedPaths(await t.localAlbumId()), deleted: [] }]);
+    });
+
+    it('sends to a removed local member', async () => {
+      const t = await setup();
+      const stays = await t.newLocalUser();
+      const leaves = await t.newLocalUser();
+      await t.apply([t.albumLine, t.memberLine(stays), t.memberLine(leaves)]);
+      t.clientSend.mockClear();
+
+      await t.apply([t.memberDeleteLine(leaves)]);
+
+      expect(t.sent()).toEqual([
+        { userIds: [stays, leaves].toSorted(), changed: listChangedPaths(await t.localAlbumId()), deleted: [] },
+      ]);
+    });
+
+    it('sends a deleted album to the members it had', async () => {
+      const t = await setup();
+      const userId = await t.newLocalUser();
+      await t.apply([t.albumLine, t.memberLine(userId)]);
+      const id = await t.localAlbumId();
+      t.clientSend.mockClear();
+
+      await t.apply([t.albumDeleteLine]);
+
+      expect(t.sent()).toEqual([{ userIds: [userId], changed: ['/albums/statistics'], deleted: [`/albums/${id}`] }]);
+    });
+
+    it('sends one event to both when a member is removed and the album then deleted', async () => {
+      const t = await setup();
+      const stays = await t.newLocalUser();
+      const leaves = await t.newLocalUser();
+      await t.apply([t.albumLine, t.memberLine(stays), t.memberLine(leaves)]);
+      const id = await t.localAlbumId();
+      t.clientSend.mockClear();
+
+      await t.apply([t.memberDeleteLine(leaves), t.albumDeleteLine]);
+
+      expect(t.sent()).toEqual([
+        { userIds: [stays, leaves].toSorted(), changed: ['/albums/statistics'], deleted: [`/albums/${id}`] },
+      ]);
+    });
+
+    it('sends nothing for an album with no local members', async () => {
+      const t = await setup();
+      const erin = await t.newMemberOnPeer('Erin');
+
+      await t.apply([t.albumLine, erin.line, t.linkLine(t.asset.id)]);
+
+      expect(t.clientSend).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing for asset and assetDelete lines', async () => {
+      const t = await setup();
+
+      await t.apply([t.assetLine([])]);
+      await t.apply([t.assetDeleteLine]);
+
+      expect(t.clientSend).not.toHaveBeenCalled();
+    });
+
+    it('sends the event for a committed batch when a later batch fails, and none for the rolled-back one', async () => {
+      const t = await setup();
+      const userId = await t.newLocalUser();
+      vi.spyOn(t.remoteAlbums, 'removeMember').mockRejectedValue(new Error('disk full'));
+      const firstBatch = [
+        t.albumLine,
+        t.memberLine(userId),
+        ...Array.from({ length: BATCH_SIZE - 2 }, () => t.linkLine(t.asset.id)),
+      ];
+      const secondBatch = [
+        t.otherAlbumLine,
+        t.inOtherAlbum(t.memberLine(userId)),
+        t.inOtherAlbum(t.memberDeleteLine(userId)),
+      ];
+
+      await expect(t.apply([...firstBatch, ...secondBatch])).rejects.toThrow('disk full');
+
+      expect(t.sent()).toEqual([{ userIds: [userId], changed: listChangedPaths(await t.localAlbumId()), deleted: [] }]);
+    });
+
+    it.each([
+      [
+        'a send fails',
+        (t: Awaited<ReturnType<typeof setup>>) =>
+          t.clientSend.mockImplementationOnce(() => {
+            throw new Error('socket down');
+          }),
+        2,
+      ],
+      [
+        'the recipients cannot be read',
+        (t: Awaited<ReturnType<typeof setup>>) =>
+          vi.spyOn(t.recipients, 'getLocalMemberIds').mockRejectedValueOnce(new Error('connection lost')),
+        1,
+      ],
+    ])('does not fail the pull when %s, and sends for the other albums', async (_, fail, sends) => {
+      const t = await setup();
+      const userId = await t.newLocalUser();
+      fail(t);
+
+      await expect(
+        t.apply([t.albumLine, t.memberLine(userId), t.otherAlbumLine, t.inOtherAlbum(t.memberLine(userId))]),
+      ).resolves.toBe(false);
+
+      expect(t.clientSend).toHaveBeenCalledTimes(sends);
+      expect(t.sent().at(-1)).toEqual({
+        userIds: [userId],
+        changed: listChangedPaths(await t.localAlbumId(t.otherAlbumId)),
+        deleted: [],
+      });
+    });
   });
 });

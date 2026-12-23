@@ -18,13 +18,15 @@ export type LineHandler<T> = { apply(trx: Kysely<DB>, peer: string, lines: T[]):
 
 /** A handler that applies one line at a time. */
 export const eachLine =
-  <T>(apply: (trx: Kysely<DB>, peer: string, line: T) => Promise<PeerEffect | void>): LineHandler<T>['apply'] =>
+  <T>(
+    apply: (trx: Kysely<DB>, peer: string, line: T) => Promise<PeerEffect | PeerEffect[] | void>,
+  ): LineHandler<T>['apply'] =>
   async (trx, peer, lines) => {
     const effects: PeerEffect[] = [];
     for (const line of lines) {
       const effect = await apply(trx, peer, line);
       if (effect) {
-        effects.push(effect);
+        effects.push(...[effect].flat());
       }
     }
     return effects;
@@ -53,6 +55,14 @@ export class PeerSyncApplier {
   /** True when the stream reached `complete` or `reset`. */
   async apply(peer: string, lines: AsyncIterable<unknown>): Promise<boolean> {
     const runner = this.peerEffectRunner.forResponse();
+    try {
+      return await this.applyLines(peer, lines, runner);
+    } finally {
+      await runner.finish();
+    }
+  }
+
+  private async applyLines(peer: string, lines: AsyncIterable<unknown>, runner: ResponseEffectRunner) {
     let batch: Line[] = [];
     let unacked = 0;
     let lastAcked = -1;

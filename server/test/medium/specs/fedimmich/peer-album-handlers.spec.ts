@@ -146,6 +146,27 @@ describe(PeerAlbumHandlers.name, () => {
       expect(await getAlbum(line.id)).toMatchObject({ updateId });
     });
 
+    it('asks for the album and the album list to be refreshed for a new album', async () => {
+      const { albumLine, album, find } = await setup();
+      const line = albumLine();
+
+      const effects = await album(line);
+
+      expect(effects).toEqual([{ type: 'albumChanged', albumId: await find(line.id), listChanged: true, userIds: [] }]);
+    });
+
+    it('asks for the album to be refreshed when the line changes nothing', async () => {
+      const { albumLine, album, find } = await setup();
+      const line = albumLine();
+      await album(line);
+
+      const effects = await album(line);
+
+      expect(effects).toEqual([
+        { type: 'albumChanged', albumId: await find(line.id), listChanged: false, userIds: [] },
+      ]);
+    });
+
     it('gives the same remote ID from two homes two albums', async () => {
       const { ownerRemoteId, albumLine, album, getAlbum } = await setup();
       await insertShadowUser(db, { instance: OTHER, remoteId: ownerRemoteId, name: 'Bob' });
@@ -172,9 +193,10 @@ describe(PeerAlbumHandlers.name, () => {
       const { albumLine, album, find } = await setup();
       const line = albumLine({ ownerId: await newOwnerId() });
 
-      await album(line);
+      const effects = await album(line);
 
       await expect(find(line.id)).resolves.toBeUndefined();
+      expect(effects).toEqual([]);
     });
 
     it('skips a line naming another owner for a known album', async () => {
@@ -184,8 +206,9 @@ describe(PeerAlbumHandlers.name, () => {
       const remoteId = randomUUID();
       await insertShadowUser(db, { instance: PEER, remoteId, name: 'Mallory' });
 
-      await album({ ...line, ownerId: remoteId, name: 'Holiday' });
+      const effects = await album({ ...line, ownerId: remoteId, name: 'Holiday' });
 
+      expect(effects).toEqual([]);
       expect(await getAlbum(line.id)).toMatchObject({ albumName: 'Trip' });
       expect(await getMembers(line.id)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
     });
@@ -244,14 +267,17 @@ describe(PeerAlbumHandlers.name, () => {
   });
 
   describe('member', () => {
-    it('writes nothing for an owner line naming the current owner', async () => {
-      const { ownerRemoteId, member, getMembers, newAlbum } = await setup();
+    it('writes nothing for an owner line naming the current owner, and asks for the album to be refreshed', async () => {
+      const { ownerRemoteId, member, find, getMembers, newAlbum } = await setup();
       const { albumId } = await newAlbum();
       const before = await getMembers(albumId);
 
-      await member({ albumId, userId: ownerRemoteId, instance: PEER, role: AlbumUserRole.Owner });
+      const effects = await member({ albumId, userId: ownerRemoteId, instance: PEER, role: AlbumUserRole.Owner });
 
       expect(await getMembers(albumId)).toEqual(before);
+      expect(effects).toEqual([
+        { type: 'albumChanged', albumId: await find(albumId), listChanged: false, userIds: [] },
+      ]);
     });
 
     it('adds a local user', async () => {
@@ -270,18 +296,21 @@ describe(PeerAlbumHandlers.name, () => {
       ['a shadow user of the peer', PEER],
       ['an indirect shadow user', UNTRUSTED],
     ])('adds %s', async (_, instance) => {
-      const { member, getMembers, newAlbum } = await setup();
+      const { member, find, getMembers, newAlbum } = await setup();
       const { albumId } = await newAlbum();
       const remoteId = randomUUID();
       const userId = await insertShadowUser(db, { instance, remoteId, name: 'Carol' });
 
-      await member({ albumId, userId: remoteId, instance, role: AlbumUserRole.Viewer });
+      const effects = await member({ albumId, userId: remoteId, instance, role: AlbumUserRole.Viewer });
 
       expect(await getMembers(albumId)).toContainEqual(expect.objectContaining({ userId, role: AlbumUserRole.Viewer }));
+      expect(effects).toEqual([
+        { type: 'albumChanged', albumId: await find(albumId), listChanged: false, userIds: [] },
+      ]);
     });
 
     it('passes the local ID of the inviter on the invite', async () => {
-      const { ctx, member, newAlbum } = await setup();
+      const { ctx, member, find, newAlbum } = await setup();
       const { albumId } = await newAlbum();
       const { user } = await ctx.newUser();
       const remoteId = randomUUID();
@@ -296,14 +325,18 @@ describe(PeerAlbumHandlers.name, () => {
         inviterInstance: PEER,
       });
 
-      expect(effects).toEqual([{ type: 'invite', albumId: expect.any(String), userId: user.id, inviterId }]);
+      const id = await find(albumId);
+      expect(effects).toEqual([
+        { type: 'albumChanged', albumId: id, listChanged: true, userIds: [] },
+        { type: 'invite', albumId: id, userId: user.id, inviterId },
+      ]);
     });
 
     it.each([
       ['has no inviter', {}],
       ['names an inviter not known here', { inviterId: randomUUID(), inviterInstance: OTHER }],
     ])('passes no inviter when the line %s', async (_, inviter) => {
-      const { ctx, member, newAlbum } = await setup();
+      const { ctx, member, find, newAlbum } = await setup();
       const { albumId } = await newAlbum();
       const { user } = await ctx.newUser();
 
@@ -315,7 +348,11 @@ describe(PeerAlbumHandlers.name, () => {
         ...inviter,
       });
 
-      expect(effects).toEqual([{ type: 'invite', albumId: expect.any(String), userId: user.id, inviterId: undefined }]);
+      const id = await find(albumId);
+      expect(effects).toEqual([
+        { type: 'albumChanged', albumId: id, listChanged: true, userIds: [] },
+        { type: 'invite', albumId: id, userId: user.id, inviterId: undefined },
+      ]);
     });
 
     it('skips a member of an album not known', async () => {
@@ -323,8 +360,9 @@ describe(PeerAlbumHandlers.name, () => {
       const { user } = await ctx.newUser();
       const albumId = randomUUID();
 
-      await member({ albumId, userId: user.id, instance: THIS, role: AlbumUserRole.Editor });
+      const effects = await member({ albumId, userId: user.id, instance: THIS, role: AlbumUserRole.Editor });
 
+      expect(effects).toEqual([]);
       expect(await db.selectFrom('album_user').select('albumId').where('userId', '=', user.id).execute()).toEqual([]);
     });
 
@@ -340,8 +378,9 @@ describe(PeerAlbumHandlers.name, () => {
       const { owner, member, getMembers, newAlbum } = await setup();
       const { albumId } = await newAlbum();
 
-      await member({ albumId, userId: await newUserId(), instance, role: AlbumUserRole.Editor });
+      const effects = await member({ albumId, userId: await newUserId(), instance, role: AlbumUserRole.Editor });
 
+      expect(effects).toEqual([]);
       expect(await getMembers(albumId)).toMatchObject([{ userId: owner }]);
     });
 
@@ -354,9 +393,10 @@ describe(PeerAlbumHandlers.name, () => {
       const remoteId = randomUUID();
       await insertShadowUser(db, { instance, remoteId, name: 'Mallory' });
 
-      await member({ albumId, userId: remoteId, instance, role: AlbumUserRole.Owner });
-      await member({ albumId, userId: ownerRemoteId, instance: PEER, role: AlbumUserRole.Editor });
+      const second = await member({ albumId, userId: remoteId, instance, role: AlbumUserRole.Owner });
+      const demoted = await member({ albumId, userId: ownerRemoteId, instance: PEER, role: AlbumUserRole.Editor });
 
+      expect([second, demoted]).toEqual([[], []]);
       expect(await getMembers(albumId)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
     });
 
@@ -377,6 +417,21 @@ describe(PeerAlbumHandlers.name, () => {
       expect(changed).toMatchObject({ userId: user.id, role: AlbumUserRole.Viewer });
       expect(changed.updateId).not.toBe(before.updateId);
     });
+
+    it('asks for the album list again, and no invite, for a repeated line and a role change of a local user', async () => {
+      const { ctx, member, find, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
+      const { user } = await ctx.newUser();
+      const line = { albumId, userId: user.id, instance: THIS, role: AlbumUserRole.Editor };
+      await member(line);
+
+      const repeated = await member(line);
+      const roleChange = await member({ ...line, role: AlbumUserRole.Viewer });
+
+      const expected = [{ type: 'albumChanged', albumId: await find(albumId), listChanged: true, userIds: [] }];
+      expect(repeated).toEqual(expected);
+      expect(roleChange).toEqual(expected);
+    });
   });
 
   describe('albumDelete', () => {
@@ -393,8 +448,9 @@ describe(PeerAlbumHandlers.name, () => {
       const assetRemoteId = await insertRemoteAssetRow(db, asset.id, PEER);
       await ctx.newAlbumAsset({ albumId: localId, assetId: asset.id });
 
-      await albumDelete(albumId);
+      const effects = await albumDelete(albumId);
 
+      expect(effects).toEqual([{ type: 'albumDeleted', albumId: localId, userIds: [user.id] }]);
       await expect(find(albumId)).resolves.toBeUndefined();
       expect(await db.selectFrom('album').select('id').where('id', '=', localId).execute()).toEqual([]);
       expect(await db.selectFrom('album_user').select('userId').where('albumId', '=', localId).execute()).toEqual([]);
@@ -410,9 +466,10 @@ describe(PeerAlbumHandlers.name, () => {
       const line = albumLine();
       await album(line, OTHER);
 
-      await albumDelete(line.id);
-      await albumDelete(randomUUID());
+      const otherHome = await albumDelete(line.id);
+      const unknown = await albumDelete(randomUUID());
 
+      expect([otherHome, unknown]).toEqual([[], []]);
       await expect(find(line.id, OTHER)).resolves.toBeDefined();
     });
   });
@@ -427,19 +484,35 @@ describe(PeerAlbumHandlers.name, () => {
       await insertShadowUser(db, { instance: OTHER, remoteId, name: 'Carol' });
       await member({ albumId, userId: remoteId, instance: OTHER, role: AlbumUserRole.Viewer });
 
-      await memberDelete({ albumId, userId: remoteId, instance: OTHER });
-      await memberDelete({ albumId, userId: user.id, instance: THIS });
+      const shadow = await memberDelete({ albumId, userId: remoteId, instance: OTHER });
+      const local = await memberDelete({ albumId, userId: user.id, instance: THIS });
 
       expect(await getMembers(albumId)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
-      await expect(find(albumId)).resolves.toBeDefined();
+      const id = await find(albumId);
+      expect(id).toBeDefined();
+      expect(shadow).toEqual([{ type: 'albumChanged', albumId: id, listChanged: false, userIds: [] }]);
+      expect(local).toEqual([{ type: 'albumChanged', albumId: id, listChanged: true, userIds: [user.id] }]);
+    });
+
+    it('carries a local user who is no longer a member', async () => {
+      const { ctx, memberDelete, find, newAlbum } = await setup();
+      const { albumId } = await newAlbum();
+      const { user } = await ctx.newUser();
+
+      const effects = await memberDelete({ albumId, userId: user.id, instance: THIS });
+
+      expect(effects).toEqual([
+        { type: 'albumChanged', albumId: await find(albumId), listChanged: true, userIds: [user.id] },
+      ]);
     });
 
     it('skips the owner', async () => {
       const { owner, ownerRemoteId, memberDelete, find, getMembers, newAlbum } = await setup();
       const { albumId } = await newAlbum();
 
-      await memberDelete({ albumId, userId: ownerRemoteId, instance: PEER });
+      const effects = await memberDelete({ albumId, userId: ownerRemoteId, instance: PEER });
 
+      expect(effects).toEqual([]);
       expect(await getMembers(albumId)).toMatchObject([{ userId: owner, role: AlbumUserRole.Owner }]);
       await expect(find(albumId)).resolves.toBeDefined();
     });
@@ -453,8 +526,9 @@ describe(PeerAlbumHandlers.name, () => {
       const { user } = await ctx.newUser();
       await ctx.newAlbumUser({ albumId: localId, userId: user.id });
 
-      await memberDelete({ albumId: line.id, userId: user.id, instance: THIS });
+      const effects = await memberDelete({ albumId: line.id, userId: user.id, instance: THIS });
 
+      expect(effects).toEqual([]);
       expect(
         await db.selectFrom('album_user').select('userId').where('albumId', '=', localId).execute(),
       ).toContainEqual({ userId: user.id });
@@ -464,8 +538,9 @@ describe(PeerAlbumHandlers.name, () => {
       const { owner, memberDelete, getMembers, newAlbum } = await setup();
       const { albumId } = await newAlbum();
 
-      await memberDelete({ albumId, userId: randomUUID(), instance: OTHER });
+      const effects = await memberDelete({ albumId, userId: randomUUID(), instance: OTHER });
 
+      expect(effects).toEqual([]);
       expect(await getMembers(albumId)).toMatchObject([{ userId: owner }]);
     });
   });

@@ -14,6 +14,8 @@ type Tables = {
   [TABLE]: { albumId: string; home: string; remoteId: string };
 };
 
+type ShadowUserTables = { fedimmich_shadow_user: { userId: string } };
+
 /** An album as its home sends it; `remoteId` is the album's ID there, `ownerId` the owner's local ID. */
 export type RemoteAlbumInput = {
   remoteId: string;
@@ -89,6 +91,27 @@ export class RemoteAlbumRepository {
       .select(['home as instance', 'remoteId'])
       .where('albumId', '=', albumId)
       .executeTakeFirst();
+  }
+
+  /** The album's members that are not shadow users. */
+  async getLocalMemberIds(db: Kysely<DB>, albumId: string): Promise<string[]> {
+    const rows = await db
+      .withTables<ShadowUserTables>()
+      .selectFrom('album_user')
+      .select('album_user.userId')
+      .where('album_user.albumId', '=', albumId)
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('fedimmich_shadow_user')
+              .select('fedimmich_shadow_user.userId')
+              .whereRef('fedimmich_shadow_user.userId', '=', 'album_user.userId'),
+          ),
+        ),
+      )
+      .execute();
+    return rows.map(({ userId }) => userId);
   }
 
   /** True when `albumId` is an album whose home is this instance. */

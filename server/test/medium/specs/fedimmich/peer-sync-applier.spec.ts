@@ -186,7 +186,8 @@ describe(PeerSyncApplier.name, () => {
       },
     };
     const { peer, cursors, insert } = setup();
-    const sut = new PeerSyncApplier(db, cursors, { link: affecting }, { forResponse: () => ({ run }) });
+    const finish = vi.fn(() => Promise.resolve());
+    const sut = new PeerSyncApplier(db, cursors, { link: affecting }, { forResponse: () => ({ run, finish }) });
 
     await sut.apply(peer, streamOf(links(1, 3)));
 
@@ -204,11 +205,31 @@ describe(PeerSyncApplier.name, () => {
       apply: () => Promise.reject(new Error('disk full')),
     };
     const { peer, cursors } = setup();
-    const sut = new PeerSyncApplier(db, cursors, { link: failing }, { forResponse: () => ({ run }) });
+    const finish = vi.fn(() => Promise.resolve());
+    const sut = new PeerSyncApplier(db, cursors, { link: failing }, { forResponse: () => ({ run, finish }) });
 
     await expect(sut.apply(peer, streamOf(links(1, 2)))).rejects.toThrow('disk full');
 
     expect(run).not.toHaveBeenCalled();
+    expect(finish).toHaveBeenCalledOnce();
+  });
+
+  it('finishes the response once, after its last batch commits', async () => {
+    const run = vi.fn(() => Promise.resolve());
+    const seen: string[][] = [];
+    const finish = vi.fn(async () => {
+      seen.push(await cursors.get(peer));
+    });
+    const { peer, cursors } = setup();
+    const noop: LineHandler<LinkData> = { apply: () => Promise.resolve([]) };
+    const sut = new PeerSyncApplier(db, cursors, { link: noop }, { forResponse: () => ({ run, finish }) });
+    const last = BATCH_SIZE + 10;
+
+    await sut.apply(peer, streamOf(links(1, last)));
+
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(finish).toHaveBeenCalledOnce();
+    expect(seen).toEqual([[toAck('link', idAt(last))]]);
   });
 
   it('applies an unacked line with its acked line, and drops it at the end of the stream', async () => {

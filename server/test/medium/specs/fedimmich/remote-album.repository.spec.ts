@@ -6,7 +6,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { BaseService } from 'src/services/base.service.js';
 import { newMediumService } from 'test/medium.factory.js';
-import { getKyselyDB, upsertRemoteAlbum } from 'test/utils.js';
+import { getKyselyDB, insertShadowUser, upsertRemoteAlbum } from 'test/utils.js';
 
 const HOME = 'b.example';
 
@@ -178,6 +178,26 @@ describe(RemoteAlbumRepository.name, () => {
 
       await expect(addMember(albumId, user.id, AlbumUserRole.Editor)).resolves.toBe(false);
       expect(await getMember(albumId, user.id)).toMatchObject({ role: AlbumUserRole.Editor });
+    });
+  });
+
+  describe('getLocalMemberIds', () => {
+    it('returns the local members, without the shadow owner and shadow members', async () => {
+      const { sut, ctx, upsert, addMember } = await setup();
+      const shadowOwner = await insertShadowUser(db, { instance: HOME, name: 'Bob' });
+      const shadowMember = await insertShadowUser(db, { instance: HOME, name: 'Carol' });
+      const { user } = await ctx.newUser();
+      const albumId = await upsert(input(shadowOwner));
+      await addMember(albumId, shadowMember, AlbumUserRole.Viewer);
+      await addMember(albumId, user.id, AlbumUserRole.Viewer);
+
+      await expect(sut.getLocalMemberIds(db, albumId)).resolves.toEqual([user.id]);
+    });
+
+    it('returns nothing for an unknown album', async () => {
+      const { sut } = await setup();
+
+      await expect(sut.getLocalMemberIds(db, randomUUID())).resolves.toEqual([]);
     });
   });
 
