@@ -538,7 +538,7 @@ describe(PeerAssetHandlers.name, () => {
       expect(links.map(({ assetId }) => assetId).toSorted()).toEqual([assetId, local.id].toSorted());
     });
 
-    it('links a run over two albums, and asks to refresh only the albums that gained a link', async () => {
+    it('links a run over two albums, and raises a notification only for the album that gained a link', async () => {
       const { ctx, sut, link, newAlbum, getLinks } = setup();
       const a = await newAlbum();
       const b = await newAlbum();
@@ -556,7 +556,11 @@ describe(PeerAssetHandlers.name, () => {
       ];
       const effects = await db.transaction().execute((trx) => sut.link.apply(trx, PEER, lines));
 
-      expect(effects).toEqual([{ type: 'assets', albumId: b.albumId }]);
+      expect(effects).toEqual([
+        { type: 'albumChanged', albumId: a.albumId, listChanged: false, userIds: [] },
+        { type: 'albumChanged', albumId: b.albumId, listChanged: false, userIds: [] },
+        { type: 'assets', albumId: b.albumId },
+      ]);
       expect(await getLinks(a.albumId)).toEqual([{ assetId: held.id }]);
       expect(await getLinks(b.albumId)).toEqual([{ assetId: added.id }]);
     });
@@ -594,8 +598,9 @@ describe(PeerAssetHandlers.name, () => {
       const { link, newAlbum, getLinks } = setup();
       const { albumId, remoteId } = await newAlbum();
 
-      await link({ albumId: remoteId, assetId: randomUUID(), assetInstance: instance });
+      const effects = await link({ albumId: remoteId, assetId: randomUUID(), assetInstance: instance });
 
+      expect(effects).toEqual([]);
       expect(await getLinks(albumId)).toEqual([]);
     });
 
@@ -614,9 +619,10 @@ describe(PeerAssetHandlers.name, () => {
       const { line } = await newAsset(OTHER);
       const { albumId, remoteId } = await newAlbum(THIRD);
 
-      await link({ albumId: randomUUID(), assetId: line.id, assetInstance: OTHER });
-      await link({ albumId: remoteId, assetId: line.id, assetInstance: OTHER }, PEER);
+      const unknown = await link({ albumId: randomUUID(), assetId: line.id, assetInstance: OTHER });
+      const otherHome = await link({ albumId: remoteId, assetId: line.id, assetInstance: OTHER }, PEER);
 
+      expect([unknown, otherHome]).toEqual([[], []]);
       expect(await getLinks(albumId)).toEqual([]);
     });
   });
@@ -660,9 +666,23 @@ describe(PeerAssetHandlers.name, () => {
         ]),
       );
 
-      expect(effects).toEqual([]);
+      expect(effects).toEqual([
+        { type: 'albumChanged', albumId: a.albumId, listChanged: false, userIds: [] },
+        { type: 'albumChanged', albumId: b.albumId, listChanged: false, userIds: [] },
+      ]);
       expect(await getLinks(a.albumId)).toEqual([]);
       expect(await getLinks(b.albumId)).toEqual([]);
+    });
+
+    it('asks for the album to be refreshed when the asset was not linked', async () => {
+      const { ctx, linkDelete, newAlbum } = setup();
+      const { albumId, remoteId } = await newAlbum();
+      const { user } = await ctx.newUser();
+      const { asset } = await ctx.newAsset({ ownerId: user.id });
+
+      const effects = await linkDelete({ albumId: remoteId, assetId: asset.id, assetInstance: THIS });
+
+      expect(effects).toEqual([{ type: 'albumChanged', albumId, listChanged: false, userIds: [] }]);
     });
 
     it('skips an album of another home, and an asset not known', async () => {
@@ -671,9 +691,10 @@ describe(PeerAssetHandlers.name, () => {
       const { albumId, remoteId } = await newAlbum(THIRD);
       await link({ albumId: remoteId, assetId: line.id, assetInstance: OTHER }, THIRD);
 
-      await linkDelete({ albumId: remoteId, assetId: line.id, assetInstance: OTHER }, PEER);
-      await linkDelete({ albumId: remoteId, assetId: randomUUID(), assetInstance: OTHER }, THIRD);
+      const otherHome = await linkDelete({ albumId: remoteId, assetId: line.id, assetInstance: OTHER }, PEER);
+      const unknown = await linkDelete({ albumId: remoteId, assetId: randomUUID(), assetInstance: OTHER }, THIRD);
 
+      expect([otherHome, unknown]).toEqual([[], []]);
       expect(await getLinks(albumId)).toEqual([{ assetId }]);
     });
   });

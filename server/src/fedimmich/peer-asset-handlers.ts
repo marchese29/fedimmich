@@ -156,6 +156,7 @@ export class PeerAssetHandlers {
       const effects: PeerEffect[] = [];
       const links = await this.resolveLinks(trx, peer, lines, 'link of', 'to');
       for (const [albumId, localIds] of links) {
+        effects.push({ type: 'albumChanged', albumId, listChanged: false, userIds: [] });
         if (await this.remoteAssetRepository.link(trx, albumId, localIds)) {
           effects.push({ type: 'assets', albumId });
         }
@@ -167,11 +168,13 @@ export class PeerAssetHandlers {
   /** The asset row stays, even in no album. */
   linkDelete: LineHandler<LinkLine> = {
     apply: async (trx, peer, lines) => {
+      const effects: PeerEffect[] = [];
       const links = await this.resolveLinks(trx, peer, lines, 'unlink of', 'from');
       for (const [albumId, localIds] of links) {
         await this.remoteAssetRepository.unlink(trx, albumId, localIds);
+        effects.push({ type: 'albumChanged', albumId, listChanged: false, userIds: [] });
       }
-      return [];
+      return effects;
     },
   };
 

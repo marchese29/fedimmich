@@ -870,7 +870,7 @@ describe(RoutedAlbumService.name, () => {
         await expect(roles(copy)).resolves.toMatchObject({ [eve.id]: AlbumUserRole.Viewer });
       });
 
-      it('leaves nothing for the pull to raise afterwards', async () => {
+      it('leaves no invite for the pull to raise afterwards', async () => {
         const { sut, ctx, auth, real, copy } = await setup();
         const { user: eve } = await ctx.newUser();
         fakeMemberPeer();
@@ -895,7 +895,7 @@ describe(RoutedAlbumService.name, () => {
           ]),
         );
 
-        expect(effects).toEqual([]);
+        expect(effects).toEqual([{ type: 'albumChanged', albumId: copy, listChanged: true, userIds: [] }]);
       });
 
       it('adds nobody and raises nothing for a member already in the copy, and leaves their role', async () => {

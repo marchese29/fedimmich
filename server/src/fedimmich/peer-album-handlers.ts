@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { AlbumUserRole } from 'src/enum.js';
+import type { PeerEffect } from 'src/fedimmich/peer-effect-runner.js';
 import { LineHandler, eachLine } from 'src/fedimmich/peer-sync-applier.js';
 import { AlbumLine, MemberDeleteLine, MemberLine } from 'src/fedimmich/peer-sync-payload.js';
 import { RemoteAlbumRepository } from 'src/fedimmich/remote-album.repository.js';
@@ -53,9 +54,12 @@ export class PeerAlbumHandlers {
         isActivityEnabled: line.isActivityEnabled,
         order: line.order,
       };
-      await (album
-        ? this.remoteAlbumRepository.update(trx, album, input)
-        : this.remoteAlbumRepository.create(trx, peer, input));
+      if (album) {
+        await this.remoteAlbumRepository.update(trx, album, input);
+        return { type: 'albumChanged', albumId: album.id, listChanged: false, userIds: [] };
+      }
+      const albumId = await this.remoteAlbumRepository.create(trx, peer, input);
+      return { type: 'albumChanged', albumId, listChanged: true, userIds: [] };
     }),
   };
 
@@ -78,22 +82,25 @@ export class PeerAlbumHandlers {
 
       // The owner is set by the `album` line, and Immich has no ownership transfer.
       if (line.role === AlbumUserRole.Owner) {
-        return album.ownerId === user.userId ? undefined : skip('album has another owner');
+        return album.ownerId === user.userId
+          ? { type: 'albumChanged', albumId: album.id, listChanged: false, userIds: [] }
+          : skip('album has another owner');
       }
       if (album.ownerId === user.userId) {
         return skip('owner cannot be demoted');
       }
 
       const isNew = await this.remoteAlbumRepository.addMember(trx, album, user.userId, line.role);
+      const changed: PeerEffect = { type: 'albumChanged', albumId: album.id, listChanged: user.isLocal, userIds: [] };
       if (!isNew || !user.isLocal) {
-        return;
+        return changed;
       }
       const { inviterId, inviterInstance } = line;
       const inviter =
         inviterId && inviterInstance
           ? await this.shadowUserRepository.findUser(trx, { instance: inviterInstance, userId: inviterId })
           : undefined;
-      return { type: 'invite', albumId: album.id, userId: user.userId, inviterId: inviter?.userId };
+      return [changed, { type: 'invite', albumId: album.id, userId: user.userId, inviterId: inviter?.userId }];
     }),
   };
 
@@ -105,7 +112,10 @@ export class PeerAlbumHandlers {
         this.logger.debug(`Skipping delete of ${peer} album ${line.albumId}: album not known`);
         return;
       }
+      // Read before the delete, which removes the members.
+      const userIds = await this.remoteAlbumRepository.getLocalMemberIds(trx, album.id);
       await this.remoteAlbumRepository.delete(trx, album.id);
+      return { type: 'albumDeleted', albumId: album.id, userIds };
     }),
   };
 
@@ -132,6 +142,12 @@ export class PeerAlbumHandlers {
       }
 
       await this.remoteAlbumRepository.removeMember(trx, album.id, user.userId);
+      return {
+        type: 'albumChanged',
+        albumId: album.id,
+        listChanged: user.isLocal,
+        userIds: user.isLocal ? [user.userId] : [],
+      };
     }),
   };
 }

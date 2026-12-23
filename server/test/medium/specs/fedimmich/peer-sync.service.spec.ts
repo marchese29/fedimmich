@@ -554,6 +554,7 @@ describe(PeerSyncService.name, () => {
       const remoteId = randomUUID();
       const coMember = await insertShadowUser(db, { instance: other, remoteId, name: 'Carol' });
       // Moves the user cursor past the co-member's row.
+      await wait(2);
       await ctx.newUser();
       const first = await pull();
       expect(ofType(first, 'user').map((line) => line.data.id)).not.toContain(remoteId);

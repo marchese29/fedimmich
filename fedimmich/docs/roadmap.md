@@ -567,12 +567,29 @@ Notes:
   substantial to test, and built right after epic 1, when the cache's
   race tests against a real database exist. Until then tests run
   locally (task G1). About 1 day.
-- A scripted rebase onto each new Immich release. The first one past
-  `v3.4.2` picks up `getDownloadFile`; remote paths must take its
-  `originalFileName` branch (see the design, under Resolver). The script
-  must also disable any upstream workflow the rebase adds
-  (`gh workflow disable`), since new workflows start active. About
-  1 day.
+- A rebase onto each new Immich release, done by hand. It is not
+  scripted: the `v4.0.1` rebase was mostly upstream API changes that
+  need judgment. What broke then, as a list to check next time:
+  - **Code that compiles but no longer does anything.** Fork
+    controllers were not validated until they were passed to
+    `registerSchemas`, and the share dialog ignored a prop Immich had
+    renamed (`loadUsers` to `usersQuery`). Tests did not catch the
+    second.
+  - **Test harnesses.** Immich's controller test setup dropped the hook
+    that keeps a federation request's raw body, and every service mock
+    needed the new `ResourceRepository`.
+  - **Removed API behaviour the fork leaned on,** such as `me` as an
+    album user ID.
+  - **Fork branches inside Immich functions,** such as `isRemote` in
+    `getDownloadFile`. A rewritten function loses them without a
+    conflict.
+  - **The image build.** `server/Dockerfile` gained a native addon
+    stage. On the Pi, build its stages one at a time.
+  - **New upstream workflows,** which start active. Disable each
+    (`gh workflow disable`).
+  - **Then run** type checks, lint on the fork's files, the fork's unit
+    and medium specs, the SQL and OpenAPI sync, and the three-instance
+    e2e.
 
 ## Cycles
 
