@@ -10,10 +10,13 @@ concurrency:
 permissions: {}
 env:
   MISE_LOCKED: '1'
+  MISE_ENV: ci
 jobs:
   server-unit:
     name: Test & Lint Server
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/immich-app/base-server-dev:202612190043@sha256:e71d7c0dd51e25069d7b295b698bd5a91156df4d917250debb42790c6c459d5b
     permissions:
       contents: read
     steps:
@@ -25,7 +28,7 @@ jobs:
       - name: Setup Mise
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.10.5
+          version: 2026.12.0
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run ci-unit
@@ -34,6 +37,8 @@ jobs:
   server-medium:
     name: Medium Tests (Server)
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/immich-app/base-server-dev:202612190043@sha256:e71d7c0dd51e25069d7b295b698bd5a91156df4d917250debb42790c6c459d5b
     permissions:
       contents: read
     steps:
@@ -46,7 +51,7 @@ jobs:
       - name: Setup Mise
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.10.5
+          version: 2026.12.0
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run ci-medium
@@ -55,6 +60,8 @@ jobs:
   server-sql:
     name: SQL Up To Date
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/immich-app/base-server-dev:202612190043@sha256:e71d7c0dd51e25069d7b295b698bd5a91156df4d917250debb42790c6c459d5b
     permissions:
       contents: read
     services:
@@ -66,18 +73,19 @@ jobs:
           POSTGRES_DB: immich
         options: >-
           --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
-        ports:
-          - 5432:5432
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Setup Mise
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.10.5
+          version: 2026.12.0
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install server dependencies
@@ -92,12 +100,12 @@ jobs:
       - name: Run migrations
         run: pnpm --filter immich migrations:run
         env:
-          DB_URL: postgres://postgres:postgres@localhost:5432/immich
+          DB_URL: postgres://postgres:postgres@postgres:5432/immich
 
       - name: Run SQL generation
         run: mise //:sql
         env:
-          DB_URL: postgres://postgres:postgres@localhost:5432/immich
+          DB_URL: postgres://postgres:postgres@postgres:5432/immich
 
       - name: Verify generated SQL has not changed
         run: git diff --exit-code -- server/src/queries
@@ -105,6 +113,8 @@ jobs:
   open-api:
     name: OpenAPI Up To Date
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/immich-app/base-server-dev:202612190043@sha256:e71d7c0dd51e25069d7b295b698bd5a91156df4d917250debb42790c6c459d5b
     permissions:
       contents: read
     steps:
@@ -113,10 +123,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Trust the workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Setup Mise
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: 2026.10.5
+          version: 2026.12.0
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install dependencies
