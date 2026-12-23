@@ -446,6 +446,10 @@ Notes for when these epics are broken down:
   every album write. Review it as closely as the read path in epic 1.
 - **Epic 8 caches video segments,** and neither remote URI form has a
   place for a segment. It needs a third form or a cache of its own.
+- **Epic 9's uploads through a link skip the routing point.**
+  `addToSharedLink` in `services/base.service.ts` adds the upload to
+  the album directly. Nothing reaches it for a shadow album while
+  links to shadow albums are refused.
 - **Epic 6 is the first real flow for a three-party fetch.** Once a
   member contributes, an asset's origin is no longer its album's home.
   A reader then calls an origin it does not list, and the home fetches
@@ -663,9 +667,39 @@ member-side request ends the cycle in a spec on the three instances.
 | 33 | Epic 7: inviting to another instance's album. | a, home: tasks 1 and 2. b, member: task 3. | None | Bob on B invites a second user of B, and A and C show them; Bob inviting Carol is refused, in a spec. Milestone 2 | 2½–3 days |
 | 33.5 | Epic 7: the invite notice names the inviter. | a, home: task 6. b, member: task 7. | None | Beth's notice names Bob, and Bob's names the editor on A who invited him, in cycle 33's spec | ½ day |
 | 34 | Epic 7: share candidates for a shadow album. | a, home: task 4. b, member: task 5. | None | Medium tests, with an instance that calls itself | 1 day |
+| 35 | Live refresh for pulled changes. Immich v4 tells open clients which resources changed; the pull does not. | a, member: the pull sends Immich's resource events. | None | A pull that changes an album, its members or its photos sends one event per album to the album's local members, in medium tests | ½ day |
 
 Request 28b is the one to review most closely. Its routing point is in
 the path of every album write.
+
+Cycle 35 notes:
+
+- **No protocol change.** The events come from the lines the pull
+  already applies. The home side needs nothing: a peer's write goes
+  through Immich's album and activity services, which send the events.
+- **Handlers ask, the runner sends.** A handler runs inside its batch's
+  transaction, so it returns an effect and `PeerEffectRunner` sends the
+  event once the batch has committed. An event sent earlier makes the
+  client read the old rows.
+- **Which lines:** `album`, `member`, `memberDelete`, `link`,
+  `linkDelete` and `albumDelete`. The album is changed, except for
+  `albumDelete`, where it is deleted. The album list is changed too when
+  an album or a local member is added or removed.
+- **One event per album per response,** however many lines name the
+  album.
+- **Recipients are read after the commit,** from the album's members.
+  `albumDelete` and `memberDelete` read them in the handler first and
+  carry them in the effect, since the rows are gone by then.
+- **An applied line asks for the event even when it changed no row.**
+  A local user's write to a shadow album updates the copy first, so the
+  line that follows finds nothing to change. Asking anyway is what
+  refreshes that user's other tabs and the album's other local members,
+  with no second place that sends events. The cost is a refetch for a
+  line that repeats what the copy holds.
+- **Left out:** comments and likes made on another instance. They are
+  read from the home on request and no line carries them, so they need
+  a protocol change. `asset` and `assetDelete` lines are left out too;
+  a changed or deleted photo shows on reload.
 
 Cycle 31 is the first three-party fetch: C reads bytes from B, an
 instance it does not list, under A's grant.
