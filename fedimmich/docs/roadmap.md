@@ -425,8 +425,9 @@ Notes:
 
 ## Phase 3: Collaboration
 
-This is the current phase. Epics 6 and 7 are cut into cycles, under
-Cycles; epics 8 and 9 are not yet.
+Epics 6 and 7 are done. Epic 8 is deferred; see Later. Epic 9 waits
+until the fork is deployed, and is not yet cut into cycles. Phase 4's
+deployment cycles come next.
 
 | # | Epic | Contents | Size |
 |---|---|---|---|
@@ -721,8 +722,71 @@ Cycle 35 notes:
 Cycle 31 is the first three-party fetch: C reads bytes from B, an
 instance it does not list, under A's grant.
 
+### Phase 4 cycles
+
+Deployment. Dan's instance runs stock Immich `v4.0.1` today, the
+version the fork is built on. Friends run their own instances, some on
+a Raspberry Pi.
+
+| # | Scope | Immich code | Ends when | Size |
+|---|---|---|---|---|
+| 36 | CI and releases. A job that builds the server image and runs the three-instance specs against it, on every pull request. On a `v<immich>-fed.<n>` tag: build for amd64 and arm64, run the specs, push the image to GHCR under that tag, and create the GitHub release. A unit test that pins the enum values the peer stream's schemas accept. | None | A pull request runs the three-instance specs, and a tag publishes an image that both architectures can pull | 1 day |
+| 37 | Deployment guide and rollback. A setup guide for Docker Compose: the fork's image, the `FEDIMMICH_*` settings, the paths another instance must reach over HTTPS, and the rule about updates. A tested way back to stock Immich before federation is on. Two checks: a video larger than the cache's size cap, and that `machine-learning/` is unchanged, so Immich's image serves. | None | Stock Immich `v4.0.1` starts on a database the fork has migrated, after the fork's tables and triggers are dropped | 1 day |
+
+After cycle 37 the rollout is Dan's, in this order:
+
+1. Keep the instance on `v4.0.1` and take a backup.
+2. Switch to the fork's image with no instance name set. Run it as
+   plain Immich for a few days.
+3. Choose the instance name and open the federation paths to other
+   instances.
+4. Set the name and the first trusted instance.
+5. Bring on the first friend with the guide, and check Milestone 1 by
+   hand.
+
+Phase 4 notes:
+
+- **An instance must not update past the fork's Immich version.** The
+  fork cannot run on a newer database. After the switch, updates come
+  only through a release of the fork. This holds for friends' instances
+  too, and for anything that updates images by itself.
+- **The switch adds nothing to Immich's schema.** The fork's migrations
+  create `fedimmich_*` tables and triggers on eight Immich tables.
+  Until an instance name and a trusted instance are set, nothing is
+  pulled.
+- **Rollback has two stages.** Before the first pull, drop the fork's
+  tables and triggers; cycle 37 tests this. After it, the database
+  holds shadow users and remote assets that stock Immich would treat as
+  broken files, and rollback is restoring the backup. No cleanup script
+  is written.
+- **The instance name is permanent.** Other instances store it in every
+  shadow user row and remote asset path.
+- **Release tags are Immich's version and a counter:** `v4.0.1-fed.1`,
+  then `v4.1.0-fed.1` after a rebase. The server still reports Immich's
+  version, which the mobile app compares with its own.
+- **The peer API stays at version 1 by adding only.** New optional
+  fields, new line types and new endpoints. A changed line is a new
+  line type beside the old one, as Immich's sync does with `AlbumsV2`
+  and `AlbumsV3`.
+- **A receiver skips a line type or enum value it does not know, and
+  its cursor moves on.** So a sender must not send one to an older
+  instance. Before the first new line type, the sync request gains a
+  list of the line types the puller reads, and the sender sends only
+  those; a request without the list means today's types. About half a
+  day, and it is not needed for the first release.
+- **Several enums in the peer stream are Immich's own.** A rebase can
+  add a value to the stream without a change to fork code. Cycle 36's
+  test fails when that happens, and the value then needs a new line
+  type.
+- **Limits were sized for Dan's instance.** Check the pull's batch
+  sizes and timeouts on a friend's Raspberry Pi once one is running.
+
 ## Later
 
+- Epic 8, real-time video streaming across instances. Immich's
+  real-time transcoding is in alpha and off by default. Without it a
+  remote video is fetched whole into the cache on first play and served
+  from there, so its origin sends it once per instance.
 - Client stretch goals: marking remote content, filtering indirect
   shadow users in the mobile share picker.
 - UI for the per-album invite and public-link settings, and for the
