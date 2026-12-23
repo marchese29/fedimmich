@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const compose = ['compose', '-f', 'docker-compose.fedimmich.yml'];
 const maxBuffer = 64 * 1024 * 1024;
+const prebuilt = Boolean(process.env.FEDIMMICH_E2E_IMAGE);
 
 // Healthy is not ready: the API answers while microservices still import geodata,
 // and requests during that import are slow enough to time out.
@@ -29,7 +30,7 @@ export default async function setup() {
       ...compose,
       'up',
       '-d',
-      '--build',
+      prebuilt ? '--no-build' : '--build',
       '--renew-anon-volumes',
       '--force-recreate',
       '--remove-orphans',
@@ -44,6 +45,9 @@ export default async function setup() {
   }
 
   return async () => {
-    await run('docker', [...compose, 'down', '-v']);
+    // A prebuilt run leaves the stack up so its logs can still be read.
+    if (!prebuilt) {
+      await run('docker', [...compose, 'down', '-v']);
+    }
   };
 }

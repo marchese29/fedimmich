@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AssetEditAction } from 'src/dtos/editing.dto.js';
-import { AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import z from 'zod';
+import { AssetEditAction, MirrorAxis } from 'src/dtos/editing.dto.js';
+import { AlbumUserRole, AssetFileType, AssetOrder, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
 import { LINE_DATA_SCHEMAS, LineEnvelopeSchema } from 'src/fedimmich/peer-sync-line.schema.js';
 import { AssetRow, ExifLine, mapAlbum, mapAsset, mapUser, toAck } from 'src/fedimmich/peer-sync-payload.js';
 
@@ -217,6 +218,93 @@ describe('line data schemas', () => {
 
   it('refuses data on a control line', () => {
     expect(LINE_DATA_SCHEMAS.ack.safeParse({ extra: 1 }).success).toBe(false);
+  });
+});
+
+const accepted = <T>(values: T[], toLine: (value: T) => unknown, schema: z.ZodType) =>
+  values.filter((value) => schema.safeParse(toLine(value)).success);
+
+const withEdit = (action: AssetEditAction, parameters: object) => ({
+  ...asset,
+  edits: [{ id: ID, sequence: 0, action, parameters }],
+});
+
+describe('enum values', () => {
+  it('pins the asset types', () => {
+    expect(accepted(Object.values(AssetType), (type) => ({ ...asset, type }), LINE_DATA_SCHEMAS.asset)).toEqual([
+      'IMAGE',
+      'VIDEO',
+      'AUDIO',
+      'OTHER',
+    ]);
+  });
+
+  it('pins the checksum algorithms', () => {
+    expect(
+      accepted(
+        Object.values(ChecksumAlgorithm),
+        (checksumAlgorithm) => ({ ...asset, checksumAlgorithm }),
+        LINE_DATA_SCHEMAS.asset,
+      ),
+    ).toEqual(['sha1', 'sha1-path']);
+  });
+
+  it('pins the asset visibilities', () => {
+    expect(
+      accepted(Object.values(AssetVisibility), (visibility) => ({ ...asset, visibility }), LINE_DATA_SCHEMAS.asset),
+    ).toEqual(['timeline', 'hidden']);
+  });
+
+  it('pins the asset file types', () => {
+    expect(
+      accepted(
+        Object.values(AssetFileType),
+        (type) => ({ ...asset, files: [{ ...asset.files[0], type }] }),
+        LINE_DATA_SCHEMAS.asset,
+      ),
+    ).toEqual(['fullsize', 'preview', 'thumbnail', 'sidecar', 'encoded_video']);
+  });
+
+  it('pins the album orders', () => {
+    expect(accepted(Object.values(AssetOrder), (order) => ({ ...album, order }), LINE_DATA_SCHEMAS.album)).toEqual([
+      'asc',
+      'desc',
+    ]);
+  });
+
+  it('pins the member roles', () => {
+    expect(accepted(Object.values(AlbumUserRole), (role) => ({ ...member, role }), LINE_DATA_SCHEMAS.member)).toEqual([
+      'editor',
+      'owner',
+      'viewer',
+    ]);
+  });
+
+  it('pins the mirror axes', () => {
+    expect(
+      accepted(
+        Object.values(MirrorAxis),
+        (axis) => withEdit(AssetEditAction.Mirror, { axis }),
+        LINE_DATA_SCHEMAS.asset,
+      ),
+    ).toEqual(['horizontal', 'vertical']);
+  });
+
+  it('pins the edit actions', () => {
+    const parameters: Record<AssetEditAction, object> = {
+      [AssetEditAction.Crop]: { x: 0, y: 0, width: 5, height: 5 },
+      [AssetEditAction.Rotate]: { angle: 90 },
+      [AssetEditAction.Mirror]: { axis: MirrorAxis.Horizontal },
+    };
+
+    expect(Object.values(AssetEditAction)).toEqual(['crop', 'rotate', 'mirror']);
+    expect(
+      accepted(
+        Object.values(AssetEditAction),
+        (action) => withEdit(action, parameters[action]),
+        LINE_DATA_SCHEMAS.asset,
+      ),
+    ).toEqual(['crop', 'rotate', 'mirror']);
   });
 });
 
