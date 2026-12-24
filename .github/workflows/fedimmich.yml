@@ -2,8 +2,10 @@ name: Fedimmich
 on:
   workflow_dispatch:
   pull_request:
+    paths-ignore: ['fedimmich/docs/**']
   push:
     branches: [main]
+    paths-ignore: ['fedimmich/docs/**']
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

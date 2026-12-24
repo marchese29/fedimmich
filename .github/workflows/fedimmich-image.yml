@@ -55,6 +55,14 @@ jobs:
       - name: Install e2e dependencies
         run: pnpm install --filter immich-e2e... --frozen-lockfile
 
+      - name: Pull the database and Redis images
+        run: |
+          for wait in 15 30 60 0; do
+            docker compose -f e2e/docker-compose.fedimmich.yml pull --quiet database-a redis-a && exit 0
+            sleep "$wait"
+          done
+          exit 1
+
       - name: Run the three-instance specs
         run: pnpm exec vitest --run --config vitest.fedimmich.config.ts
         working-directory: e2e
