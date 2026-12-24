@@ -73,9 +73,9 @@ describe(SharedLinkService.name, () => {
     const { user } = await ctx.newUser();
 
     const assets = await Promise.all([
-      ctx.newAsset({ ownerId: user.id }),
-      ctx.newAsset({ ownerId: user.id }),
-      ctx.newAsset({ ownerId: user.id }),
+      ctx.newAsset({ ownerId: user.id, fileCreatedAt: '2024-01-01T00:00:00.000Z' }),
+      ctx.newAsset({ ownerId: user.id, fileCreatedAt: '2024-01-02T00:00:00.000Z' }),
+      ctx.newAsset({ ownerId: user.id, fileCreatedAt: '2024-01-03T00:00:00.000Z' }),
     ]);
 
     for (const { asset } of assets) {
