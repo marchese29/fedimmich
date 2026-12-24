@@ -7,7 +7,7 @@ Fedimmich is Immich plus federation: two instances whose admins trust each other
 ## Before you start
 
 - **Be on the same Immich version as the release.** A release is tagged `v<immich version>-fed.<n>`. To run `v4.0.1-fed.1`, first be on stock Immich `v4.0.1`. Do the Immich upgrade and the switch to the fork as two separate steps.
-- **Take a database backup**, and note the time. Immich's own guide covers this: <https://docs.immich.app/administration/backup-and-restore>. Once another instance has shared something with yours, this backup is the only way back.
+- **Take a database backup**, and note the time. Immich's own guide covers this: <https://docs.immich.app/administration/backup-and-restore>. Take another right before you trust the first instance.
 - The image is built for `linux/amd64` and `linux/arm64`, so a Raspberry Pi works.
 
 ## The rule about updates
@@ -77,9 +77,11 @@ All settings are environment variables on `immich-server` (the `.env` file in a 
 | `FEDIMMICH_INSTANCE_NAME` | not set | The name other instances know this one by. See "Choose the instance name". With no name, every federation path answers 404 and the server behaves as stock Immich. **Permanent once another instance has seen it.** |
 | `FEDIMMICH_TRUSTED_INSTANCES` | empty | Comma-separated instance names this instance trusts, such as `photos.friend.example,pics.other.example`. |
 | `FEDIMMICH_REMOTE_CONTENT_CACHE_DIR` | `<upload location>/fedimmich-remote-content-cache` | Absolute path, inside the container, for cached copies of other instances' photos and videos. Must support hard links. Must not be inside Immich's `library`, `upload`, `thumbs` or `encoded-video` folders. |
-| `FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB` | `10` | Size the cache is trimmed back to. |
+| `FEDIMMICH_REMOTE_CONTENT_CACHE_MAX_SIZE_GIB` | `10` | Size the cache is trimmed back to. Set it well above the largest video you expect to be shared with you. See below. |
 
 Two more exist for testing only. Leave them unset: `FEDIMMICH_ALLOW_HTTP` and `FEDIMMICH_FAKE_PEER_DIR`.
+
+A video larger than the whole cache still plays, but it is never kept. Every time a player asks for another part of it, the whole file is fetched again from its instance. Playing or seeking through one such video can move many times its size.
 
 The cache holds only copies. Everything in it can be fetched again, so it does not need to be backed up. If your upload location is backed up as a whole, you may want to exclude this folder or point the setting at a different volume.
 
@@ -108,6 +110,8 @@ Repeat the `curl` check above from a machine outside your network. An unsigned r
 
 ### 2. Trust another instance
 
+Take a fresh database backup first. As soon as the other instance answers, its users are added to your Immich user table, before anyone shares anything. From then on, going back to stock Immich needs the cleanup script under "Going back to stock Immich".
+
 Trust is mutual and is set by the two admins. Each adds the other's instance name:
 
 ```sh
@@ -126,11 +130,11 @@ After that, users on either instance can add the other instance's users to an al
 
 ## Going back to stock Immich
 
-Which way back you have depends on whether federation has been used.
+Which way back you have depends on whether another instance has ever been on your trusted list.
 
-### Before anything has been shared
+### Before any instance is trusted
 
-This covers the trial period: a name set and no trusted instances, or a trusted instance with nothing yet shared in either direction.
+This covers the trial period: a name set, or not, and `FEDIMMICH_TRUSTED_INSTANCES` empty since the switch.
 
 1. Put the stock image back, at the **same** Immich version:
 
@@ -140,20 +144,61 @@ This covers the trial period: a name set and no trusted instances, or a trusted 
 
 2. `docker compose up -d`
 
-Stock Immich starts on the database as it is. The fork's tables and trigger are left behind and Immich ignores them. Photos and albums added while on the fork are kept.
+Stock Immich starts on the database as it is. The fork's tables and triggers are left behind and Immich ignores them. Photos and albums added while on the fork are kept. To remove the fork's tables as well, run the cleanup below before you start the stock image.
 
-To remove what the fork added as well, stop the server, run the SQL below, and start the stock image:
+### After an instance has been trusted
 
-```sh
-docker compose stop immich-server
-docker exec -i immich_postgres psql --username=postgres --dbname=immich < remove-fedimmich.sql
-docker compose up -d
-```
+Immich's own tables now hold users, and perhaps albums and photos, that live on the other instance. Stock Immich would show them as broken local data, so **run the cleanup before you start the stock image**. Emptying the trusted list is not enough.
+
+The cleanup keeps everything that belongs to your own users, including what they added since the switch. It removes:
+
+- every user of another instance, and the photos, comments and likes they added to your albums;
+- every album that lives on another instance. Photos your users added to such an album stay in their library.
+
+It cannot be undone, except by restoring a backup.
+
+1. Stop the server and take a database backup:
+
+   ```sh
+   docker compose stop immich-server
+   docker exec immich_postgres pg_dump --clean --if-exists --username=postgres --dbname=immich | gzip > before-cleanup.sql.gz
+   ```
+
+2. Save the SQL below as `remove-fedimmich.sql` and run it:
+
+   ```sh
+   docker exec -i immich_postgres psql --username=postgres --dbname=immich < remove-fedimmich.sql
+   ```
+
+   The last line must be `COMMIT`. On any error nothing is changed; do not start the stock image.
+
+3. Put the stock image back at the same Immich version, as above, and run `docker compose up -d`.
+4. Delete the cache folder (`fedimmich-remote-content-cache` in your upload location).
+5. Tell the admins of the instances that trust yours, so they can take your name off their list. Until they do, their users still see your albums, but the photos no longer load.
+
+Use your own database user and name if you changed `DB_USERNAME` or `DB_DATABASE_NAME`. The script matches `v4.0.1-fed.1`; a later release that adds tables will update it.
 
 `remove-fedimmich.sql`:
 
 ```sql
+\set ON_ERROR_STOP on
 BEGIN;
+CREATE TEMP TABLE gone_user ON COMMIT DROP AS
+  SELECT s."userId" AS id, u."clusterGroupId" FROM "fedimmich_shadow_user" s JOIN "user" u ON u.id = s."userId";
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM asset a JOIN gone_user g ON g.id = a."ownerId" WHERE a."originalPath" NOT LIKE 'fedimmich://%') THEN
+    RAISE EXCEPTION 'an asset of a remote user has a local original; nothing was changed';
+  END IF;
+  IF EXISTS (SELECT 1 FROM asset a WHERE a."originalPath" LIKE 'fedimmich://%' AND a."ownerId" NOT IN (SELECT id FROM gone_user)) THEN
+    RAISE EXCEPTION 'a local user owns a remote asset; nothing was changed';
+  END IF;
+END $$;
+DELETE FROM notification n USING "fedimmich_remote_album" r WHERE n.data::text LIKE '%' || r."albumId" || '%';
+DELETE FROM album WHERE id IN (SELECT "albumId" FROM "fedimmich_remote_album");
+DELETE FROM asset WHERE "ownerId" IN (SELECT id FROM gone_user);
+DELETE FROM "user" WHERE id IN (SELECT id FROM gone_user);
+DELETE FROM cluster_group c WHERE c.id IN (SELECT "clusterGroupId" FROM gone_user)
+  AND NOT EXISTS (SELECT 1 FROM "user" u WHERE u."clusterGroupId" = c.id);
 DROP TRIGGER IF EXISTS "fedimmich_peer_sync_notify" ON "user";
 DROP TRIGGER IF EXISTS "fedimmich_peer_sync_notify" ON "asset";
 DROP TRIGGER IF EXISTS "fedimmich_peer_sync_notify" ON "asset_exif";
@@ -179,16 +224,11 @@ DROP TABLE IF EXISTS
 COMMIT;
 ```
 
-Then delete the cache folder (`fedimmich-remote-content-cache` in your upload location).
+The script finds other instances' rows through the fork's own tables, which record every remote user, album and photo. It stops if a remote user owns a file stored here, or if one of your users owns a remote photo.
 
-Use your own database user and name if you changed `DB_USERNAME` or `DB_DATABASE_NAME`. This list matches `v4.0.1-fed.1`; a later release that adds tables will update it.
+Tested with `v4.0.1-fed.1`:
 
-Both routes were tested with `v4.0.1-fed.1` on arm64: stock `v4.0.1` on a new database, then the fork with photos and albums added, then stock again with and without the cleanup. Stock Immich started each time, reported no schema drift, and kept everything added on the fork. The fork also starts again after the cleanup and re-creates its tables.
+- On arm64, before any instance is trusted: stock `v4.0.1` on a new database, then the fork with photos and albums added, then stock again, with and without removing the fork's tables. That test removed the tables with the `DROP` statements alone.
+- On amd64, after sharing in both directions between two instances: albums, photos, a live photo and comments. Stock `v4.0.1` started after the cleanup, reported no schema drift, and served every photo, album and comment of the local user.
 
-### After federation has been used
-
-Once your instance has received anything from another one, Immich's own tables hold rows that only the fork understands: users and albums that live on the other instance. Stock Immich would show them as broken local data, and the cleanup above does not remove them.
-
-The way back is to restore the database backup you took before switching, then start the stock image. You lose every database change since that backup. Photo files uploaded since then stay on disk but are no longer known to Immich and must be uploaded again.
-
-Tell the admins of instances that trust yours, so they can take your name off their list.
+Not tested: a large library, how the mobile apps catch up after the cleanup, and turning federation on again afterwards.

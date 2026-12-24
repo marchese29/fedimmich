@@ -754,11 +754,17 @@ Phase 4 notes:
   create `fedimmich_*` tables and triggers on eight Immich tables.
   Until an instance name and a trusted instance are set, nothing is
   pulled.
-- **Rollback has two stages.** Before the first pull, drop the fork's
-  tables and triggers; cycle 37 tests this. After it, the database
-  holds shadow users and remote assets that stock Immich would treat as
-  broken files, and rollback is restoring the backup. No cleanup script
-  is written.
+- **Rollback has two stages.** Before the first pull, stock Immich
+  starts on the database as it is. After it, the database holds shadow
+  users and remote assets that stock Immich would treat as broken files,
+  and the cleanup script in [deployment.md](deployment.md) removes them
+  first. Every one of them is named in a `fedimmich_*` table, so local
+  users' data is kept. The first pull comes with trust, not with the
+  first share: it brings the peer's user directory.
+- **A video larger than the cache's cap plays but is never kept.** It is
+  evicted as soon as it is ready, so each later request, a range
+  included, fetches the whole file again. Requests at the same moment
+  share one fetch.
 - **The instance name is permanent.** Other instances store it in every
   shadow user row and remote asset path.
 - **Release tags are Immich's version and a counter:** `v4.0.1-fed.1`,
