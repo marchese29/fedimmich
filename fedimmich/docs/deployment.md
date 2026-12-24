@@ -7,8 +7,7 @@ Fedimmich is Immich plus federation: two instances whose admins trust each other
 ## Before you start
 
 - **Be on the same Immich version as the release.** A release is tagged `v<immich version>-fed.<n>`. To run `v4.0.1-fed.1`, first be on stock Immich `v4.0.1`. Do the Immich upgrade and the switch to the fork as two separate steps.
-- **Take a database backup**, and note the time. Immich's own guide covers this: <https://docs.immich.app/administration/backup-and-restore>. Take another right before you trust the first instance.
-- The image is built for `linux/amd64` and `linux/arm64`, so a Raspberry Pi works.
+- **Take a database backup**, and note the time. Immich's own guide covers this: <https://docs.immich.app/administration/backup-and-restore>.
 
 ## The rule about updates
 
@@ -31,7 +30,7 @@ Set it from the first start, in `.env`:
 FEDIMMICH_INSTANCE_NAME=photos.example.com
 ```
 
-With a name and no trusted instances, the federation code runs but has no one to talk to: your instance makes its key and publishes it, refuses every federation request, and fetches nothing. That is the state to run in for a few days before trusting anyone.
+With a name and no trusted instances, the federation code runs but has no one to talk to: your instance makes its key and publishes it, refuses every federation request, and fetches nothing.
 
 ## Switch the image
 
@@ -65,8 +64,6 @@ curl https://photos.example.com/.well-known/fedimmich
 ```
 
 The answer is a small JSON document holding the name, a public key and an API version. A 404 means the name is not set or the path does not reach the server.
-
-**Run it this way for a few days before trusting another instance.** Check that the web app, the mobile apps, uploads and background jobs behave as they did.
 
 ## Settings
 
